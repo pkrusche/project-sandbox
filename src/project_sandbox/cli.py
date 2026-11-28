@@ -9,7 +9,7 @@ import signal
 import sys
 import threading
 import time
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 from collections.abc import Callable, Generator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +47,8 @@ from . import (
     observability,
     session,
     session_inputs,
+    session_lifecycle,
+    session_stop,
     sidecar_image,
     token_expiry,
     transcript,
@@ -427,10 +429,16 @@ def build_parser() -> ArgumentParser:
     )
     p.add_argument("--log")
     p.add_argument(
+        "--caller-id",
+        metavar="ID",
+        type=_caller_id_arg,
+        help="Opaque caller correlation for direct sessions (1–256 UTF-8 bytes, no control characters).",
+    )
+    p.add_argument(
         "--json-summary",
         metavar="PATH",
         help=(
-            "Write a one-line JSON session summary to PATH after the agent exits; "
+            "Write a one-line JSON session summary to PATH after finalization; "
             "use '-' for stdout."
         ),
     )
@@ -534,23 +542,32 @@ def build_parser() -> ArgumentParser:
     return p
 
 
-@contextlib.contextmanager
-def _exit_on_termination_signals() -> Generator[None]:
-    """Turn SIGTERM/SIGHUP into SystemExit so cleanup ``finally`` blocks run.
+def _caller_id_arg(value: str) -> str:
+    try:
+        return observability.caller_id(value)
+    except ValueError as exc:
+        raise ArgumentTypeError(str(exc)) from exc
 
-    Python's default SIGTERM action exits without unwinding, which would leave
-    headless containers behind. After the first signal, further ones are
-    ignored so teardown itself is not interrupted.
-    """
+
+@contextlib.contextmanager
+def _exit_on_termination_signals(
+    invocation: session_lifecycle.Invocation,
+) -> Generator[None]:
+    """Unwind on SIGTERM/SIGHUP so normal teardown can run."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
     signums = (signal.SIGTERM, signal.SIGHUP)
 
-    def handler(signum: int, _frame) -> NoReturn:
+    def handler(signum: int, _frame) -> None:
+        if invocation.record is not None and invocation.record.data["phase"] in (
+            "finalizing",
+            "finished",
+        ):
+            return
         for other in signums:
             signal.signal(other, signal.SIG_IGN)
-        raise SystemExit(128 + signum)
+        raise session_lifecycle.Terminated(128 + signum)
 
     previous = {signum: signal.signal(signum, handler) for signum in signums}
     try:
@@ -561,23 +578,72 @@ def _exit_on_termination_signals() -> Generator[None]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    with _exit_on_termination_signals():
-        return _main(argv)
+    invocation = session_lifecycle.Invocation()
+    with _exit_on_termination_signals(invocation):
+        return _main(argv, invocation=invocation)
 
 
-def _main(argv: list[str] | None = None) -> int:
-    with contextlib.ExitStack() as resources:
-        return _main_scoped(argv, resources)
+def _main(
+    argv: list[str] | None = None,
+    *,
+    invocation: session_lifecycle.Invocation | None = None,
+) -> int:
+    invocation = invocation or session_lifecycle.Invocation()
+    try:
+        with contextlib.ExitStack() as resources:
+            try:
+                result = _main_scoped(argv, resources, invocation)
+            except BaseException as exc:
+                if invocation.record is not None:
+                    invocation.failed(exc)
+                raise
+            else:
+                invocation.result(result)
+            finally:
+                invocation.finalizing()
+        return result
+    finally:
+        invocation.finish()
 
 
-def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int:
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv[:2] == ["sessions", "list"]:
-        extra = raw_argv[2:]
-        if any(item != "--json" for item in extra):
+def _sessions_command(argv: list[str]) -> int:
+    # Preserve the legacy list command's argument validation and output.
+    if argv[:1] == ["list"] and argv[1:] not in (["--help"], ["-h"]):
+        if any(item != "--json" for item in argv[1:]):
             raise SystemExit("usage: project-sandbox sessions list [--json]")
-        observability.print_sessions(as_json="--json" in extra)
+        observability.print_sessions(as_json="--json" in argv[1:])
         return 0
+    parser = ArgumentParser(prog="project-sandbox sessions")
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list", help="List recorded sessions")
+    listing.add_argument("--json", action="store_true")
+    show = commands.add_parser("show", help="Inspect one session")
+    show.add_argument("session_id")
+    show.add_argument("--json", action="store_true")
+    stop = commands.add_parser("stop", help="Request graceful session shutdown")
+    stop.add_argument("session_id")
+    args = parser.parse_args(argv)
+    if not observability.valid_session_id(args.session_id):
+        parser.error("invalid session ID")
+    try:
+        record = observability.read_record(args.session_id)
+    except observability.RecordError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.command == "show":
+        observability.print_record(record, as_json=args.json)
+        return 0
+    return session_stop.stop(args.session_id)
+
+
+def _main_scoped(
+    argv: list[str] | None,
+    resources: contextlib.ExitStack,
+    invocation: session_lifecycle.Invocation,
+) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["sessions"]:
+        return _sessions_command(raw_argv[1:])
     if raw_argv[:1] == ["doctor"]:
         return doctor.main(raw_argv[1:])
     if raw_argv[:1] == ["colima"]:
@@ -644,6 +710,10 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
         raise SystemExit("--build-only cannot be combined with --agent")
     if args.json_summary and run_agent is None:
         raise SystemExit("--json-summary requires --agent, --prompt, or --prompt-text")
+    if args.caller_id is not None and run_agent is None:
+        raise SystemExit("--caller-id requires --agent, --prompt, or --prompt-text")
+    if args.json_summary and args.json_summary != "-":
+        args.json_summary = str(Path(args.json_summary).expanduser().absolute())
 
     project = _resolve_required_path(args.project, what="project path")
     _refuse_unsupported_path(project, what="project path")
@@ -687,6 +757,45 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             _require_colima_services(
                 egress, pi_ollama=pi_ollama_enabled, agent_proxy_endpoint=proxy_endpoint
             )
+    if run_agent is not None and args.branch:
+        _validate_worktree_project(project)
+        _validate_branch_args(args)
+        _refuse_unsupported_path(
+            _plan_worktree(args, project)[1].resolve(strict=False),
+            what="worktree path",
+        )
+
+    log_path = None
+    session_id = None
+    if run_agent is not None and not args.dry_run:
+        _validate_session_inputs(args)
+        session_id = observability.new_session_id()
+        invocation.summary = args.json_summary
+        if args.prompt or args.prompt_text:
+            log_path = (
+                Path(args.log).absolute()
+                if args.log
+                else session.default_log_path(
+                    project, args.branch, run_agent, create=False
+                )
+            )
+        markdown = (
+            transcript.markdown_path(log_path)
+            if log_path is not None and run_agent in transcript.STRUCTURED_AGENTS
+            else None
+        )
+        invocation.record = observability.SessionRecord(
+            session_id=session_id,
+            project=project,
+            agent=run_agent,
+            bookmark=args.branch,
+            caller=args.caller_id,
+            artifacts=observability.artifact_paths(
+                log_path, markdown, args.json_summary
+            ),
+            agent_proxy_session_header=bool(args.agent_proxy),
+        )
+        invocation.update()
     identity = read_identity()
     available_agents = config_agents.available_agents()
     # --no-forward-credentials promises to start unauthenticated and let the
@@ -708,13 +817,6 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
         # An Ollama image needs Pi even when the host has no Pi credentials.
         available_agents = (*available_agents, "pi")
 
-    if run_agent is not None and args.branch:
-        _validate_worktree_project(project)
-        _validate_branch_args(args)
-        _refuse_unsupported_path(
-            _plan_worktree(args, project)[1].resolve(strict=False),
-            what="worktree path",
-        )
     if run_agent is not None:
         _ensure_agent_available(run_agent, available_agents)
     runtime = (
@@ -722,6 +824,15 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
         if (run_agent is not None or args.build_only) and not args.dry_run
         else None
     )
+    session_container_name = None
+    if runtime is not None and session_id is not None:
+        if runtime.is_container:
+            session_container_name = observability.container_name(session_id)
+        invocation.update(
+            runtime=runtime.name,
+            runtime_context=runtime.context,
+            container_name=session_container_name,
+        )
     if runtime is not None and runtime.context is not None:
         container_cli.verify_colima_profile(runtime)
     if args.cpus is None:
@@ -849,9 +960,13 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
     implicit_mounts.validate_sources(project, extra_mounts=args.extra_mounts)
     # Acquire before even synthesized Dockerfiles are written; release after
     # image selection, before staging the session's independent private inputs.
-    context_resources = resources.enter_context(contextlib.ExitStack())
+    context_resources = resources.enter_context(
+        invocation.resource("release build context", contextlib.ExitStack())
+    )
     context_resources.enter_context(
-        build_cache.build_lock(project / ".project-sandbox")
+        invocation.resource(
+            "release build lock", build_cache.build_lock(project / ".project-sandbox")
+        )
     )
     _validate_generated_dirs(project)
     context_dir = ensure_dir(project / ".project-sandbox")
@@ -861,8 +976,6 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
         base_image, base_dockerfile, build_context = _resolve_build_source(
             args, project=project, context_dir=context_dir
         )
-    if run_agent is not None:
-        _validate_session_inputs(args)
     # Resolve the injected API key values once, before any worktree or image
     # work: a missing env var or env file fails fast here, and the argv
     # construction plus the subprocess environment below then agree on a
@@ -875,29 +988,22 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
     _warn_byok_provider_allowlist(args, run_agent)
     _warn_pi_ollama_no_firewall(args, pi_ollama_enabled)
 
+    invocation.check_stop()
     wt, workspace = _setup_worktree(args, project) if run_agent else (None, project)
     if wt is not None and wt.lease is not None:
         # Fallback release also covers build failures, skipped capture, and
         # exceptions in cleanup before finalize/remove can release ownership.
-        resources.callback(wt.lease.close)
+        resources.callback(
+            invocation.cleanup, "release workspace lease", wt.lease.close
+        )
 
     # Once a worktree exists, every exit path must run teardown so a failed build
     # or early return does not orphan the worktree (and its branch). agent_ran
     # distinguishes a genuine session (finalize the branch/bookmark) from a
     # setup/build failure before the agent ran (leave git in place, drop the
     # empty jj workspace).
-    agent_ran = False
     forwarding_plans: list[local_service_network.ForwardingPlan] = []
     internet_proxy_relay: build_proxy_forwarder.BuildProxyForwarder | None = None
-    exit_code = 1
-    session_id = ""
-    container_name: str | None = None
-    session_started_at: datetime | None = None
-    # Doubles as the "record still open" marker: cleared once the session's
-    # outcome has been written, so the finally block can close out a record left
-    # behind by an interrupt or an exception. Stays None when the session could
-    # not be recorded at all, which never blocks the run.
-    record_path: Path | None = None
     # Owns this session's private inputs, masks, and sidecar inputs. The global
     # sidecar itself keeps running after the session.
     egress_stack = contextlib.ExitStack()
@@ -907,6 +1013,13 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
     vcs_masks = None
     context_owned = True
     try:
+        if wt is not None:
+            invocation.update(workspace_path=str(workspace.resolve()))
+            if isinstance(wt, jj_workspace_mod.JjWorkspace):
+                invocation.legacy_change_id = lambda: jj_workspace_mod.change_id(
+                    project, wt.bookmark
+                )
+        invocation.check_stop()
         _validate_generated_dirs(workspace)
         if run_agent and args.vcs_access != "full":
             try:
@@ -953,7 +1066,11 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 context_owned = False
                 context_resources.close()
                 context_dir = workspace / ".project-sandbox"
-                context_resources.enter_context(build_cache.build_lock(context_dir))
+                context_resources.enter_context(
+                    invocation.resource(
+                        "release build lock", build_cache.build_lock(context_dir)
+                    )
+                )
                 context_owned = True
             context_dir = ensure_dir(workspace / ".project-sandbox")
             base_image, base_dockerfile, build_context = _resolve_build_source(
@@ -1118,6 +1235,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                         "[E] Dockerfile changed and run is non-interactive: aborting. "
                         "Use --no-verify-dockerfile to skip this check."
                     )
+                    invocation.result(1)
                     return 1
                 try:
                     answer = input("Rebuild from the changed Dockerfile anyway? [y/N] ")
@@ -1127,6 +1245,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                         "Dockerfile. Use --no-verify-dockerfile to skip this check."
                     ) from None
                 if answer.strip().lower() not in ("y", "yes"):
+                    invocation.result(1)
                     return 1
 
         if runtime is not None and runtime.context is not None:
@@ -1205,6 +1324,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                             verbose=args.verbose,
                         )
                     if rc != 0:
+                        invocation.result(rc)
                         return rc
                     current_image_id = container_cli.image_identity(
                         runtime, args.image_tag
@@ -1229,8 +1349,16 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             if runtime.is_container and not args.build_only:
                 assert current_image_id is not None
                 image_reference = resources.enter_context(
-                    container_cli.pinned_image(
-                        runtime, args.image_tag, current_image_id
+                    invocation.resource(
+                        "remove pinned image",
+                        container_cli.pinned_image(
+                            runtime,
+                            args.image_tag,
+                            current_image_id,
+                            on_cleanup_error=invocation.cleanup_failed
+                            if invocation.record
+                            else None,
+                        ),
                     )
                 )
 
@@ -1239,7 +1367,8 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             return 0
 
         assert run_agent is not None
-        session_id = observability.new_session_id()
+        assert session_id is not None
+        invocation.check_stop()
         if run_agent == "bash" and proxy_base_url and proxy_key:
             api_key_values = {
                 "OPENAI_BASE_URL": proxy_base_url,
@@ -1342,9 +1471,6 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 bypass_hosts=_sandbox_bypass_hosts(proxy_endpoint, service_host),
             )
 
-        session_container_name = (
-            observability.container_name(session_id) if runtime.is_container else None
-        )
         egress_mount = None
         if egress is not None:
             assert internet_proxy_config is not None
@@ -1385,6 +1511,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 egress_stack,
                 egress_state,
                 session_id=session_id,
+                on_cleanup_error=invocation.cleanup_failed,
                 firewall=(
                     egress_sidecar.SandboxFirewall(
                         enabled=bool(sandbox_firewall),
@@ -1413,6 +1540,8 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             mount_storage.mask_path(project, session_id),
             root=mount_storage.storage_root(),
         )
+        stop_endpoint = session_stop.launch_endpoint(runtime)
+        invocation.update(runtime_endpoint=stop_endpoint)
         cmd, log_path, unsupervised, container_stop_argv = _build_session_command(
             args,
             project=project,
@@ -1445,25 +1574,16 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 )
             ),
             session_id=session_id,
+            native_log=log_path,
+            stop_endpoint=stop_endpoint,
             egress_mount=egress_mount,
             sandbox_firewall=sandbox_firewall,
         )
         if runtime.context is not None:
             colima_mounts.check(runtime, colima_mounts.mount_sources(cmd))
-        container_name = session_container_name
-
         print(f"Session: {session_id}")
         if session_container_name:
             print(f"Container: {session_container_name}")
-        record_path = observability.start_record(
-            session_id=session_id,
-            container=session_container_name,
-            project=project,
-            workspace=workspace,
-            agent=run_agent,
-            runtime=runtime.name,
-            agent_proxy_session_header=bool(args.agent_proxy),
-        )
 
         if not unsupervised:
             if args.verbose:
@@ -1495,11 +1615,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                     f"(sandbox URL http://{local_service_network.HOSTNAME}:"
                     f"{internet_proxy_relay.port})"
                 )
-        agent_ran = True
-        session_started_at = datetime.now().astimezone()
-        # Injected API key values are never baked into cmd's argv (see
-        # _build_session_command); supply them through the subprocess
-        # environment instead so they don't show up via `ps`/process listings.
+        invocation.launching()
         if unsupervised:
             assert log_path is not None
             if not args.verbose:
@@ -1513,197 +1629,175 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 env=api_key_values or None,
                 markdown_agent=run_agent,
                 redact=(copilot_token,) if copilot_token else (),
+                on_started=invocation.started,
+                on_stopping=invocation.stopping,
+                on_poll=invocation.poll_stop if stop_endpoint is not None else None,
+                on_cleanup_error=invocation.cleanup_failed,
             )
+        else:
+            exit_code = container_cli.run(
+                cmd,
+                env=api_key_values or None,
+                on_started=invocation.started,
+                on_stopping=invocation.stopping,
+                on_poll=invocation.poll_stop if stop_endpoint is not None else None,
+                container_stop_argv=container_stop_argv,
+                on_cleanup_error=invocation.cleanup_failed,
+            )
+
+        runtime_launch_failed = (
+            invocation.started_at is None
+            or runtime.is_container
+            and exit_code in (125, 126, 127)
+        )
+        if (
+            not runtime_launch_failed
+            and exit_code >= 0
+            and invocation.outcome != "timeout"
+        ):
+            invocation.agent_exit_code = exit_code
+        if stop_endpoint is not None:
+            invocation.poll_stop(advance=False)
+        if invocation.stop_requested and invocation.outcome != "timeout":
+            invocation.stopping("interrupted")
+            exit_code = 143
+        if unsupervised:
+            assert log_path is not None
             if not args.verbose:
                 print(f"Wrote {session.count_lines(log_path)} lines to {log_path}")
-            if run_agent in ("claude", "codex", "opencode", "pi", "copilot"):
-                _write_transcript_markdown(log_path, run_agent)
-            if (
-                run_agent == "pi"
-                and exit_code == 0
-                and observability.pi_json_stream_failed(log_path)
-            ):
-                # Pi's JSON output mode exits 0 even when the turn errored out.
-                exit_code = 1
-                print("[W] Pi reported a failed turn; reporting exit 1")
-            if run_agent == "copilot":
-                exit_code = _reclassify_copilot_exit(exit_code, log_path)
-        else:
-            exit_code = container_cli.run(cmd, env=api_key_values or None)
-
-        rate_limited = (
-            unsupervised
-            and run_agent == "copilot"
-            and exit_code == observability.RATE_LIMIT_EXIT_CODE
-        ) or observability.is_rate_limited_failure(exit_code, log_path)
+            if invocation.outcome is None:
+                if (
+                    run_agent == "pi"
+                    and exit_code == 0
+                    and observability.pi_json_stream_failed(log_path)
+                ):
+                    exit_code = 1
+                    print("[W] Pi reported a failed turn; reporting exit 1")
+                if run_agent == "copilot":
+                    exit_code = _reclassify_copilot_exit(exit_code, log_path)
+        rate_limited = invocation.outcome is None and (
+            (
+                unsupervised
+                and run_agent == "copilot"
+                and exit_code == observability.RATE_LIMIT_EXIT_CODE
+            )
+            or observability.is_rate_limited_failure(exit_code, log_path)
+        )
         if rate_limited:
             exit_code = observability.RATE_LIMIT_EXIT_CODE
+            invocation.outcome = "rate_limited"
             print(
                 "[W] Agent rate limited (HTTP 429); returning temporary-failure exit 75"
             )
-        observability.finish_record(
-            record_path, exit_code=exit_code, rate_limited=rate_limited
-        )
-        record_path = None
+        if runtime_launch_failed and exit_code != 0 and invocation.outcome is None:
+            invocation.failure_stage = "launch"
+            invocation.launch_failed = True
+        invocation.result(exit_code)
         return exit_code
+    except BaseException as exc:
+        if invocation.record is not None:
+            invocation.failed(exc)
+        raise
     finally:
-        # The sandbox container has exited (--rm) by now; remove this session's
-        # private inputs and count what the shared sidecar denied meanwhile.
-        egress_stack.close()
+        invocation.finalizing()
+        cleanup = invocation.cleanup
+        cleanup("remove private session inputs", egress_stack.close)
         if vcs_masks is not None:
-            # Never let cleanup raise out of this finally and replace the
-            # session's exit code; the masks are read-only mounts, but remove
-            # them without following links all the same.
-            try:
-                generated_files.remove(vcs_masks, recursive=True)
-            except (OSError, RuntimeError) as exc:
-                print(f"[W] Could not remove VCS mask sources {vcs_masks}: {exc}")
-        if egress_state is not None and agent_ran:
-            assert runtime is not None
-            _print_egress_denials(runtime, egress_state, started_at=egress_started_at)
-        # An interrupted or crashed run never reaches finish_record above; close
-        # the record here so it doesn't stay "running" forever (orphan detection
-        # would otherwise rest on a PID that the OS is free to reuse).
-        if record_path is not None:
-            observability.finish_record(
-                record_path, exit_code=exit_code, status="interrupted"
+            cleanup(
+                "remove VCS masks", generated_files.remove, vcs_masks, recursive=True
             )
-        if agent_ran and args.agent_proxy:
+        if egress_state is not None and invocation.started_at is not None:
+            assert runtime is not None
+            cleanup(
+                "read egress denials",
+                _print_egress_denials,
+                runtime,
+                egress_state,
+                started_at=egress_started_at,
+            )
+        if invocation.started_at is not None and args.agent_proxy:
             print(
                 f"Gateway usage for this session: uv run agw sessions {session_id} "
                 "(in agentgateway-locally)"
             )
+        if invocation.record is not None:
+            artifacts = invocation.record.data["artifacts"]
+            if artifacts["transcript"] is not None:
+                md_path = None
+                if invocation.started_at is not None:
+                    assert log_path is not None
+                    md_path = cleanup(
+                        "render transcript",
+                        _write_transcript_markdown,
+                        log_path,
+                        run_agent,
+                    )
+                invocation.update(
+                    artifacts={
+                        **artifacts,
+                        "transcript": str(md_path) if md_path else None,
+                    }
+                )
         for plan in reversed(forwarding_plans):
-            plan.close()
+            cleanup("release service forwarding", plan.close)
         if internet_proxy_relay is not None:
-            internet_proxy_relay.close()
+            cleanup("close Internet proxy relay", internet_proxy_relay.close)
         if context_owned:
-            generated_files.remove(context_dir / "api-keys.env")
+            cleanup(
+                "remove staged environment",
+                generated_files.remove,
+                context_dir / "api-keys.env",
+            )
         if context_owned and args.agent_proxy:
             for secret_file in (
                 context_dir / "pi" / "models.json",
                 context_dir / "opencode" / "opencode.json",
             ):
-                generated_files.remove(secret_file)
+                cleanup(
+                    "remove staged provider configuration",
+                    generated_files.remove,
+                    secret_file,
+                )
         if wt is not None:
-            if agent_ran:
-                capture_allowed = True
-                if vcs_layout is not None:
-                    try:
-                        vcs_layout.check_roots()
-                    except ValueError as exc:
-                        print(f"[W] {exc}")
-                        capture_allowed = False
-                if capture_allowed:
-                    _finalize_worktree(
-                        args, project=project, wt=wt, exit_code=exit_code
+            if invocation.started_at is not None:
+                invocation.capture = observability.CaptureResult("failed")
+                if vcs_layout is None or cleanup(
+                    "verify workspace metadata", _check_capture_roots, vcs_layout
+                ):
+                    captured = cleanup(
+                        "capture workspace",
+                        _finalize_worktree,
+                        args,
+                        project=project,
+                        wt=wt,
+                        exit_code=invocation.exit_code,
                     )
+                    if isinstance(captured, observability.CaptureResult):
+                        invocation.capture = captured
+                        if captured.cleanup_error:
+                            invocation.cleanup_failed(captured.cleanup_error)
             elif isinstance(wt, jj_workspace_mod.JjWorkspace):
-                jj_workspace_mod.remove(project, wt)
-        if agent_ran and args.json_summary:
-            assert run_agent is not None
-            _write_json_summary(
-                args.json_summary,
-                session_id=session_id,
-                container_name=container_name,
-                workspace=workspace,
-                agent=run_agent,
-                worktree=wt,
-                project=project,
-                exit_code=exit_code,
-                started_at=session_started_at,
-                ended_at=datetime.now().astimezone(),
-            )
+                errors = cleanup(
+                    "discard unused jj workspace", jj_workspace_mod.remove, project, wt
+                )
+                for operation in errors or ():
+                    invocation.cleanup_failed(operation)
 
 
-def _write_json_summary(
-    destination: str,
-    *,
-    session_id: str,
-    container_name: str | None,
-    workspace: Path,
-    agent: str,
-    worktree,
-    project: Path,
-    exit_code: int,
-    started_at: datetime | None,
-    ended_at: datetime,
-) -> None:
-    """Best-effort: report the finished session as one JSON object.
-
-    Runs from ``main()``'s ``finally`` block, so — like the markdown transcript
-    — every failure is reported and swallowed: raising here would replace the
-    session's own exit code with a traceback after the agent has already run.
-    """
+def _check_capture_roots(layout: vcs_access.Layout) -> bool:
     try:
-        _write_json_summary_unguarded(
-            destination,
-            session_id=session_id,
-            container_name=container_name,
-            workspace=workspace,
-            agent=agent,
-            worktree=worktree,
-            project=project,
-            exit_code=exit_code,
-            started_at=started_at,
-            ended_at=ended_at,
-        )
-    except Exception as exc:  # noqa: BLE001 - best-effort sidecar, never fatal
-        print(f"[W] Could not write JSON session summary: {exc}")
+        layout.check_roots()
+    except ValueError as exc:
+        print(f"[W] {exc}")
+        raise
+    return True
 
 
-def _write_json_summary_unguarded(
-    destination: str,
-    *,
-    session_id: str,
-    container_name: str | None,
-    workspace: Path,
-    agent: str,
-    worktree,
-    project: Path,
-    exit_code: int,
-    started_at: datetime | None,
-    ended_at: datetime,
-) -> None:
-    bookmark = None
-    change_id = None
-    if worktree is not None:
-        bookmark = worktree.branch if _is_git_worktree(worktree) else worktree.bookmark
-        if isinstance(worktree, jj_workspace_mod.JjWorkspace):
-            change_id = jj_workspace_mod.change_id(project, worktree.bookmark)
-    payload = {
-        "session_id": session_id,
-        "container_name": container_name,
-        "workspace_path": str(workspace.resolve()),
-        "agent": agent,
-        "bookmark": bookmark,
-        "jj_change_id": change_id,
-        "exit_code": exit_code,
-        "started_at": started_at.isoformat() if started_at else None,
-        "ended_at": ended_at.isoformat(),
-    }
-    line = json.dumps(payload, separators=(",", ":"), sort_keys=True)
-    if destination == "-":
-        print(line)
-        return
-    path = Path(destination).expanduser()
-    generated_files.ensure_dir(path.parent)
-    generated_files.write_text(path, line + "\n", mode=0o600)
-
-
-def _write_transcript_markdown(log_path: Path, agent: str | None = None) -> None:
-    """Best-effort: render a markdown transcript beside the JSON session log.
-
-    Transcript generation must never fail the run, so any parsing/IO error is
-    reported and swallowed.
-    """
-    try:
-        md_path = transcript.log_to_markdown(log_path, agent)
-    except Exception as exc:  # noqa: BLE001 - best-effort sidecar, never fatal
-        print(f"[W] Could not write markdown transcript: {exc}")
-        return
+def _write_transcript_markdown(log_path: Path, agent: str | None = None) -> Path | None:
+    md_path = transcript.log_to_markdown(log_path, agent)
     if md_path is not None:
         print(f"Transcript: {md_path}")
+    return md_path
 
 
 def _requested_agent(args) -> str | None:
@@ -2180,6 +2274,7 @@ def _egress_session_inputs(
     *,
     session_id: str,
     firewall: egress_sidecar.SandboxFirewall | None = None,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> str:
     """Write ``sessions/<sid>/sandbox/`` (removed when the stack closes).
 
@@ -2188,7 +2283,11 @@ def _egress_session_inputs(
     sessions = sidecar.layout.sessions
     session_ca_module.remove_stale(sessions)
     directory = stack.enter_context(
-        session_ca_module.session_directory(session_id.lower(), root=sessions)
+        session_ca_module.session_directory(
+            session_id.lower(),
+            root=sessions,
+            on_cleanup_error=on_cleanup_error,
+        )
     )
     sandbox = egress_sidecar.write_sandbox_inputs(
         directory, ca=sidecar.ca, upstream_ca=sidecar.upstream_ca, firewall=firewall
@@ -3559,7 +3658,7 @@ def _validate_session_inputs(args) -> None:
     # only be warned about — so reject an unusable destination while the run can
     # still be aborted cleanly.
     if getattr(args, "json_summary", None) and args.json_summary != "-":
-        summary_path = Path(args.json_summary).expanduser().resolve()
+        summary_path = Path(args.json_summary).expanduser().absolute()
         if summary_path.is_dir():
             raise SystemExit(f"--json-summary must not be a directory: {summary_path}")
         if not summary_path.parent.is_dir() and summary_path.parent.exists():
@@ -3718,27 +3817,32 @@ def _validate_worktree_project(project: Path) -> None:
         )
 
 
-def _finalize_worktree(args, *, project: Path, wt, exit_code: int) -> None:
+def _finalize_worktree(
+    args,
+    *,
+    project: Path,
+    wt,
+    exit_code: int | None,
+) -> observability.CaptureResult:
     session_failed = exit_code != 0
     message = _session_commit_message(
         wt.branch if _is_git_worktree(wt) else wt.bookmark
     )
     if isinstance(wt, jj_workspace_mod.JjWorkspace):
-        jj_workspace_mod.finalize(
+        return jj_workspace_mod.finalize(
             project,
             wt,
             keep_workspace=args.keep_workspace,
             session_failed=session_failed,
             message=message,
         )
-    else:
-        worktree_mod.finalize(
-            project,
-            wt,
-            keep_workspace=args.keep_workspace,
-            session_failed=session_failed,
-            message=message,
-        )
+    return worktree_mod.finalize(
+        project,
+        wt,
+        keep_workspace=args.keep_workspace,
+        session_failed=session_failed,
+        message=message,
+    )
 
 
 def _is_git_worktree(wt) -> bool:
@@ -3877,6 +3981,8 @@ def _build_session_command(
     ollama_add_hosts: list[str] | None = None,
     network: str | None = None,
     session_id: str | None = None,
+    native_log: Path | None = None,
+    stop_endpoint: dict | None = None,
     egress_mount: str | None = None,
     vcs_layout: vcs_access.Layout | None = None,
     vcs_mask_dir: Path | None = None,
@@ -4024,13 +4130,15 @@ def _build_session_command(
     )
 
     if unsupervised:
-        log_path = (
+        log_path = native_log or (
             Path(args.log).expanduser().absolute()
             if args.log
             else session.default_log_path(
                 project, args.branch, run_agent, create=create_prompt_files
             )
         )
+        if native_log is not None and not args.log and create_prompt_files:
+            generated_files.ensure_dir(native_log.parent)
         run_mode_agent = f"{run_agent}-headless"
         if args.prompt:
             source_prompt = _resolve_required_path(args.prompt, what="--prompt file")
@@ -4175,6 +4283,9 @@ def _build_session_command(
             extra_env=extra_env,
             env_file=staged_api_key_env_file if use_api_key_env_file else None,
             container_name=container_name,
+            session_label=(session_stop.LABEL, session_id)
+            if stop_endpoint and session_id
+            else None,
             forward_credentials=forward_credentials,
             add_hosts=(
                 ollama_add_hosts or ([ollama_add_host] if ollama_add_host else [])
@@ -4208,6 +4319,12 @@ def _build_session_command(
             )
         except ValueError as exc:
             raise SystemExit(f"Invalid --mount for --runtime chroot: {exc}") from exc
+    if stop_endpoint is not None:
+        command = session_stop.bind_command(runtime, command, stop_endpoint)
+        if container_stop_argv is not None:
+            container_stop_argv = session_stop.bind_command(
+                runtime, container_stop_argv, stop_endpoint
+            )
     return (
         command,
         log_path,

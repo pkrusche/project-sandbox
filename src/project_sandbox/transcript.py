@@ -19,6 +19,14 @@ from . import generated_files
 # Tool results (and to a lesser extent tool inputs) can be enormous. Cap them so
 # the transcript stays readable; the full payload remains in the .log sidecar.
 _MAX_BLOCK_CHARS = 2000
+STRUCTURED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot")
+
+
+def markdown_path(log_path: Path) -> Path:
+    candidate = log_path.with_suffix(".md")
+    return (
+        candidate if candidate != log_path else log_path.with_suffix(".transcript.md")
+    )
 
 
 def log_to_markdown(log_path: Path, agent: str | None = None) -> Path | None:
@@ -47,7 +55,7 @@ def log_to_markdown(log_path: Path, agent: str | None = None) -> Path | None:
         markdown = render_copilot_markdown(events)
     else:
         return None
-    md_path = log_path.with_suffix(".md")
+    md_path = markdown_path(log_path)
     generated_files.write_text(md_path, markdown, mode=0o600)
     return md_path
 

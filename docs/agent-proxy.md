@@ -106,9 +106,11 @@ import os
 
 from openai import OpenAI
 
-client = OpenAI(default_headers={
-    "x-project-sandbox-session-id": os.environ["AGENTGATEWAY_SESSION_ID"],
-})
+client = OpenAI(
+    default_headers={
+        "x-project-sandbox-session-id": os.environ["AGENTGATEWAY_SESSION_ID"],
+    }
+)
 ```
 
 The header is for usage attribution. The gateway still authenticates with its

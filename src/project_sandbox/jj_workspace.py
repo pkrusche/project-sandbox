@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import host_locks
+from .observability import CaptureResult
 from .workspace_lease import WorkspaceLease
 
 
@@ -254,7 +255,7 @@ def finalize(
     keep_workspace: bool,
     session_failed: bool,
     message: str,
-) -> None:
+) -> CaptureResult:
     """Capture the session's work on the bookmark, then remove the workspace.
 
     The single after-session action never integrates into the default
@@ -275,7 +276,7 @@ def finalize(
     """
     if ws.lease is None or not ws.lease.active:
         print(f"workspace lease is not active — workspace left in place at {ws.path}")
-        return
+        return CaptureResult("failed")
     with ws.lease, _workspace_lock(repo):
         ws_name = ws.path.name
 
@@ -289,34 +290,75 @@ def finalize(
                 target = "@"
                 if not _description(ws.path, target):
                     _jj(ws.path, ["describe", "-r", target, "-m", message])
+            tip = _revision_ids(ws.path, target)
+            if tip is None:
+                print(
+                    f"could not capture a single session tip — workspace left in place at {ws.path}"
+                )
+                return CaptureResult("failed")
             _jj(
                 ws.path,
-                ["bookmark", "set", "--allow-backwards", ws.bookmark, "-r", target],
+                ["bookmark", "set", "--allow-backwards", ws.bookmark, "-r", tip[0]],
             )
-        except subprocess.CalledProcessError:
+            if _revision_ids(ws.path, ws.bookmark) != tip:
+                print(
+                    f"could not verify capture — workspace left in place at {ws.path}"
+                )
+                return CaptureResult("failed")
+        except (OSError, subprocess.CalledProcessError):
             print(
                 f"could not capture session changes — workspace left in place at {ws.path}"
             )
-            return
+            return CaptureResult("failed")
 
+        result = CaptureResult("captured", jj_commit_id=tip[0], jj_change_id=tip[1])
         if session_failed:
             print(f"session failed — workspace left in place at {ws.path}")
-            return
+            return result
         if keep_workspace:
             print(f"workspace kept at {ws.path} (bookmark '{ws.bookmark}')")
-            return
+            return result
 
         try:
             _jj(repo, ["workspace", "forget", ws_name])
-        except subprocess.CalledProcessError:
+            shutil.rmtree(ws.path)
+        except FileNotFoundError:
+            pass
+        except (OSError, subprocess.CalledProcessError):
             print(
                 f"could not forget workspace {ws_name}; workspace left in place at {ws.path}"
             )
-            return
-        shutil.rmtree(ws.path, ignore_errors=True)
+            return CaptureResult(
+                "captured",
+                jj_commit_id=tip[0],
+                jj_change_id=tip[1],
+                cleanup_error="remove jj workspace",
+            )
+        return result
 
 
-def remove(repo: Path, ws: JjWorkspace) -> None:
+def _revision_ids(repo: Path, revision: str) -> tuple[str, str] | None:
+    lines = _jj(
+        repo,
+        [
+            "log",
+            "--ignore-working-copy",
+            "--no-graph",
+            "-r",
+            revision,
+            "-T",
+            'commit_id ++ " " ++ change_id ++ "\n"',
+        ],
+        capture=True,
+    ).splitlines()
+    if len(lines) == 1:
+        fields = lines[0].split()
+        if len(fields) == 2:
+            return fields[0], fields[1]
+    return None
+
+
+def remove(repo: Path, ws: JjWorkspace) -> list[str]:
     """Drop artifacts this session created, for the build-failure path (agent
     never ran). Only freshly-created artifacts are removed: a reused bookmark or
     a kept, reused workspace is left in place so a prior session's work is never
@@ -324,19 +366,26 @@ def remove(repo: Path, ws: JjWorkspace) -> None:
     """
     if ws.lease is None or not ws.lease.active:
         print(f"workspace lease is not active — workspace left in place at {ws.path}")
-        return
+        return ["release unused jj workspace"]
+    errors = []
     with ws.lease, _workspace_lock(repo):
         if ws.created_bookmark:
             try:
                 _jj(repo, ["bookmark", "delete", ws.bookmark])
-            except subprocess.CalledProcessError:
-                pass
+            except (OSError, subprocess.CalledProcessError):
+                errors.append("delete unused jj bookmark")
         if ws.created_workspace:
             try:
                 _jj(repo, ["workspace", "forget", ws.path.name])
-            except subprocess.CalledProcessError:
+            except (OSError, subprocess.CalledProcessError):
+                errors.append("forget unused jj workspace")
+            try:
+                shutil.rmtree(ws.path)
+            except FileNotFoundError:
                 pass
-            shutil.rmtree(ws.path, ignore_errors=True)
+            except OSError:
+                errors.append("remove unused jj workspace")
+    return errors
 
 
 @functools.cache

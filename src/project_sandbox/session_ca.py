@@ -253,7 +253,10 @@ def _write_new(path: Path, data: bytes, mode: int) -> None:
 
 @contextmanager
 def session_directory(
-    session_id: str, *, root: Path | None = None
+    session_id: str,
+    *,
+    root: Path | None = None,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> Generator[Path, None, None]:
     """Create ``<root>/<session_id>`` (0700), hold its lock, delete it on exit.
 
@@ -282,7 +285,13 @@ def session_directory(
         finally:
             os.close(fd)  # releases the lock
     finally:
-        shutil.rmtree(directory, ignore_errors=True)
+        try:
+            shutil.rmtree(directory)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if on_cleanup_error is not None:
+                on_cleanup_error("remove egress session inputs")
 
 
 def is_live(directory: Path) -> bool:

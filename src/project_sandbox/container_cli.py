@@ -86,6 +86,14 @@ def colima_start_hint(runtime: Runtime) -> str:
     return f"colima start --profile {runtime.profile}"
 
 
+def is_colima_socket(path: Path, profile: str) -> bool:
+    return (
+        path.name == "docker.sock"
+        and path.parent.name == profile
+        and "colima" in {part.lower().lstrip(".") for part in path.parts}
+    )
+
+
 def verify_colima_profile(
     runtime: Runtime,
     *,
@@ -125,12 +133,7 @@ def verify_colima_profile(
         if endpoint.startswith("unix://")
         else None
     )
-    if (
-        sock is None
-        or sock.name != "docker.sock"
-        or sock.parent.name != runtime.profile
-        or "colima" not in {part.lower().lstrip(".") for part in sock.parts}
-    ):
+    if sock is None or not is_colima_socket(sock, runtime.profile):
         raise SystemExit(
             f"Docker context {runtime.context!r} points at {endpoint or 'nothing'}, "
             f"which is not Colima profile {runtime.profile!r}'s Docker socket; "
@@ -504,6 +507,7 @@ def build_run_argv(
     copilot_cfg: Path | None = None,
     copilot_host: str = copilot_auth.DEFAULT_HOST,
     container_name: str | None = None,
+    session_label: tuple[str, str] | None = None,
     forward_credentials: bool = True,
     add_hosts: Sequence[str] = (),
     network: str | None = None,
@@ -540,6 +544,11 @@ def build_run_argv(
         argv += ["--shm-size", shm_size]
     if container_name:
         argv += ["--name", container_name]
+    if session_label is not None:
+        name, value = session_label
+        # Docker's init forwards TERM to the agent, including workloads whose
+        # default signal disposition would be ignored if they ran as PID 1.
+        argv += ["--init", "--label", f"{name}={value}"]
     if interactive:
         argv.append("-it")
     if firewall_enabled and firewall_capabilities:
@@ -736,7 +745,11 @@ def image_identity(runtime: Runtime, reference: str) -> str:
 
 @contextmanager
 def pinned_image(
-    runtime: Runtime, reference: str, identity: str
+    runtime: Runtime,
+    reference: str,
+    identity: str,
+    *,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> Generator[str, None, None]:
     """Pin a launch while the caller holds the image lock during entry.
 
@@ -761,7 +774,10 @@ def pinned_image(
         # Remove only our alias, never force deletion or prune shared layers.
         remove = "delete" if apple else "rm"
         if run(runtime.argv("image", remove, alias)) != 0:
-            print(f"[W] Could not remove session image alias {alias}")
+            if on_cleanup_error is not None:
+                on_cleanup_error("remove pinned image")
+            else:
+                print(f"[W] Could not remove session image alias {alias}")
 
 
 def ensure_system_started(
@@ -794,13 +810,40 @@ def _run_quietable(cmd: list[str], *, verbose: bool, cwd: str | None = None) -> 
 
 
 def run(
-    argv: list[str], *, dry_run: bool = False, env: dict[str, str] | None = None
+    argv: list[str],
+    *,
+    dry_run: bool = False,
+    env: dict[str, str] | None = None,
+    on_started: Callable[[], None] | None = None,
+    on_poll: Callable[[], bool] | None = None,
+    on_stopping: Callable[[str], None] | None = None,
+    container_stop_argv: list[str] | None = None,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> int:
     if dry_run:
         print(shlex.join(argv))
         return 0
     try:
-        return subprocess.run(argv, check=False, env=session.merged_env(env)).returncode
+        if on_started is None:
+            return subprocess.run(
+                argv, check=False, env=session.merged_env(env)
+            ).returncode
+        with subprocess.Popen(argv, env=session.merged_env(env)) as child:
+            try:
+                on_started()
+                return session.wait(child, on_poll=on_poll)
+            except BaseException as exc:
+                if on_stopping is not None and isinstance(
+                    exc, (SystemExit, KeyboardInterrupt)
+                ):
+                    on_stopping("interrupted")
+                if child.poll() is None:
+                    if container_stop_argv is not None:
+                        session.stop_container(
+                            container_stop_argv, on_cleanup_error=on_cleanup_error
+                        )
+                    child.kill()
+                raise
     except FileNotFoundError:
         print(f"{argv[0]} CLI not found on PATH")
         return 127

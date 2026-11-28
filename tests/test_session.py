@@ -255,7 +255,9 @@ class SessionTests(TestCase):
                         container_stop_argv=stop_argv,
                     )
 
-        terminate.assert_called_once_with(proc, container_stop_argv=stop_argv)
+        terminate.assert_called_once_with(
+            proc, container_stop_argv=stop_argv, on_cleanup_error=None
+        )
 
     def test_default_log_path_is_unique_within_the_same_second(self) -> None:
         timestamps = [

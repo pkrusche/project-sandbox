@@ -144,7 +144,7 @@ class CliRelayTests(TestCase):
         upstream = FakeProxy()
         self.addCleanup(upstream.close)
 
-        def run(cmd, env=None):
+        def run(cmd, env=None, **_kwargs):
             observed["env"] = dict(env or {})
             url = observed["env"].get("HTTP_PROXY", "")
             observed["url"] = url

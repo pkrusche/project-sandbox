@@ -2,12 +2,16 @@
 
 import json
 import os
+import re
+import sys
+import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import generated_files, mount_storage, transcript
+from . import generated_files, process_identity, transcript
 
 RATE_LIMIT_EXIT_CODE = 75  # EX_TEMPFAIL: callers should retry after a backoff.
 TIMEOUT_EXIT_CODE = 124  # Matches session.run()'s timeout exit code.
@@ -39,116 +43,212 @@ def state_dir() -> Path:
     return base / "project-sandbox" / "sessions"
 
 
-def start_record(
-    *,
-    session_id: str,
-    container: str | None,
-    project: Path,
-    workspace: Path,
-    agent: str,
-    runtime: str,
-    agent_proxy_session_header: bool = False,
-) -> Path | None:
-    """Open a session record, or return ``None`` if it cannot be written.
+SCHEMA_VERSION = 2
+_SESSION_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
 
-    Recording is observability, not part of running the agent: an unwritable
-    state directory (read-only or unset ``HOME``, a full disk) must degrade to
-    "no record for this session" rather than abort a run whose image is already
-    built. Every other entry point in this module is best-effort for the same
-    reason.
-    """
-    record = {
-        "session_id": session_id,
-        "container_name": container,
-        "project_path": str(project),
-        "workspace_path": str(workspace),
-        "agent": agent,
-        "runtime": runtime,
-        "status": "running",
-        "pid": os.getpid(),
-        "started_at": _now(),
-        "ended_at": None,
-        "exit_code": None,
-        "rate_limited": False,
+
+@dataclass(frozen=True)
+class CaptureResult:
+    status: str = "not_applicable"
+    git_commit_id: str | None = None
+    jj_commit_id: str | None = None
+    jj_change_id: str | None = None
+    cleanup_error: str | None = None
+
+
+def caller_id(value: str) -> str:
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeError:
+        size = 0
+    if not 1 <= size <= 256 or any(unicodedata.category(c) == "Cc" for c in value):
+        raise ValueError("expected 1–256 UTF-8 bytes without control characters")
+    return value
+
+
+def artifact_paths(
+    log: Path | None, markdown: Path | None, summary: str | None
+) -> dict:
+    return {
+        "agent_log": str(log) if log is not None else None,
+        "transcript": str(markdown) if markdown is not None else None,
+        "summary": summary if summary != "-" else None,
+        "summary_destination": ("stdout" if summary == "-" else "file")
+        if summary
+        else None,
     }
-    if agent_proxy_session_header:
-        record["agent_proxy_session_header"] = True
-    try:
-        # state_dir() itself can fail: Path.home() raises when HOME is unset and
-        # the user has no passwd entry.
-        path = state_dir() / f"{session_id}.json"
-        _write(path, record)
-    except (OSError, RuntimeError) as exc:
-        print(f"[W] Could not record session {session_id}: {exc}")
-        return None
-    return path
 
 
-def finish_record(
-    path: Path | None,
-    *,
-    exit_code: int,
-    rate_limited: bool = False,
-    status: str | None = None,
-) -> None:
-    """Close out a record. ``status`` overrides the exit-code-derived default.
+class SessionRecord:
+    """The launcher owns the snapshot throughout the invocation."""
 
-    Callers pass an explicit status for sessions that never reached their
-    normal end (an interrupt, or an exception on the way out): leaving those
-    records as ``running`` would make orphan detection depend on PID liveness
-    alone, which a reused PID can defeat indefinitely.
-    """
-    if path is None:
-        return
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        project: Path,
+        agent: str,
+        bookmark: str | None,
+        caller: str | None,
+        artifacts: dict,
+        agent_proxy_session_header: bool = False,
+    ):
+        pid = os.getpid()
+        now = timestamp()
+        self.data: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "session_id": session_id,
+            "caller_id": caller,
+            "project_path": str(project),
+            "workspace_path": str(project) if bookmark is None else None,
+            "bookmark": bookmark,
+            "agent": agent,
+            "runtime": None,
+            "runtime_context": None,
+            "runtime_endpoint": None,
+            "container_name": None,
+            "status": "running",
+            "phase": "preparing",
+            "outcome": None,
+            "failure_stage": None,
+            "pid": pid,
+            "process_identity": process_identity.probe(pid)[0],
+            "started_at": now,
+            "updated_at": now,
+            "ended_at": None,
+            "exit_code": None,
+            "agent_exit_code": None,
+            "launcher_exit_code": None,
+            "rate_limited": False,
+            "artifacts": artifacts,
+            "capture": capture_payload(
+                CaptureResult("unknown" if bookmark else "not_applicable")
+            ),
+            "finalization_status": None,
+            "cleanup_errors": [],
+            "summary_publication": None,
+            "runtime_launch_attempted": False,
+        }
+        if agent_proxy_session_header:
+            self.data["agent_proxy_session_header"] = True
+        self.path = None
+        try:
+            self.path = state_dir() / f"{session_id}.json"
+        except (OSError, RuntimeError):
+            warn_write(
+                "publish session record", f"{session_id} in the session registry"
+            )
+        self.update()
+
+    def update(self, **fields: Any) -> None:
+        self.data.update(fields, updated_at=timestamp())
+        if self.path is not None:
+            try:
+                _write(self.path, self.data)
+            except (OSError, RuntimeError, ValueError):
+                warn_write("publish session record", self.path)
+
+
+def capture_payload(result: CaptureResult) -> dict:
+    return {
+        "status": result.status,
+        "git_commit_id": result.git_commit_id,
+        "jj_commit_id": result.jj_commit_id,
+        "jj_change_id": result.jj_change_id,
+    }
+
+
+def warn_write(operation: str, destination: Path | str) -> None:
+    print(f"[W] Could not {operation} at {str(destination)!r}", file=sys.stderr)
+
+
+class RecordError(ValueError):
+    """A registry snapshot was absent, unsafe, unreadable or malformed."""
+
+
+def valid_session_id(session_id: str) -> bool:
+    return _SESSION_KEY.fullmatch(session_id) is not None
+
+
+def _invalid_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _read_record(path: Path, session_id: str) -> dict[str, Any]:
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    record.update(
-        status=status or ("rate_limited" if rate_limited else "completed"),
-        ended_at=_now(),
-        exit_code=exit_code,
-        rate_limited=rate_limited,
-    )
-    try:
-        _write(path, record)
+        record = json.loads(
+            generated_files.read_text(path, single_link=True),
+            parse_constant=_invalid_constant,
+        )
+    except FileNotFoundError as exc:
+        raise RecordError(f"Session {session_id} was not found") from exc
     except OSError as exc:
-        print(f"[W] Could not update session record {path}: {exc}")
+        raise RecordError(f"Could not read session {session_id}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise RecordError(f"Invalid record for session {session_id}") from exc
+    if not isinstance(record, dict) or record.get("session_id") != session_id:
+        raise RecordError(f"Invalid record for session {session_id}")
+    launcher = process_identity.state(record.get("pid"), record.get("process_identity"))
+    record["launcher_state"] = launcher
+    if record.get("status") == "running" and launcher == "gone":
+        record["status"] = "orphaned"
+    return record
+
+
+def read_record(session_id: str) -> dict[str, Any]:
+    if not valid_session_id(session_id):
+        raise RecordError("Invalid session ID")
+    try:
+        path = state_dir() / f"{session_id}.json"
+    except (OSError, RuntimeError) as exc:
+        raise RecordError("Could not open the session registry") from exc
+    return _read_record(path, session_id)
 
 
 def list_records() -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+    records = []
     try:
         directory = state_dir()
-    except RuntimeError:  # no resolvable home; nothing was ever recorded
+        with generated_files.directory(directory) as fd:
+            names = sorted(os.listdir(fd))
+    except (OSError, RuntimeError):
         return records
-    if not directory.exists():
-        return records
-    for path in sorted(directory.glob("*.json")):
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    for name in names:
+        session_id = name.removesuffix(".json")
+        if name == session_id or not valid_session_id(session_id):
             continue
-        if record.get("status") == "running" and not _pid_exists(record.get("pid")):
-            record["status"] = "orphaned"
-        records.append(record)
+        try:
+            records.append(_read_record(directory / name, session_id))
+        except RecordError:
+            continue
     return records
+
+
+def print_record(record: dict, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(record, separators=(",", ":"), sort_keys=True))
+    else:
+        print("SESSION ID\tSTATUS\tCONTAINER\tWORKSPACE")
+        _print_row(record)
 
 
 def print_sessions(*, as_json: bool) -> None:
     records = list_records()
     if as_json:
         print(json.dumps(records, separators=(",", ":"), sort_keys=True))
-        return
-    if not records:
+    elif not records:
         print("No recorded sessions.")
-        return
-    print("SESSION ID\tSTATUS\tCONTAINER\tWORKSPACE")
-    for item in records:
-        print(
-            f"{item.get('session_id', '-')}\t{item.get('status', '-')}\t"
-            f"{item.get('container_name') or '-'}\t{item.get('workspace_path', '-')}"
-        )
+    else:
+        print("SESSION ID\tSTATUS\tCONTAINER\tWORKSPACE")
+        for record in records:
+            _print_row(record)
+
+
+def _print_row(item: dict) -> None:
+    print(
+        f"{item['session_id']}\t{item.get('status', '-')}\t"
+        f"{item.get('container_name') or '-'}\t{item.get('workspace_path') or '-'}"
+    )
 
 
 def is_rate_limited_failure(exit_code: int, log_path: Path | None) -> bool:
@@ -286,25 +386,26 @@ def log_is_rate_limited(path: Path) -> bool:
     return any(marker in text for marker in markers)
 
 
-def _pid_exists(value: object) -> bool:
-    if not isinstance(value, int) or value <= 0:
-        return False
+def timestamp(value: datetime | None = None) -> str:
+    return (value or datetime.now(UTC)).astimezone(UTC).isoformat()
+
+
+def mark_legacy_orphaned(session_id: str) -> None:
+    """Keep the e2e reaper's legacy marker without changing witnessed v2 fields."""
     try:
-        os.kill(value, 0)
-    except (ProcessLookupError, ValueError):
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
+        record = read_record(session_id)
+        if "schema_version" not in record and record.get("status") == "orphaned":
+            record.pop("launcher_state", None)
+            path = state_dir() / f"{session_id}.json"
+            record.update(ended_at=timestamp(), exit_code=-1, rate_limited=False)
+            _write(path, record)
+    except (OSError, RuntimeError, ValueError):
+        warn_write("mark legacy orphaned session", session_id)
 
 
 def _write(path: Path, value: dict[str, Any]) -> None:
-    mount_storage.ensure_private_dirs(path.parent)
-    generated_files.ensure_dir(path.parent)
+    with generated_files.directory(path.parent, create=True, mode=0o700):
+        pass
     generated_files.write_text(
         path,
         json.dumps(value, separators=(",", ":"), sort_keys=True) + "\n",

@@ -1222,6 +1222,7 @@ class CliTests(TestCase):
         )
 
         def fake_run(cmd, *, log_path, **kwargs):
+            kwargs["on_started"]()
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_path.write_text(failed_turn + "\n", encoding="utf-8")
             return 0
@@ -3851,105 +3852,45 @@ class FinalizeWorktreeTests(TestCase):
 
 
 class JsonSessionSummaryTests(TestCase):
-    def test_writes_compact_file_summary_for_git_worktree(self) -> None:
+    def test_stdout_summary_includes_legacy_jj_change_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            project = root / "project"
-            workspace = root / "project-worktrees" / "feat"
-            project.mkdir()
-            workspace.mkdir(parents=True)
-            destination = root / "reports" / "summary.json"
-            wt = cli.worktree_mod.Worktree(path=workspace, branch="feat")
-            started = cli.datetime.fromisoformat("2026-08-13T10:00:00+00:00")
-            ended = cli.datetime.fromisoformat("2026-08-13T10:01:00+00:00")
-
-            cli._write_json_summary(
-                str(destination),
-                session_id="abcdef0123456789",
-                container_name="project-sandbox-abcdef012345",
-                workspace=workspace,
-                agent="codex",
-                worktree=wt,
-                project=project,
-                exit_code=7,
-                started_at=started,
-                ended_at=ended,
-            )
-
-            raw = destination.read_text(encoding="utf-8")
-            self.assertEqual(raw.count("\n"), 1)
-            self.assertEqual(
-                json.loads(raw),
-                {
-                    "agent": "codex",
-                    "bookmark": "feat",
-                    "container_name": "project-sandbox-abcdef012345",
-                    "ended_at": "2026-08-13T10:01:00+00:00",
-                    "exit_code": 7,
-                    "jj_change_id": None,
-                    "session_id": "abcdef0123456789",
-                    "started_at": "2026-08-13T10:00:00+00:00",
-                    "workspace_path": str(workspace.resolve()),
-                },
-            )
-
-    def test_stdout_summary_includes_jj_change_id(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "project"
-            workspace = Path(tmp) / "workspace"
-            project.mkdir()
-            workspace.mkdir()
-            ws = cli.jj_workspace_mod.JjWorkspace(
-                path=workspace, bookmark="automation/run"
-            )
+            invocation = cli.session_lifecycle.Invocation()
+            invocation.summary = "-"
             out = io.StringIO()
             with (
-                patch.object(
-                    cli.jj_workspace_mod, "change_id", return_value="zvlyw3m0"
-                ),
+                patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
                 contextlib.redirect_stdout(out),
             ):
-                cli._write_json_summary(
-                    "-",
-                    session_id="session",
-                    container_name=None,
-                    workspace=workspace,
+                invocation.record = cli.observability.SessionRecord(
+                    session_id="s1",
+                    project=Path(tmp),
                     agent="bash",
-                    worktree=ws,
-                    project=project,
-                    exit_code=0,
-                    started_at=cli.datetime.now().astimezone(),
-                    ended_at=cli.datetime.now().astimezone(),
+                    bookmark="automation/run",
+                    caller=None,
+                    artifacts={},
                 )
-
-            payload = json.loads(out.getvalue())
-            self.assertEqual(payload["bookmark"], "automation/run")
-            self.assertEqual(payload["jj_change_id"], "zvlyw3m0")
+                invocation.legacy_change_id = lambda: "zvlyw3m0"
+                invocation.result(0)
+                invocation.finish()
+        raw = out.getvalue()
+        self.assertEqual(raw.count("\n"), 1)
+        payload = json.loads(raw)
+        self.assertEqual(payload["bookmark"], "automation/run")
+        self.assertEqual(payload["jj_change_id"], "zvlyw3m0")
 
     def test_write_failure_warns_instead_of_raising(self) -> None:
-        """The summary is written from main()'s finally block: an IO failure
-        there must not replace the session's exit code with a traceback."""
         with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp)
-            # Parent exists as a *file*, so mkdir()/write_text() both fail.
-            blocker = project / "blocker"
+            blocker = Path(tmp) / "blocker"
             blocker.write_text("", encoding="utf-8")
             out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                cli._write_json_summary(
+            with contextlib.redirect_stderr(out):
+                status = cli.session_lifecycle.write_summary(
                     str(blocker / "summary.json"),
-                    session_id="session",
-                    container_name=None,
-                    workspace=project,
-                    agent="codex",
-                    worktree=None,
-                    project=project,
-                    exit_code=0,
-                    started_at=None,
-                    ended_at=cli.datetime.now().astimezone(),
+                    {"private": "hidden"},
                 )
-
-            self.assertIn("Could not write JSON session summary", out.getvalue())
+        self.assertEqual(status, "failed")
+        self.assertIn("Could not write JSON session summary", out.getvalue())
+        self.assertNotIn("hidden", out.getvalue())
 
     def test_unusable_destination_is_rejected_before_the_session(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3969,15 +3910,15 @@ class SessionsListCommandTests(TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
         ):
-            path = cli.observability.start_record(
+            writer = cli.observability.SessionRecord(
                 session_id="s1",
-                container="project-sandbox-s1",
                 project=Path("/project"),
-                workspace=Path("/workspace"),
                 agent="codex",
-                runtime="docker",
+                bookmark=None,
+                caller=None,
+                artifacts={},
             )
-            cli.observability.finish_record(path, exit_code=0)
+            writer.update(exit_code=0, status="completed", phase="finished")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 rc = cli.main(["sessions", "list", "--json"])
@@ -6857,7 +6798,7 @@ class TerminationSignalTests(TestCase):
         # the bridge listeners it had started.
         cleaned_up = []
 
-        def fake_main(_argv):
+        def fake_main(_argv, **_kwargs):
             try:
                 os.kill(os.getpid(), signal.SIGTERM)
                 return 0
@@ -6880,7 +6821,7 @@ class TerminationSignalTests(TestCase):
         )
 
     def test_repeated_signal_does_not_interrupt_teardown(self) -> None:
-        def fake_main(_argv):
+        def fake_main(_argv, **_kwargs):
             try:
                 os.kill(os.getpid(), signal.SIGTERM)
             finally:
@@ -6981,6 +6922,7 @@ class CopilotAgentTests(TestCase):
         captured: dict = {}
 
         def fake_run(cmd, *, log_path, **kwargs):
+            kwargs["on_started"]()
             captured["cmd"] = cmd
             captured["kwargs"] = kwargs
             token_dir = mounted_source(cmd, "/project-sandbox-secrets/copilot")
@@ -8141,6 +8083,8 @@ class EgressSidecarLaunchTests(TestCase):
         sidecar = sidecar or _fake_sidecar(runtime)
 
         def fake_run(argv, **kwargs):
+            if kwargs.get("on_started"):
+                kwargs["on_started"]()
             mount = next(a for a in argv if "target=/project-sandbox-egress" in a)
             source = _mount_source(mount)
             events.append(("run", argv, kwargs.get("env"), source, source.exists()))

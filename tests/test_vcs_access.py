@@ -345,6 +345,7 @@ class VcsAccessTests(TestCase):
                     inject_metadata=inject_metadata,
                     **kwargs,
                 ):
+                    kwargs["on_started"]()
                     events.append("task")
                     self.assertEqual(command[:3], ["docker", "run", "--rm"])
                     for i, item in enumerate(command):
@@ -398,8 +399,6 @@ class VcsAccessTests(TestCase):
                         return_value=worktree.Worktree(workspace, "task"),
                     ),
                     patch.object(cli.worktree_mod, "finalize", side_effect=finalize),
-                    patch.object(cli.observability, "start_record", return_value=None),
-                    patch.object(cli.observability, "finish_record"),
                     patch.object(vcs_access, "new_mask_dir", side_effect=mask_dir),
                     contextlib.redirect_stdout(io.StringIO()) as output,
                 ):

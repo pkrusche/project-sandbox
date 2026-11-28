@@ -508,6 +508,7 @@ class AgentProxyTests(unittest.TestCase):
                 output = io.StringIO()
 
                 def run(command, _captured=captured, _project=project, **kwargs) -> int:
+                    kwargs["on_started"]()
                     _captured["command"] = command
                     _captured["env"] = kwargs.get("env")
                     session_id = kwargs["env"]["AGENTGATEWAY_SESSION_ID"]

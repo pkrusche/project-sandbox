@@ -48,7 +48,7 @@ def _mock_image_selection_for_cli_tests(request):
         return
 
     @contextmanager
-    def pin(_runtime, _reference, identity):
+    def pin(_runtime, _reference, identity, **_kwargs):
         yield identity
 
     with (

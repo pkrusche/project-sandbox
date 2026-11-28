@@ -4,7 +4,8 @@ import shlex
 import signal
 import subprocess
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from project_sandbox import generated_files, transcript
@@ -51,6 +52,10 @@ def run(
     markdown_agent: str | None = None,
     env: dict[str, str] | None = None,
     redact: Sequence[str] = (),
+    on_started: Callable[[], None] | None = None,
+    on_stopping: Callable[[str], None] | None = None,
+    on_poll: Callable[[], bool] | None = None,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> int:
     """Run a headless session, teeing its output into ``log_path``.
 
@@ -88,26 +93,67 @@ def run(
         )
         output_thread.start()
         try:
-            return proc.wait(timeout=timeout)
+            if on_started is not None:
+                on_started()
+            return wait(proc, timeout=timeout, on_poll=on_poll)
         except subprocess.TimeoutExpired:
-            _terminate_process_group(proc, container_stop_argv=container_stop_argv)
+            if on_stopping is not None:
+                on_stopping("timeout")
+            _terminate_process_group(
+                proc,
+                container_stop_argv=container_stop_argv,
+                on_cleanup_error=on_cleanup_error,
+            )
             return 124
-        except BaseException:
+        except BaseException as exc:
+            if on_stopping is not None and isinstance(
+                exc, (SystemExit, KeyboardInterrupt)
+            ):
+                on_stopping("interrupted")
             # A KeyboardInterrupt (or any other parent-side exception) must not
             # leave the named headless container running. Tear down the process
             # group before re-raising.
             if proc.poll() is None:
-                _terminate_process_group(proc, container_stop_argv=container_stop_argv)
+                _terminate_process_group(
+                    proc,
+                    container_stop_argv=container_stop_argv,
+                    on_cleanup_error=on_cleanup_error,
+                )
             raise
         finally:
             output_thread.join(timeout=5)
             proc.stdout.close()
 
 
+def wait(
+    proc: subprocess.Popen,
+    *,
+    timeout: float | None = None,
+    on_poll: Callable[[], bool] | None = None,
+) -> int:
+    if on_poll is None:
+        return proc.wait(timeout=timeout)
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    while True:
+        if on_poll():
+            # Let a native stop finish gracefully without timeout escalation.
+            deadline = None
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
+            return proc.wait(timeout=0)
+        try:
+            return proc.wait(
+                timeout=0.25 if remaining is None else min(0.25, remaining)
+            )
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def _terminate_process_group(
     proc: "subprocess.Popen",
     *,
     container_stop_argv: list[str] | None = None,
+    on_cleanup_error: Callable[[str], None] | None = None,
 ) -> None:
     """Terminate proc's process group (SIGTERM, then SIGKILL), falling back to
     signaling just the child if the group lookup or kill fails.
@@ -120,15 +166,7 @@ def _terminate_process_group(
     is usually a no-op and the 30 s SIGKILL grace is never reached.
     """
     if container_stop_argv:
-        try:
-            subprocess.run(
-                container_stop_argv,
-                timeout=15,
-                check=False,
-                capture_output=True,
-            )
-        except Exception:  # noqa: BLE001, S110 — best-effort; use signal fallback
-            pass
+        stop_container(container_stop_argv, on_cleanup_error=on_cleanup_error)
 
     try:
         pgid: int | None = os.getpgid(proc.pid)
@@ -143,6 +181,21 @@ def _terminate_process_group(
         pass
     _signal_group_or_child(proc, pgid, signal.SIGKILL)
     proc.wait()
+
+
+def stop_container(
+    argv: list[str],
+    *,
+    on_cleanup_error: Callable[[str], None] | None = None,
+) -> None:
+    try:
+        result = subprocess.run(argv, timeout=15, check=False, capture_output=True)
+        if result.returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if on_cleanup_error is not None:
+        on_cleanup_error("stop runtime container")
 
 
 def _signal_group_or_child(

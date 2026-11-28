@@ -219,7 +219,7 @@ class SetupLockTests(unittest.TestCase):
         ):
             jj_workspace_mod.remove(repo, ws)
 
-        rmtree.assert_called_once_with(ws.path, ignore_errors=True)
+        rmtree.assert_called_once_with(ws.path)
         self.assertFalse(lock_active)
 
 

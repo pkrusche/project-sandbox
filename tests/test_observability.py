@@ -22,15 +22,20 @@ class ObservabilityTests(TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
         ):
-            path = observability.start_record(
+            writer = observability.SessionRecord(
                 session_id="session-1",
-                container="project-sandbox-session-1",
                 project=Path("/project"),
-                workspace=Path("/workspace"),
                 agent="codex",
-                runtime="docker",
+                bookmark=None,
+                caller=None,
+                artifacts={},
             )
-            observability.finish_record(path, exit_code=0)
+            writer.update(
+                exit_code=0,
+                status="completed",
+                phase="finished",
+                container_name="project-sandbox-session-1",
+            )
 
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -46,14 +51,15 @@ class ObservabilityTests(TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
         ):
-            path = observability.start_record(
+            writer = observability.SessionRecord(
                 session_id="lost",
-                container="project-sandbox-lost",
                 project=Path("/project"),
-                workspace=Path("/workspace"),
                 agent="claude",
-                runtime="apple-container",
+                bookmark=None,
+                caller=None,
+                artifacts={},
             )
+            path = writer.path
             assert path is not None
             record = json.loads(path.read_text())
             record["pid"] = 999_999_999
@@ -198,15 +204,17 @@ class ObservabilityTests(TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
         ):
-            path = observability.start_record(
+            writer = observability.SessionRecord(
                 session_id="ctrl-c",
-                container="project-sandbox-ctrl-c",
                 project=Path("/project"),
-                workspace=Path("/workspace"),
                 agent="claude",
-                runtime="docker",
+                bookmark=None,
+                caller=None,
+                artifacts={},
             )
-            observability.finish_record(path, exit_code=1, status="interrupted")
+            writer.update(
+                exit_code=1, status="interrupted", ended_at=observability.timestamp()
+            )
             record = observability.list_records()[0]
 
         self.assertEqual(record["status"], "interrupted")
@@ -222,20 +230,22 @@ class ObservabilityTests(TestCase):
             # A file where the state directory should be: mkdir/write both fail.
             (Path(tmp) / "project-sandbox").write_text("", encoding="utf-8")
             out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                path = observability.start_record(
+            with contextlib.redirect_stderr(out):
+                writer = observability.SessionRecord(
                     session_id="doomed",
-                    container=None,
                     project=Path("/project"),
-                    workspace=Path("/workspace"),
                     agent="codex",
-                    runtime="docker",
+                    bookmark=None,
+                    caller=None,
+                    artifacts={},
                 )
                 # The caller closes the record unconditionally; None is a no-op.
-                observability.finish_record(path, exit_code=0)
+                writer.update(exit_code=0, status="completed", phase="finished")
 
-            self.assertIsNone(path)
-            self.assertIn("Could not record session doomed", out.getvalue())
+            assert writer.path is not None
+            self.assertFalse(writer.path.exists())
+            self.assertIn("Could not publish session record", out.getvalue())
+            self.assertIn("doomed.json", out.getvalue())
 
     def test_relative_state_home_is_ignored(self) -> None:
         # An invalid XDG_STATE_HOME must not scatter records into the CWD.
@@ -243,3 +253,116 @@ class ObservabilityTests(TestCase):
             self.assertTrue(observability.state_dir().is_absolute())
         with patch.dict(os.environ, {"XDG_STATE_HOME": ""}):
             self.assertTrue(observability.state_dir().is_absolute())
+
+
+class SessionInspectionTests(TestCase):
+    def test_lookup_uses_the_exact_record_without_listing_state(self) -> None:
+        from project_sandbox import cli
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+        ):
+            directory = observability.state_dir()
+            directory.mkdir(parents=True)
+            record = directory / "legacy-1.json"
+            payload = {
+                "session_id": "legacy-1",
+                "status": "running",
+                "pid": os.getpid(),
+                "extra": 9,
+            }
+            content = json.dumps(payload)
+            record.write_text(content)
+            out = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                patch.object(
+                    observability,
+                    "list_records",
+                    side_effect=AssertionError("unexpected scan"),
+                ),
+            ):
+                self.assertEqual(
+                    cli.main(["sessions", "show", "legacy-1", "--json"]), 0
+                )
+            self.assertEqual(
+                json.loads(out.getvalue()), {**payload, "launcher_state": "unknown"}
+            )
+            self.assertEqual(record.read_text(), content)
+
+    def test_show_failure_has_clean_output_and_rejects_unsafe_targets(self) -> None:
+        from project_sandbox import cli
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+        ):
+            directory = observability.state_dir()
+            directory.mkdir(parents=True)
+            (directory / "corrupt.json").write_text(
+                '{"session_id": "corrupt", "bad": NaN}'
+            )
+            (directory / "wrong-id.json").write_text('{"session_id": "other"}')
+            (directory / "symlink.json").symlink_to(Path(tmp) / "elsewhere.json")
+            os.mkfifo(directory / "pipe.json")
+            outside = Path(tmp) / "outside.json"
+            outside.write_text('{"session_id": "hardlink"}')
+            (directory / "hardlink.json").hardlink_to(outside)
+            for key, diagnostic in (
+                ("unknown", "was not found"),
+                ("corrupt", "Invalid record"),
+                ("wrong-id", "Invalid record"),
+                ("symlink", "Could not read"),
+                ("pipe", "Invalid record"),
+                ("hardlink", "Invalid record"),
+            ):
+                with self.subTest(key=key):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with (
+                        contextlib.redirect_stdout(stdout),
+                        contextlib.redirect_stderr(stderr),
+                    ):
+                        self.assertEqual(
+                            cli.main(["sessions", "show", key, "--json"]), 1
+                        )
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn(diagnostic, stderr.getvalue())
+            with (
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as raised:
+                    cli.main(["sessions", "show", "../elsewhere", "--json"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+
+    def test_caller_id_enforces_utf8_size_and_control_character_limits(self) -> None:
+        self.assertEqual(observability.caller_id("é" * 128), "é" * 128)
+        self.assertEqual(observability.caller_id(" with spaces "), " with spaces ")
+        for value in ("", "é" * 129, "a\x1b", "a\u0085", "\udcff"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                observability.caller_id(value)
+
+    def test_identity_evidence_distinguishes_reuse_and_unavailable_probes(self) -> None:
+        from project_sandbox import process_identity
+
+        original = {"boot_id": "boot", "start_token": "start"}
+        for boot, start, gone, state in (
+            ("boot", "start", False, "verified"),
+            ("boot", "other", False, "gone"),
+            ("reboot", "start", False, "gone"),
+            ("boot", None, False, "unknown"),
+            (None, "start", False, "unknown"),
+            (None, None, True, "gone"),
+        ):
+            with self.subTest(boot=boot, start=start, gone=gone):
+                with patch.object(
+                    process_identity,
+                    "probe",
+                    return_value=(
+                        {"boot_id": boot, "start_token": start},
+                        gone,
+                    ),
+                ):
+                    self.assertEqual(process_identity.state(200, original), state)

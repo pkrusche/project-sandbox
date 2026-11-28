@@ -64,11 +64,7 @@ def main(argv: list[str] | None = None) -> int:
             capture_output=True,
             check=False,
         )
-        observability.finish_record(
-            observability.state_dir() / f"{record['session_id']}.json",
-            exit_code=-1,
-            status="orphaned",
-        )
+        observability.mark_legacy_orphaned(record["session_id"])
     return 0
 
 

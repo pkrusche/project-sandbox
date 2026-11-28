@@ -19,7 +19,12 @@ from typing import TextIO
 
 
 @contextmanager
-def directory(path: Path, *, create: bool = False) -> Generator[int, None, None]:
+def directory(
+    path: Path,
+    *,
+    create: bool = False,
+    mode: int = 0o777,
+) -> Generator[int, None, None]:
     """Open a directory without following links, optionally creating parents."""
     path = path.absolute()
     # macOS provides these system-owned aliases. Canonicalize only this fixed
@@ -31,7 +36,7 @@ def directory(path: Path, *, create: bool = False) -> Generator[int, None, None]
         for component in path.parts[1:]:
             if create:
                 try:
-                    os.mkdir(component, dir_fd=fd)
+                    os.mkdir(component, mode=mode, dir_fd=fd)
                 except FileExistsError:
                     pass
             child = os.open(
@@ -101,14 +106,21 @@ def open_log(path: Path) -> Generator[TextIO, None, None]:
             yield handle
 
 
-def read_text(path: Path, *, encoding: str = "utf-8", errors: str = "strict") -> str:
+def read_text(
+    path: Path,
+    *,
+    encoding: str = "utf-8",
+    errors: str = "strict",
+    single_link: bool = False,
+) -> str:
     with directory(path.parent) as parent:
         fd = os.open(
             path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent
         )
         with os.fdopen(fd, "r", encoding=encoding, errors=errors) as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise ValueError(f"Expected a regular generated file: {path}")
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
+                raise ValueError(f"Unsafe generated file: {path}")
             return handle.read()
 
 

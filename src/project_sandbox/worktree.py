@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import host_locks
+from .observability import CaptureResult
 from .workspace_lease import WorkspaceLease
 
 # VM-backed container runtimes (every runtime on macOS) reach the host
@@ -162,7 +163,7 @@ def finalize(
     keep_workspace: bool,
     session_failed: bool,
     message: str,
-) -> None:
+) -> CaptureResult:
     """Capture the session's work on the branch, then remove the worktree.
 
     The single after-session action never integrates into the main checkout: it
@@ -177,39 +178,65 @@ def finalize(
     """
     if wt.lease is None or not wt.lease.active:
         print(f"workspace lease is not active — worktree left in place at {wt.path}")
-        return
+        return CaptureResult("failed")
     with wt.lease, _workspace_lock(repo):
         try:
             _check_index_lock(wt.path)
+            branch_ref = f"refs/heads/{wt.branch}"
+            if (
+                _git(wt.path, ["symbolic-ref", "HEAD"], capture=True).strip()
+                != branch_ref
+            ):
+                print(
+                    f"worktree changed branches — worktree left in place at {wt.path}"
+                )
+                return CaptureResult("failed")
             if _is_dirty(wt):
                 _git(wt.path, ["add", "-A"])
                 _git(wt.path, ["commit", "-m", message])
+            commit = _git(
+                wt.path, ["rev-parse", "--verify", "HEAD"], capture=True
+            ).strip()
+            branch_tip = _git(
+                wt.path, ["rev-parse", "--verify", branch_ref], capture=True
+            ).strip()
+            if not commit or commit != branch_tip or _is_dirty(wt):
+                print(f"could not verify capture — worktree left in place at {wt.path}")
+                return CaptureResult("failed")
         except GitIndexLockedError as exc:
             print(str(exc))
-            return
+            return CaptureResult("failed")
         except subprocess.CalledProcessError:
             print(
                 f"could not commit session changes — worktree left in place at {wt.path}"
             )
-            return
+            return CaptureResult("failed")
 
+        result = CaptureResult("captured", git_commit_id=commit)
         if session_failed:
             print(f"session failed — worktree left in place at {wt.path}")
-            return
+            return result
         if keep_workspace:
             print(f"worktree kept at {wt.path} (branch '{wt.branch}')")
-            return
+            return result
 
         try:
             _check_index_lock(wt.path)
             _git(repo, ["worktree", "remove", "--force", str(wt.path)])
         except GitIndexLockedError as exc:
             print(str(exc))
-        except subprocess.CalledProcessError:
+            return CaptureResult(
+                "captured", git_commit_id=commit, cleanup_error="remove Git worktree"
+            )
+        except (OSError, subprocess.CalledProcessError):
             print(
                 f"could not remove worktree at {wt.path}; remove it manually with "
                 f"`git worktree remove --force`."
             )
+            return CaptureResult(
+                "captured", git_commit_id=commit, cleanup_error="remove Git worktree"
+            )
+        return result
 
 
 def _is_dirty(wt: Worktree) -> bool:
