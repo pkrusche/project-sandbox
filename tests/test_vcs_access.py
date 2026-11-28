@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -11,6 +12,7 @@ from project_sandbox import (
     cli,
     container_cli,
     jj_workspace,
+    paths,
     vcs_access,
     worktree,
 )
@@ -280,6 +282,86 @@ class VcsAccessTests(TestCase):
             vcs_access.validate(
                 vcs_access.inspect(self.project), "hidden", container_cli.CHROOT, []
             )
+
+    def _launch_branch(self, workspace, run):
+        with (
+            patch.object(
+                cli, "read_identity", return_value=GitIdentity("Test", "t@example.com")
+            ),
+            patch.object(
+                cli.config_agents, "available_agents", return_value=("claude",)
+            ),
+            patch.object(
+                cli.config_agents, "CREDENTIALS_ROOT", self.root / "credentials"
+            ),
+            patch.object(
+                cli.container_cli, "select_runtime", return_value=container_cli.DOCKER
+            ),
+            patch.object(cli.container_cli, "ensure_system_started", return_value=0),
+            patch.object(cli.container_cli, "build_image", return_value=0),
+            patch.object(cli.container_cli, "run", side_effect=run),
+            patch.object(
+                cli.worktree_mod,
+                "setup",
+                return_value=worktree.Worktree(workspace, "task"),
+            ),
+            patch.object(cli.worktree_mod, "finalize"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            return cli.main(
+                [
+                    "--runtime",
+                    "docker",
+                    "--agent",
+                    "bash",
+                    "--no-forward-credentials",
+                    "--no-token-refresh",
+                    "--force-build",
+                    "--branch",
+                    "task",
+                    str(self.project),
+                    "python:3.12-slim",
+                ]
+            )
+
+    def test_cli_creates_worktree_mask_target_as_invoking_user(self):
+        # Regression: Docker creates a missing bind target inside the mounted
+        # workspace as root, leaving an unwritable .project-sandbox on the host.
+        workspace, _ = self.git_worktree()
+        target = workspace / ".project-sandbox"
+        self.assertFalse(target.exists())
+        seen = []
+
+        def run(command, **kwargs):
+            kwargs["on_started"]()
+            self.assertTrue(
+                any(
+                    f"target={paths.WORKSPACE_SANDBOX_TARGET}," in arg
+                    for arg in command
+                )
+            )
+            info = target.lstat()
+            seen.append((stat.S_ISDIR(info.st_mode), info.st_uid))
+            return 0
+
+        self.assertEqual(self._launch_branch(workspace, run), 0)
+        self.assertEqual(seen, [(True, os.getuid())])
+
+    def test_cli_refuses_symlinked_worktree_mask_target(self):
+        workspace, _ = self.git_worktree()
+        outside = self.root / "outside"
+        outside.mkdir()
+        (workspace / ".project-sandbox").symlink_to(outside)
+        launched = []
+
+        def run(command, **kwargs):
+            launched.append(command)
+            return 0
+
+        with self.assertRaises((SystemExit, RuntimeError)):
+            self._launch_branch(workspace, run)
+        self.assertEqual(launched, [])
+        self.assertEqual(list(outside.iterdir()), [])
 
     def test_cli_captures_branch_after_task_but_leaves_working_copy_uncommitted(self):
         workspace, _ = self.git_worktree()

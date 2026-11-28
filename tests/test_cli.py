@@ -4345,7 +4345,11 @@ class BuildCacheReuseTests(TestCase):
                 self.assertEqual(rc, 0)
                 build.assert_called_once()
                 self.assertFalse(build.call_args.kwargs["build_context"].exists())
-                self.assertFalse((workspace / ".project-sandbox").exists())
+                # Only the empty, user-owned mask mount point is left behind;
+                # no generated files land in the workspace.
+                mask_target = workspace / ".project-sandbox"
+                self.assertTrue(mask_target.is_dir())
+                self.assertEqual(list(mask_target.iterdir()), [])
 
     def test_first_run_builds_and_records_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

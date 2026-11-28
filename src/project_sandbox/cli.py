@@ -4075,6 +4075,22 @@ def _validate_user_mounts(
         ) from exc
 
 
+def _ensure_workspace_mask_target(workspace: Path) -> None:
+    """Create the masked ``.project-sandbox`` mount point as the invoking user.
+
+    A bind mount onto a missing target inside the bind-mounted workspace makes
+    the runtime create it, and Docker does so as root. That leaves a root-owned
+    directory in the host checkout that later runs cannot write into.
+    """
+    try:
+        generated_files.ensure_dir(workspace / ".project-sandbox")
+    except OSError as exc:
+        raise SystemExit(
+            f"Cannot prepare {workspace / '.project-sandbox'} as a directory owned "
+            f"by you: {exc}. Remove or fix it, then retry."
+        ) from None
+
+
 def _build_session_command(
     args,
     *,
@@ -4342,6 +4358,8 @@ def _build_session_command(
     mask_source = workspace_mask
     if not create_prompt_files:
         print(f"Would mask workspace sandbox files with: {mask_source}")
+    else:
+        _ensure_workspace_mask_target(workspace)
     # Keep this after user-supplied mounts so a writable --mount cannot expose
     # the generated files at /workspace/.project-sandbox again.
     extra_mounts.append(
