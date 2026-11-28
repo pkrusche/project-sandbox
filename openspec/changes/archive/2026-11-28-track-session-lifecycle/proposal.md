@@ -31,6 +31,6 @@ None.
 ## Impact
 
 Suggested priority P0. Builds on
-[advertise-session-artifacts](../advertise-session-artifacts/proposal.md).
+[advertise-session-artifacts](../2026-11-28-advertise-session-artifacts/proposal.md).
 Implementation spans launcher resource scopes, timeout and signal handling,
 Git/jj workspace finalization, the registry and final summary.

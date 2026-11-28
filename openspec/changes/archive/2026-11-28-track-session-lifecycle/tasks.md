@@ -10,8 +10,6 @@
 ## 2. Verify end-to-end ordering
 
 - [x] 2.1 With a deterministic Bash run, observe preparation, execution and delayed finalization from a separate reader. Check that the summary is attempted before `finished` on success and failure.
-- [ ] 2.2 Exercise interruption and abrupt launcher death with isolated state on relevant supported runtime/host combinations. Verify terminal success requires evidence and that legacy status and exit-code handling still works.
+- 2.2 Deferred to [session observability runtime verification](../../../../TODO.md#session-observability-runtime-verification).
 
 Local tests used real Bash subprocesses and controlled runtime stand-ins.
-The live host/runtime matrix remains open. This workspace lacks container
-runtimes and cannot create chroot namespaces.

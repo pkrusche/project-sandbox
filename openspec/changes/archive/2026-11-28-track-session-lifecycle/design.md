@@ -7,9 +7,9 @@ before `start_record()`. `finish_record()` on the normal path precedes the
 launcher's cleanup scopes. The summary is attempted only if the execution path
 was reached, and its existing `jj_change_id` lookup resolves a bookmark that
 could already exist. Use explicit capture evidence to report a finalization
-result. [Launcher](../../../src/project_sandbox/cli.py) ·
-[jj workspace finalization](../../../src/project_sandbox/jj_workspace.py) ·
-[Git worktree finalization](../../../src/project_sandbox/worktree.py)
+result. [Launcher](../../../../src/project_sandbox/cli.py) ·
+[jj workspace finalization](../../../../src/project_sandbox/jj_workspace.py) ·
+[Git worktree finalization](../../../../src/project_sandbox/worktree.py)
 
 ## Lifecycle
 

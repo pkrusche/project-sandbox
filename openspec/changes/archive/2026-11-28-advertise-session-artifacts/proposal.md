@@ -33,7 +33,7 @@ None.
 Suggested priority P0 and first in the observability series. Applies to direct
 local sessions observed by the same user through the host filesystem.
 Implementation touches the launcher, registry, native log and transcript
-helpers, and [usage documentation](../../../docs/usage.md).
+helpers, and [usage documentation](../../../../docs/usage.md).
 
 All five proposals are optional upstream work. Scheduler v0.2 continues to use
 explicit job output paths, launcher PID matching, launcher exit, and its own

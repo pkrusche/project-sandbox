@@ -9,9 +9,9 @@ the session ID, launcher PID, container name, paths, agent, runtime, status,
 timestamps and exit code. The launcher computes the log and knows the
 branch/bookmark before registration but does not pass them to the registry.
 The file summary already includes `bookmark` and `jj_change_id`.
-[Registry](../../../src/project_sandbox/observability.py) ·
-[Launcher](../../../src/project_sandbox/cli.py) ·
-[Native logging](../../../src/project_sandbox/session.py)
+[Registry](../../../../src/project_sandbox/observability.py) ·
+[Launcher](../../../../src/project_sandbox/cli.py) ·
+[Native logging](../../../../src/project_sandbox/session.py)
 
 This is a source review. Recheck the implementation revision and validate the
 contract with deterministic Bash sessions on supported hosts and runtimes
@@ -54,10 +54,10 @@ user-selected logs, related sidecars and summaries in place.
 ## Rollout and scheduler compatibility
 
 Early publication and terminal artifact states are defined in
-[track-session-lifecycle](../track-session-lifecycle/proposal.md). The proposed
-order then adds [metadata reliability](../harden-session-metadata/proposal.md)
-and [single-session inspection](../inspect-sandbox-session/proposal.md).
-[Native stop](../stop-sandbox-session/proposal.md) is an optional follow-on
+[track-session-lifecycle](../2026-11-28-track-session-lifecycle/proposal.md). The proposed
+order then adds [metadata reliability](../2026-11-28-harden-session-metadata/proposal.md)
+and [single-session inspection](../2026-11-28-inspect-sandbox-session/proposal.md).
+[Native stop](../2026-11-28-stop-sandbox-session/proposal.md) is an optional follow-on
 after testing existing signal handling.
 
 | Concern | Scheduler v0.2 path | Optional future path |

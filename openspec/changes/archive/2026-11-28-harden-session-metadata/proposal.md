@@ -32,7 +32,7 @@ None.
 ## Impact
 
 Suggested priority P1. Builds on
-[track-session-lifecycle](../track-session-lifecycle/proposal.md).
+[track-session-lifecycle](../2026-11-28-track-session-lifecycle/proposal.md).
 Implementation touches the CLI, host process identity providers, registry,
 summary writer and usage docs. Scheduler v0.2 can continue using matched PIDs
 for its own live children and existing result files.

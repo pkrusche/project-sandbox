@@ -9,8 +9,6 @@
 
 - [x] 2.1 Recheck and reuse the existing atomic writer. Document versions, fields, nullable values, UTC timestamps, legacy consumer behavior and the stdout summary form.
 - [x] 2.2 Test concurrent polling, failed replacements, stale summaries, unwritable state and summary destinations, sanitized diagnostics, and legacy records with missing or additional fields.
-- [ ] 2.3 Verify a deterministic Bash run through existing and new monitoring paths on relevant supported host/runtime combinations. Keep the scheduler v0.2 fallback workflow usable.
+- 2.3 Deferred to [session observability runtime verification](../../../../TODO.md#session-observability-runtime-verification).
 
 Local tests used real Bash subprocesses and controlled runtime stand-ins.
-The live host/runtime matrix remains open. This workspace lacks container
-runtimes and cannot create chroot namespaces.

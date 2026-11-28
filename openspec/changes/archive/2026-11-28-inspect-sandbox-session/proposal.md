@@ -25,6 +25,6 @@ None.
 ## Impact
 
 Suggested priority P1. Builds on
-[harden-session-metadata](../harden-session-metadata/proposal.md).
+[harden-session-metadata](../2026-11-28-harden-session-metadata/proposal.md).
 The launcher and registry share one read path for decoding records and
 evaluating launcher liveness. Scheduler v0.2 can continue using list discovery.

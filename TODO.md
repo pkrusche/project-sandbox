@@ -12,8 +12,14 @@ span.
 
 ## Session observability runtime verification
 
-Run the remaining live Linux and macOS runtime checks with deterministic Bash
-sessions. Verify timeout and SIGTERM, abrupt launcher death, live artifact
-discovery, and graceful stop through Docker and Colima. See the OpenSpec
-[session lifecycle](openspec/changes/track-session-lifecycle/tasks.md) and
-[native stop](openspec/changes/stop-sandbox-session/tasks.md) checklists.
+Run deterministic Bash sessions across the supported Linux and macOS
+host/runtime combinations without LLM calls.
+
+- [ ] Verify live artifact discovery, existing launch flags and list JSON
+  consumers, and retention of explicit output when a registry entry is removed.
+- [ ] Verify caller correlation and launcher identity through existing and
+  versioned monitoring paths, including the scheduler v0.2 fallback.
+- [ ] Verify SIGTERM, timeouts, and abrupt launcher death with isolated state.
+  Check terminal capture evidence and legacy status and exit-code handling.
+- [ ] Verify target ownership, graceful stop, and evidence of termination on
+  supported runtimes. Record which combinations can confirm termination.

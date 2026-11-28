@@ -28,8 +28,8 @@ None.
 ## Impact
 
 Suggested priority P2, independently optional after
-[harden-session-metadata](../harden-session-metadata/proposal.md) and
-[inspect-sandbox-session](../inspect-sandbox-session/proposal.md).
+[harden-session-metadata](../2026-11-28-harden-session-metadata/proposal.md) and
+[inspect-sandbox-session](../2026-11-28-inspect-sandbox-session/proposal.md).
 Implementation spans native runtime adapters, launcher shutdown and session
 inspection. Scheduler v0.2 can continue to signal its verified launcher and
 reconcile through existing runtime mechanisms.

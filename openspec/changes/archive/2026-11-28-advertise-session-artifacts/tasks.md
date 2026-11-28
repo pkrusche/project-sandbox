@@ -10,8 +10,6 @@
 ## 2. Verify compatibility
 
 - [x] 2.1 Run focused CLI and observability tests. Read a deterministic Bash marker from the advertised native file while the command is still running.
-- [ ] 2.2 Exercise supported host/runtime combinations without LLM calls. Confirm existing flags and list JSON consumers continue to work and record cleanup preserves explicitly selected output.
+- 2.2 Deferred to [session observability runtime verification](../../../../TODO.md#session-observability-runtime-verification).
 
 Local tests used real Bash subprocesses and controlled runtime stand-ins.
-The live host/runtime matrix remains open. This workspace lacks container
-runtimes and cannot create chroot namespaces.

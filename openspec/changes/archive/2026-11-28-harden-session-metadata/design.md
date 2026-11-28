@@ -7,9 +7,9 @@ At the reviewed baseline, both the registry and file summary already call
 destination directory and replaces the destination with `os.replace()`.
 The writers are best-effort. Some failures print warnings, and a failure
 reading back a record during finalization can be silently skipped. Discovery
-currently probes PID existence with signal zero. [Registry](../../../src/project_sandbox/observability.py) ·
-[File writer](../../../src/project_sandbox/generated_files.py) ·
-[Summary writer](../../../src/project_sandbox/cli.py)
+currently probes PID existence with signal zero. [Registry](../../../../src/project_sandbox/observability.py) ·
+[File writer](../../../../src/project_sandbox/generated_files.py) ·
+[Summary writer](../../../../src/project_sandbox/cli.py)
 
 ## Caller correlation and process identity
 
