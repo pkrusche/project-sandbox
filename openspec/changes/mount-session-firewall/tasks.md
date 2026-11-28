@@ -1,0 +1,2 @@
+- [ ] 1. Separate build inputs from per-launch rules, stage policy privately and check image support on the build and reuse paths.
+- [ ] 2. Test simultaneous launches, missing policy, legacy images, explicit firewall-off and Colima defaults. Verify generation-only, build-only and dry-run behavior. Document when a rebuild is required.

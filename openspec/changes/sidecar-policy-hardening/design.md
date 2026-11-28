@@ -1,0 +1,1 @@
+Keep the fields used to count denials and diagnose blocked hosts. Redact before Squid emits the raw event so runtime logs and CLI output share the protection. Record a policy digest only after successful application. A partial reload must still show pending restart-only settings.

@@ -1,0 +1,1 @@
+Use the configured agent and provider to select the host list. Preserve the dedicated endpoint rules for proxies and Ollama. Classify each DNS answer independently, including embedded IPv4 addresses, before installing address/port pairs. Shared CDN addresses still limit isolation by hostname.

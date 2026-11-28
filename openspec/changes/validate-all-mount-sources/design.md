@@ -1,0 +1,1 @@
+Use the existing bind parser and CSV encoder. Compare complete path components in both directions. When a source is supplied inside a workspace, check where it resolves and pass that checked path to the runtime. The devcontainer initializer must repeat source checks when the IDE reopens the project.

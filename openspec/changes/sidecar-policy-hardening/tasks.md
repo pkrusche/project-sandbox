@@ -1,0 +1,2 @@
+- [ ] 1. Exercise allowed and denied requests with synthetic query and header values. Verify redaction in raw logs and preserve existing denial counts.
+- [ ] 2. Report revisions using the existing policy and runtime locks. Cover successful, partial and failed applies, legacy state and read-only status. Document the log fields and revision semantics.

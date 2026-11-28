@@ -1,0 +1,20 @@
+## MODIFIED Requirements
+
+### Requirement: Launch holds a unique verified alias
+
+Under the image lock, the launcher SHALL verify a unique alias and retain it through teardown. Docker and Podman SHALL launch by full local image ID and Apple container by alias. An explicit `--no-build` launch SHALL require matching image metadata for the requested generated build inputs and image-affecting settings. Lookup, compatibility or pinning failure SHALL stop launch.
+
+#### Scenario: Another build moves the requested tag
+
+- **WHEN** another build moves the requested tag after selection
+- **THEN** the session still launches the verified image held by its alias
+
+#### Scenario: Build is skipped explicitly
+
+- **WHEN** the user requests `--no-build` and the image metadata matches the requested inputs
+- **THEN** the launcher selects and pins that image without rebuilding
+
+#### Scenario: Incompatible or missing prebuilt image
+
+- **WHEN** the image is missing, predates compatibility metadata or has different generated assets or settings
+- **THEN** the launcher refuses `--no-build` before starting the container and explains how to rebuild

@@ -1,0 +1,2 @@
+- [ ] 1. Confirm provider hosts for supported agent and login flows. Implement destination and port selection, keeping proxy and Ollama endpoint rules explicit.
+- [ ] 2. Verify IPv4, IPv6, mixed answers, private exceptions and unrelated ports. Document how to migrate existing extra domains and how IP pinning behaves on a shared address.

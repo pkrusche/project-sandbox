@@ -1,0 +1,2 @@
+- [ ] 1. Verify private asset delivery on Docker, Podman and Apple container. Exercise default, language-flavor and custom Dockerfile builds with their ignore rules.
+- [ ] 2. Fingerprint the generated inputs actually consumed. Check matching, missing and mismatched image metadata under the existing lock, including changed CAs and competing tags. Document the scope of `--no-build` verification.

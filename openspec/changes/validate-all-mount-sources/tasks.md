@@ -1,0 +1,2 @@
+- [ ] 1. Extend launch, preview and devcontainer validation. Reuse the existing private-storage and restricted-VCS checks.
+- [ ] 2. Cover ancestors, descendants, symlink escapes, protected targets and valid ordinary workspace submounts. Round-trip supported special characters on each runtime and document rejected forms.

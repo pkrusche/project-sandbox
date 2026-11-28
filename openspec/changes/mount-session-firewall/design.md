@@ -1,0 +1,1 @@
+Separate policy data from the root-owned one-shot helper. Bind each session's policy at a protected target. Use the launcher's existing firewall-enable decision, including Colima's verified firewall-off path. Keep IDE startup working when CLI images start consuming a mounted policy.
