@@ -868,12 +868,6 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
     # construction plus the subprocess environment below then agree on a
     # single snapshot instead of re-reading the files.
     api_key_values = _api_key_env_values(args)
-    if run_agent == "bash" and proxy_base_url and proxy_key:
-        api_key_values = {
-            "OPENAI_BASE_URL": proxy_base_url,
-            "OPENAI_API_KEY": proxy_key,
-            "OPENAI_MODEL": args.model,
-        }
     # Resolve the Copilot token after every other input is validated but before
     # any worktree, rendering, or image work, so a missing token fails cleanly.
     copilot_token = _resolve_copilot_token(args, run_agent, copilot_host)
@@ -1245,6 +1239,14 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             return 0
 
         assert run_agent is not None
+        session_id = observability.new_session_id()
+        if run_agent == "bash" and proxy_base_url and proxy_key:
+            api_key_values = {
+                "OPENAI_BASE_URL": proxy_base_url,
+                "OPENAI_API_KEY": proxy_key,
+                "OPENAI_MODEL": args.model,
+                agent_proxy.SESSION_ID_ENV: session_id,
+            }
 
         # No running session reads shared generated files. Release the build
         # context before allocating and staging this session's private inputs.
@@ -1260,6 +1262,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             if proxy_base_url and proxy_key
             else None,
             agent_proxy_model=proxy_selected_model if run_agent == "bash" else None,
+            session_id=session_id,
         )
         if is_chroot:
             chroot.render(inputs_dir)
@@ -1339,7 +1342,6 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
                 bypass_hosts=_sandbox_bypass_hosts(proxy_endpoint, service_host),
             )
 
-        session_id = observability.new_session_id()
         session_container_name = (
             observability.container_name(session_id) if runtime.is_container else None
         )
@@ -1460,6 +1462,7 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
             workspace=workspace,
             agent=run_agent,
             runtime=runtime.name,
+            agent_proxy_session_header=bool(args.agent_proxy),
         )
 
         if not unsupervised:
@@ -1564,6 +1567,11 @@ def _main_scoped(argv: list[str] | None, resources: contextlib.ExitStack) -> int
         if record_path is not None:
             observability.finish_record(
                 record_path, exit_code=exit_code, status="interrupted"
+            )
+        if agent_ran and args.agent_proxy:
+            print(
+                f"Gateway usage for this session: uv run agw sessions {session_id} "
+                "(in agentgateway-locally)"
             )
         for plan in reversed(forwarding_plans):
             plan.close()
@@ -2463,7 +2471,8 @@ def _dry_run(
         if run_agent == "bash":
             print(
                 "Would inject Bash proxy environment: OPENAI_BASE_URL, "
-                "OPENAI_API_KEY, OPENAI_MODEL (values redacted)."
+                f"OPENAI_API_KEY, OPENAI_MODEL, {agent_proxy.SESSION_ID_ENV} "
+                "(values redacted)."
             )
     if worktree is not None:
         print(f"Would use worktree at: {workspace}")
@@ -2647,6 +2656,7 @@ def _dry_run(
             "OPENAI_BASE_URL": "[REDACTED]",
             "OPENAI_API_KEY": "[REDACTED]",
             "OPENAI_MODEL": "[REDACTED]",
+            agent_proxy.SESSION_ID_ENV: "[REDACTED]",
         }
         if args.agent_proxy and run_agent == "bash"
         else _preview_api_key_env_values(args)

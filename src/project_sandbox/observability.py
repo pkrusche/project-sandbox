@@ -47,6 +47,7 @@ def start_record(
     workspace: Path,
     agent: str,
     runtime: str,
+    agent_proxy_session_header: bool = False,
 ) -> Path | None:
     """Open a session record, or return ``None`` if it cannot be written.
 
@@ -70,6 +71,8 @@ def start_record(
         "exit_code": None,
         "rate_limited": False,
     }
+    if agent_proxy_session_header:
+        record["agent_proxy_session_header"] = True
     try:
         # state_dir() itself can fail: Path.home() raises when HOME is unset and
         # the user has no passwd entry.

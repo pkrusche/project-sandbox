@@ -1002,6 +1002,7 @@ class DefaultForwardingTests(unittest.TestCase):
             )
             lines = log.read_text().splitlines() if log.exists() else []
         script = {
+            "agent-proxy": "check-agent-proxy.py",
             "egress-sidecar": "e2e-egress-sidecar.py",
             "copilot-egress": "e2e-copilot-egress.py",
             "colima": "e2e-colima.py",
@@ -1014,6 +1015,11 @@ class DefaultForwardingTests(unittest.TestCase):
         ]
         self.assertEqual(len(runs), 1, result.stdout + result.stderr + str(lines))
         return runs[0]
+
+    def test_the_runner_forwards_gateway_checkout_to_the_billable_checker(self) -> None:
+        self.assertNotIn("--agentgateway-dir", self.runner_args("agent-proxy"))
+        args = self.runner_args("agent-proxy", "--agentgateway-dir", "/tmp/gateway")
+        self.assertEqual(args[args.index("--agentgateway-dir") + 1], "/tmp/gateway")
 
     def test_the_runner_forwards_replace_existing_only_when_asked(self) -> None:
         for suite in ("egress-sidecar", "copilot-egress", "colima", "security"):

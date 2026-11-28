@@ -81,8 +81,8 @@
 #                    how a suite runs (not --only/--with-*/--keep). State lives in
 #                    .e2e-state/ (gitignored; PROJECT_SANDBOX_E2E_STATE_DIR
 #                    overrides it). Failed and skipped suites always run again.
-#                    External checkouts (--internet-proxy-dir, --agentgateway-dir)
-#                    and host services are not part of the key
+#                    External checkout contents and host service state are not
+#                    part of the key
 #   --plan           decide every suite as a real run would, print RUN/SKIP/FAIL
 #                    per suite and the summary, but execute nothing (no orphan
 #                    reaping either); exits 0
@@ -95,6 +95,8 @@
 #                    Docker for its fixture), and builds enabled; billable and destructive
 #   --with-agent-proxy
 #                    run proxy isolation plus the billable agent checkers
+#   --agentgateway-dir DIR
+#                    check per-session gateway usage in the billable agent-proxy suite
 #   --with-internet-proxy
 #                    run the destructive two-service Internet isolation audit;
 #                    also requires --internet-proxy-dir and --agentgateway-dir
@@ -649,9 +651,10 @@ if [ "$WITH_AGENT_PROXY" = 1 ]; then
     fi
   fi
   if selected agent-proxy; then
+    AGENT_PROXY_ARGS=(--base-image "$BASE_IMAGE" --runtime "${CONTAINER_RUNTIME:-auto}")
+    [ -n "$AGENTGATEWAY_DIR" ] && AGENT_PROXY_ARGS+=(--agentgateway-dir "$AGENTGATEWAY_DIR")
     run_suite "agent-proxy" \
-      uv run python "$ROOT/scripts/check-agent-proxy.py" --base-image "$BASE_IMAGE" \
-        --runtime "${CONTAINER_RUNTIME:-auto}"
+      uv run python "$ROOT/scripts/check-agent-proxy.py" "${AGENT_PROXY_ARGS[@]}"
   fi
   if selected pi-agent-proxy-models; then
     PI_PROXY_MODEL_ARGS=(--base-image "$BASE_IMAGE" --runtime "${CONTAINER_RUNTIME:-auto}")

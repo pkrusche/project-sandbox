@@ -237,6 +237,7 @@ class AgentProxyTests(unittest.TestCase):
         )
 
     def test_agent_renderers_include_complete_catalog_and_key(self) -> None:
+        session_id = "20261128T160000-123456abcdef"
         for selected in ("pi", "opencode"):
             with self.subTest(selected=selected), TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -248,6 +249,7 @@ class AgentProxyTests(unittest.TestCase):
                         "gateway-key",
                         selected,
                     ),
+                    session_id=session_id,
                 )
                 config = (
                     root
@@ -256,12 +258,17 @@ class AgentProxyTests(unittest.TestCase):
                 ).read_text()
                 self.assertIn("gateway-key", config)
                 self.assertLess(config.index('"b"'), config.index('"a"'))
+                parsed = json.loads(config)
                 if selected == "opencode":
-                    parsed = json.loads(config)
+                    provider = parsed["provider"]["agent-proxy"]
+                    headers = provider["options"]["headers"]
                     self.assertEqual(
-                        parsed["provider"]["agent-proxy"]["models"]["b"]["provider"],
+                        provider["models"]["b"]["provider"],
                         {"npm": "@ai-sdk/openai"},
                     )
+                else:
+                    headers = parsed["providers"]["agent-proxy"]["headers"]
+                self.assertEqual(headers, {"x-project-sandbox-session-id": session_id})
                 self.assertEqual(paths[selected].parent, root / selected)
 
     def test_pi_agent_proxy_uses_responses_api_by_default(self) -> None:
@@ -352,11 +359,13 @@ class AgentProxyTests(unittest.TestCase):
         self,
     ) -> None:
         models = ["gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen"]
+        session_id = "20261128T160000-123456abcdef"
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             config_agents.render(
                 root,
                 agent_proxy=("http://proxy:4000/v1", models, "gateway-key", "opencode"),
+                session_id=session_id,
             )
 
             provider = json.loads((root / "opencode" / "opencode.json").read_text())[
@@ -364,6 +373,9 @@ class AgentProxyTests(unittest.TestCase):
             ]["agent-proxy"]
 
         self.assertEqual(provider["npm"], "@ai-sdk/openai-compatible")
+        self.assertEqual(
+            provider["options"]["headers"], {"x-project-sandbox-session-id": session_id}
+        )
         entries = provider["models"]
         # Responses only for OpenAI; Claude and Gemini keep the chat-completions
         # provider package because agentgateway does not serve them on Responses.
@@ -384,12 +396,14 @@ class AgentProxyTests(unittest.TestCase):
     ) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            session_id = "20261128T160000-123456abcdef"
             pi_proxy = root / "pi" / "models.json"
             opencode_proxy = root / "opencode" / "opencode.json"
 
             config_agents.render(
                 root,
                 agent_proxy=("http://proxy:4000/v1", ["model"], "old-key", "pi"),
+                session_id=session_id,
             )
             self.assertTrue(pi_proxy.exists())
 
@@ -405,9 +419,13 @@ class AgentProxyTests(unittest.TestCase):
             self.assertFalse(pi_proxy.exists())
             self.assertTrue(opencode_proxy.exists())
 
-            config_agents.render(root)
+            files = config_agents.render(root, session_id=session_id)
             self.assertFalse(pi_proxy.exists())
             self.assertFalse(opencode_proxy.exists())
+            for path in files.values():
+                self.assertNotIn("x-project-sandbox-session-id", path.read_text())
+            config_agents.render(root, pi_ollama=True, session_id=session_id)
+            self.assertNotIn("x-project-sandbox-session-id", pi_proxy.read_text())
 
     def test_proxy_key_is_staged_only_after_image_build(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -487,10 +505,13 @@ class AgentProxyTests(unittest.TestCase):
             with self.subTest(headless=headless), TemporaryDirectory() as tmp:
                 project = Path(tmp)
                 captured: dict[str, object] = {}
+                output = io.StringIO()
 
                 def run(command, _captured=captured, _project=project, **kwargs) -> int:
                     _captured["command"] = command
                     _captured["env"] = kwargs.get("env")
+                    session_id = kwargs["env"]["AGENTGATEWAY_SESSION_ID"]
+                    headers = {"x-project-sandbox-session-id": session_id}
                     pi_models = json.loads(
                         (
                             mounted_source(command, "/project-sandbox-config/pi")
@@ -513,10 +534,17 @@ class AgentProxyTests(unittest.TestCase):
                         pi_models["providers"]["agent-proxy"]["apiKey"],
                         "gateway-key",
                     )
+                    self.assertEqual(
+                        pi_models["providers"]["agent-proxy"]["headers"], headers
+                    )
                     self.assertEqual(pi_settings["defaultModel"], "model")
                     self.assertEqual(
                         opencode["provider"]["agent-proxy"]["options"]["apiKey"],
                         "gateway-key",
+                    )
+                    self.assertEqual(
+                        opencode["provider"]["agent-proxy"]["options"]["headers"],
+                        headers,
                     )
                     self.assertEqual(
                         opencode["provider"]["agent-proxy"]["models"]["model"][
@@ -542,6 +570,8 @@ class AgentProxyTests(unittest.TestCase):
                 args += [str(project), "python:3.12-slim"]
 
                 with (
+                    patch.dict(os.environ, {"XDG_STATE_HOME": tmp}),
+                    contextlib.redirect_stdout(output),
                     patch.object(
                         cli,
                         "read_identity",
@@ -577,6 +607,15 @@ class AgentProxyTests(unittest.TestCase):
                     ),
                 ):
                     self.assertEqual(cli.main(args), 0)
+                    [record] = cli.observability.list_records()
+                    session_id = record["session_id"]
+
+                name = cli.observability.container_name(session_id)
+                self.assertEqual(record["container_name"], name)
+                self.assertIs(record["agent_proxy_session_header"], True)
+                self.assertEqual(record["status"], "completed")
+                self.assertIn(f"Session: {session_id}\n", output.getvalue())
+                self.assertIn(f"uv run agw sessions {session_id}", output.getvalue())
 
                 self.assertEqual(
                     captured["env"],
@@ -584,13 +623,20 @@ class AgentProxyTests(unittest.TestCase):
                         "OPENAI_BASE_URL": ("http://host.docker.internal:4000/v1"),
                         "OPENAI_API_KEY": "gateway-key",
                         "OPENAI_MODEL": "model",
+                        "AGENTGATEWAY_SESSION_ID": session_id,
                     },
                 )
                 command = cast(list[str], captured["command"])
                 self.assertIsInstance(command, list)
                 self.assertNotIn("gateway-key", command)
-                for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"):
-                    self.assertIn(name, command)
+                self.assertEqual(command[command.index("--name") + 1], name)
+                for variable in (
+                    "OPENAI_BASE_URL",
+                    "OPENAI_API_KEY",
+                    "OPENAI_MODEL",
+                    "AGENTGATEWAY_SESSION_ID",
+                ):
+                    self.assertIn(variable, command)
                 self.assertIn("target=/project-sandbox-config/pi", " ".join(command))
                 self.assertIn(
                     "target=/project-sandbox-config/opencode", " ".join(command)
@@ -675,6 +721,7 @@ class AgentProxyTests(unittest.TestCase):
                 )
             text = output.getvalue()
             self.assertIn("OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_MODEL", text)
+            self.assertIn("AGENTGATEWAY_SESSION_ID", text)
             self.assertNotIn("raw-secret", text)
             resolve_key.assert_not_called()
             discover_models.assert_not_called()
@@ -691,6 +738,7 @@ class AgentProxyTests(unittest.TestCase):
                 self.assertFalse(env_file.is_relative_to(project))
                 self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
                 self.assertIn("OPENAI_API_KEY=gateway-key", env_file.read_text())
+                self.assertRegex(env_file.read_text(), r"AGENTGATEWAY_SESSION_ID=\S+")
                 self.assertNotIn("gateway-key", command)
                 return 0
 
@@ -776,6 +824,50 @@ class AgentProxyTests(unittest.TestCase):
             patch.object(checker, "run_agent", side_effect=[True, False]),
         ):
             self.assertEqual(checker.main([]), 1)
+
+    def test_checker_requires_a_gateway_usage_row_for_the_sandbox_session(self) -> None:
+        checker = _load_checker()
+        session_id = "20261128T160000-123456abcdef"
+        no_rows = f"No request-log rows for session {session_id}.\n"
+        for gateway_output, expected in (
+            (f"Session {session_id}\n", True),
+            (no_rows, False),
+        ):
+            with self.subTest(expected=expected), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                args = checker.parser().parse_args(["--agentgateway-dir", tmp])
+
+                def run(command, _root=root, _gateway_output=gateway_output, **kwargs):
+                    if command[0] == "uv":
+                        self.assertEqual(
+                            command, ["uv", "run", "agw", "sessions", session_id]
+                        )
+                        self.assertEqual(kwargs["cwd"], _root)
+                        return subprocess.CompletedProcess(
+                            command, 0, _gateway_output, ""
+                        )
+                    summary = Path(command[command.index("--json-summary") + 1])
+                    summary.write_text(json.dumps({"session_id": session_id}))
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                with (
+                    patch.object(checker.subprocess, "run", side_effect=run) as mocked,
+                    patch.object(checker, "check_reply", return_value=[]),
+                    patch.object(checker.time, "monotonic", side_effect=[0, 31]),
+                ):
+                    self.assertEqual(
+                        checker.run_agent(
+                            root,
+                            root,
+                            "pi",
+                            "model",
+                            "MARKER",
+                            args,
+                            {args.key_env: "secret"},
+                        ),
+                        expected,
+                    )
+                self.assertEqual(mocked.call_count, 2)
 
     def _run_checker_agent(
         self, agent: str, marker: str, events: list[dict], argv=(), returncode=0

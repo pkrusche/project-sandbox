@@ -15,6 +15,7 @@ from . import proxy_endpoint
 from .local_service_network import HOSTNAME
 
 DEFAULT_KEY_ENV = "AGENTGATEWAY_API_KEY"
+SESSION_ID_ENV = "AGENTGATEWAY_SESSION_ID"
 REDACTED = "[REDACTED]"
 
 

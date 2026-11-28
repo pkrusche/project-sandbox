@@ -5,15 +5,18 @@ Each agent's reply is read from its JSON session log (`--log`), not from the
 raw output: Pi echoes the prompt, which contains the marker, so a search over
 all output would pass even when the model's reply is empty. The final
 assistant message must contain the marker and end with stop reason "stop".
+With --agentgateway-dir, also verify each sandbox's ID in the gateway usage log.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from project_sandbox import agent_proxy, transcript
@@ -25,6 +28,11 @@ def parser() -> argparse.ArgumentParser:
     default = os.environ.get("AGENT_PROXY_TEST_MODEL", "gpt-6-luna")
     p.add_argument("--pi-model", default=default)
     p.add_argument("--opencode-model", default=default)
+    p.add_argument(
+        "--agentgateway-dir",
+        type=Path,
+        help="Local agentgateway-locally checkout for verifying session usage.",
+    )
     p.add_argument("--key-env", default=agent_proxy.DEFAULT_KEY_ENV)
     p.add_argument("--key", help="Unsafe last-resort key; argv/history may expose it")
     p.add_argument("--timeout", type=int, default=300)
@@ -71,10 +79,47 @@ def check_reply(agent: str, marker: str, log_path: Path) -> list[str]:
     return failures
 
 
+def check_session_usage(summary_path: Path, gateway_dir: Path) -> list[str]:
+    try:
+        session_id = json.loads(summary_path.read_text())["session_id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ["missing or invalid project-sandbox JSON session summary"]
+    if not isinstance(session_id, str) or not session_id:
+        return ["missing session ID in project-sandbox JSON session summary"]
+
+    # The gateway can flush its request log after the client exits.
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            result = subprocess.run(
+                ["uv", "run", "agw", "sessions", session_id],
+                cwd=gateway_dir,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return [f"agw sessions {session_id} could not run: {exc}"]
+        if result.returncode:
+            detail = result.stderr.strip()
+            return [
+                f"agw sessions {session_id} exited with {result.returncode}: {detail}"
+            ]
+        # The gateway also prints the ID in its no-results message and exits 0.
+        if f"Session {session_id}" in result.stdout.splitlines():
+            print(f"PASS gateway usage for session {session_id}")
+            return []
+        if time.monotonic() >= deadline:
+            return [f"agw sessions found no request-log rows for {session_id}"]
+        time.sleep(1)
+
+
 def run_agent(
     project: Path, log_dir: Path, agent: str, model: str, marker: str, args, env
 ) -> bool:
     log_path = log_dir / f"{agent}.jsonl"
+    summary_path = log_dir / f"{agent}-summary.json"
     command = [
         sys.executable,
         "-m",
@@ -98,6 +143,8 @@ def run_agent(
         "--prompt-text",
         f"Reply with exactly {marker} and nothing else. Do not use any tools.",
     ]
+    if args.agentgateway_dir is not None:
+        command += ["--json-summary", str(summary_path)]
     try:
         proc = subprocess.run(
             command,
@@ -115,8 +162,11 @@ def run_agent(
         output = ""
         failures = ["timed out"]
     failures += check_reply(agent, marker, log_path)
+    if not failures and args.agentgateway_dir is not None:
+        failures += check_session_usage(summary_path, args.agentgateway_dir)
     if failures:
-        print(f"FAIL {agent}: " + "; ".join(failures), file=sys.stderr)
+        details = "; ".join(failures).replace(env[args.key_env], agent_proxy.REDACTED)
+        print(f"FAIL {agent}: {details}", file=sys.stderr)
         for line in output.splitlines()[-args.output_tail :]:
             print(f"  {agent}| {line}", file=sys.stderr)
         return False
@@ -126,6 +176,8 @@ def run_agent(
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.agentgateway_dir is not None and not args.agentgateway_dir.is_dir():
+        raise SystemExit(f"Agentgateway checkout not found: {args.agentgateway_dir}")
     agent_proxy.validate_url(args.proxy)
     key, source = agent_proxy.resolve_key(args.key_env, args.key)
     if source == "command line":

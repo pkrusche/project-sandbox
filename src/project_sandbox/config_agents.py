@@ -97,6 +97,7 @@ def filter_credential_dirs(
 
 
 OLLAMA_BASE_URL = "http://host.docker.internal:11434/v1"
+_AGENT_PROXY_SESSION_ID_HEADER = "x-project-sandbox-session-id"
 
 DEFAULT_OLLAMA_MODELS: tuple[str, ...] = (
     "qwen2.5-coder",
@@ -198,6 +199,7 @@ def render(
     ollama_base_url: str = OLLAMA_BASE_URL,
     agent_proxy: tuple[str, list[str], str, str] | None = None,
     agent_proxy_model: str | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Path]:
     """Render all agent config files and return a dict of written paths."""
     validate_project_dirs(context_dir)
@@ -229,11 +231,14 @@ def render(
     opencode_dir = _ensure_project_subdir(context_dir, "opencode")
     generated_files.remove(opencode_dir / "opencode.json")
     settings_out = out_dir / "settings.json"
+    proxy_headers = {_AGENT_PROXY_SESSION_ID_HEADER: session_id} if session_id else {}
     if agent_proxy and agent_proxy[3] in ("pi", "bash"):
         base_url, models, key, _agent = agent_proxy
         models_out = out_dir / "models.json"
         generated_files.write_text(
-            models_out, _pi_proxy_models_json(base_url, models, key), mode=0o600
+            models_out,
+            _pi_proxy_models_json(base_url, models, key, headers=proxy_headers),
+            mode=0o600,
         )
         generated_files.write_text(
             settings_out, _pi_proxy_settings_json(agent_proxy_model), encoding="utf-8"
@@ -265,6 +270,7 @@ def render(
                 base_url,
                 models,
                 key,
+                headers=proxy_headers,
                 default_model=agent_proxy_model,
             ),
             mode=0o600,
@@ -449,23 +455,18 @@ def _pi_ollama_settings_json(default_model: str) -> str:
     return json.dumps(settings, indent=2) + "\n"
 
 
-def _pi_proxy_models_json(base_url: str, models: list[str], key: str) -> str:
-    return (
-        json.dumps(
-            {
-                "providers": {
-                    "agent-proxy": {
-                        "baseUrl": base_url,
-                        "api": "openai-responses",
-                        "apiKey": key,
-                        "models": [_pi_proxy_model_entry(model) for model in models],
-                    }
-                }
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+def _pi_proxy_models_json(
+    base_url: str, models: list[str], key: str, *, headers: dict[str, str]
+) -> str:
+    provider: dict[str, object] = {
+        "baseUrl": base_url,
+        "api": "openai-responses",
+        "apiKey": key,
+        "models": [_pi_proxy_model_entry(model) for model in models],
+    }
+    if headers:
+        provider["headers"] = headers
+    return json.dumps({"providers": {"agent-proxy": provider}}, indent=2) + "\n"
 
 
 def _pi_proxy_settings_json(default_model: str | None = None) -> str:
@@ -485,15 +486,19 @@ def _opencode_proxy_json(
     models: list[str],
     key: str,
     *,
+    headers: dict[str, str],
     default_model: str | None = None,
 ) -> str:
+    options: dict[str, str | dict[str, str]] = {"baseURL": base_url, "apiKey": key}
+    if headers:
+        options["headers"] = headers
     config = {
         "$schema": "https://opencode.ai/config.json",
         "provider": {
             "agent-proxy": {
                 "npm": "@ai-sdk/openai-compatible",
                 "name": "Agent Proxy",
-                "options": {"baseURL": base_url, "apiKey": key},
+                "options": options,
                 "models": {
                     model: _opencode_proxy_model_entry(model) for model in models
                 },

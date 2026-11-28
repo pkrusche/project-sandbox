@@ -5,8 +5,8 @@ through an authenticated local or remote HTTP/HTTPS gateway. One local option is
 Install, configure, secure, start, rotate, and stop that gateway by following
 its [setup](https://github.com/pkrusche/agentgateway-locally#readme),
 [backend](https://github.com/pkrusche/agentgateway-locally), and security and
-request-log guidance. This project does not access that checkout or invoke its
-`agw` CLI, and it does not reproduce the gateway YAML.
+request-log guidance. Normal sandbox launches need only the gateway endpoint
+and key.
 
 The OpenAI-compatible LLM endpoint is loopback port 4000 under `/v1`. Port
 3000 is MCP, not an LLM endpoint. Always include the `/v1` suffix in
@@ -76,6 +76,48 @@ Provider configs and Apple runtime environment files are staged in
 after image selection. Concurrent sessions cannot replace one another's keys;
 teardown removes only the exiting session's files.
 
+## Per-session tracking
+
+Pi and OpenCode send `x-project-sandbox-session-id` with chat completions and
+Responses requests to the configured gateway. The ID matches `Session:` in the
+CLI output and the filename of the local record under
+`$XDG_STATE_HOME/project-sandbox/sessions/` (with `~/.local/state` as the
+default state directory). The record sets `agent_proxy_session_header` to
+`true`. The ID consists of a timestamp and a random suffix.
+
+Agentgateway uses the header in preference to its automatic session detection
+and records it as `agentgateway.session` on request-log rows. With
+`agw up --jaeger`, the same attribute is available on request spans. From the
+`agentgateway-locally` checkout, use the command printed when the sandbox exits
+to see request counts, token usage, and cost for that ID. [Gateway request-log
+reference](https://github.com/pkrusche/agentgateway-locally/blob/main/docs/request-logs.md#per-session-usage)
+
+```bash
+uv run agw sessions SESSION_ID
+```
+
+In Bash sessions, `AGENTGATEWAY_SESSION_ID` contains the same ID. The Pi and
+OpenCode configs generated for Bash send it automatically. The OpenAI Python
+SDK requires the header explicitly. Set `default_headers` when
+`OPENAI_BASE_URL` points to the gateway.
+
+```python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(default_headers={
+    "x-project-sandbox-session-id": os.environ["AGENTGATEWAY_SESSION_ID"],
+})
+```
+
+The header is for usage attribution. The gateway still authenticates with its
+bearer key. Ollama and directly configured providers receive no sandbox
+session header. Claude Code and Codex lack `--agent-proxy` support, so their
+sessions are outside this tracking.
+
+## Verification
+
 Run the non-billable isolation check with a real container runtime:
 
 ```bash
@@ -92,7 +134,8 @@ minimal LLM request with each supported agent. It reads each agent's final
 assistant reply from the JSON session log and requires the marker in its text
 and stop reason `stop`. Pass `--runtime` to select the container runtime; when
 an agent fails, the last `--output-tail` lines (default 40) of its output are
-printed with the gateway key redacted.
+printed with the gateway key redacted. Pass `--agentgateway-dir` to also check
+that each sandbox session ID has request-log rows in `agw sessions`.
 
 To check that each provider family actually answers through headless Pi, run
 `uv run python scripts/e2e-pi-agent-proxy-models.py --runtime docker`. It makes

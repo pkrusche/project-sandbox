@@ -425,6 +425,24 @@ internet-proxy-isolation` run without their corresponding `--with-*` flags
 Availability gates still apply: a selected suite that needs a container
 runtime, `jj`, or Ollama reports a skip when that dependency is missing.
 
+Run the billable `agent-proxy` suite with a running gateway and its checkout
+to verify session attribution for Pi and OpenCode. Each agent must return a
+valid reply, and `uv run agw sessions <id>` must report request-log rows for
+the ID from that sandbox's JSON summary.
+
+```bash
+./scripts/run-e2e-tests.sh --runtime docker --only agent-proxy \
+  --agentgateway-dir ../agentgateway-locally
+```
+
+The default models use the Responses API. To check OpenCode's chat
+completions route, select a Claude or Gemini model served by the gateway.
+
+```bash
+uv run python scripts/check-agent-proxy.py --runtime docker \
+  --agentgateway-dir ../agentgateway-locally --opencode-model claude-haiku-5-5
+```
+
 The console output is one progress line per suite:
 
 ```
