@@ -87,6 +87,10 @@ if [ "$RUNTIME" = chroot ]; then
   TMP_BASE="${TMPDIR:-/tmp}/project-sandbox-e2e"
 else
   TMP_BASE="$ROOT/.project-sandbox/e2e"
+  # Also tighten directories an earlier suite created with a looser umask.
+  # shellcheck source=e2e-scratch.sh
+  . "$ROOT/scripts/e2e-scratch.sh"
+  prepare_e2e_scratch "$ROOT" || exit 1
 fi
 (umask 077 && mkdir -p "$TMP_BASE") && chmod 700 "$TMP_BASE"
 RUN_DIR="$(mktemp -d "$TMP_BASE/host-locks-e2e.XXXXXX")"
