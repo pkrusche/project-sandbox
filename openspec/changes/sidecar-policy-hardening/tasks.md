@@ -1,2 +1,2 @@
-- [ ] 1. Exercise allowed and denied requests with synthetic query and header values. Verify redaction in raw logs and preserve existing denial counts.
-- [ ] 2. Report revisions using the existing policy and runtime locks. Cover successful, partial and failed applies, legacy state and read-only status. Document the log fields and revision semantics.
+- [ ] 1. Replace `%ru` in `squid.conf.j2` with host and query-free path fields and update `egress_log.py`; verify synthetic userinfo, query tokens and headers never appear in raw logs or CLI output while denial counts stay intact.
+- [ ] 2. Surface `state["reload_fingerprint"]` as `applied_revision` alongside `configured_revision` and existing `drift` in `egress_sidecar.py` and `egress_cli.py`; test successful, partial (restart-only), failed and legacy-state cases, and document the log fields and revision semantics.

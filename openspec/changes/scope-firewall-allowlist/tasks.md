@@ -1,2 +1,2 @@
-- [ ] 1. Confirm provider hosts for supported agent and login flows. Implement destination and port selection, keeping proxy and Ollama endpoint rules explicit.
-- [ ] 2. Verify IPv4, IPv6, mixed answers, private exceptions and unrelated ports. Document how to migrate existing extra domains and how IP pinning behaves on a shared address.
+- [ ] 1. Confirm provider hosts and CLI defaults/syntax (see `TODO.md` open decisions); implement agent-scoped host selection, TCP-443 default matching, per-pair non-443 rules and Python `ipaddress` public/embedded-IPv4 filtering.
+- [ ] 2. Verify IPv4, IPv6, mixed public/private answers, embedded IPv4 addresses, private opt-ins, unrelated ports and dedicated proxy/Ollama rules. Document migration for existing `--extra-domain` and `--allow-github` usage and shared-CDN limits.

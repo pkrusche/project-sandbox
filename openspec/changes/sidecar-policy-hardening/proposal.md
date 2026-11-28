@@ -1,10 +1,15 @@
 ## Why
 
-Squid's access-log format includes the request URL. Operators also need to tell which policy the running sidecar has actually applied after an edit.
+Squid's access-log format logs `%ru`, which can emit URL userinfo and query strings. Operators also cannot see the applied policy digest in `status` or apply output after an edit.
 
 ## What Changes
 
-Redact request details at the source and expose the applied policy revision through the existing management commands.
+Redact request details in Squid's log format before writing events, and surface the existing applied policy fingerprint through `project-sandbox-egress`.
+
+## Non-goals
+
+- Changing sidecar allowlist, plain HTTP, wildcard, Copilot, or GitHub rules (tracked in `TODO.md`).
+- Adding new locks, revision files, hand-edit conflict detection, tunnel revocation, or log retention rules.
 
 ## Capabilities
 

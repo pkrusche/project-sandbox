@@ -2,7 +2,7 @@
 
 ### Requirement: Mounts cannot overlap private launch storage
 
-The workspace, build context and user bind sources SHALL exclude private mount storage, session inputs, host locks, the sidecar policy file and sidecar state in every egress mode. A bind specified inside the workspace SHALL resolve inside it.
+The workspace, build context and user bind sources SHALL exclude the launcher's private state tree (including mount storage, session inputs, host locks and sidecar state) and the sidecar policy file in every egress mode. A bind specified inside the workspace SHALL resolve inside it.
 
 #### Scenario: Read-only bind contains protected storage
 
@@ -37,9 +37,10 @@ The launcher SHALL reject a user mount that covers the workspace root, a launche
 
 ### Requirement: Rendered mounts preserve the checked paths
 
-CLI and devcontainer mounts SHALL encode the checked source and destination for the target runtime. Values that cannot be represented unambiguously SHALL fail validation.
+CLI and literal devcontainer mounts SHALL encode the checked source and destination through the shared CSV encoder. Values containing characters the target runtime or devcontainer template cannot represent unambiguously SHALL fail validation.
 
 #### Scenario: Project path contains a comma
 
-- **WHEN** a supported runtime parses the generated mount for a project with a comma in its name
-- **THEN** it receives one source field containing the complete path
+- **WHEN** a Docker or Podman CLI launch renders a mount whose path contains a comma
+- **THEN** the rendered mount quotes the field so the runtime receives the complete path
+- **AND** a runtime or devcontainer template without verified comma quoting fails validation closed

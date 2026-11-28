@@ -1,2 +1,2 @@
-- [ ] 1. Separate build inputs from per-launch rules, stage policy privately and check image support on the build and reuse paths.
-- [ ] 2. Test simultaneous launches, missing policy, legacy images, explicit firewall-off and Colima defaults. Verify generation-only, build-only and dry-run behavior. Document when a rebuild is required.
+- [ ] 1. Replace CLI `init-firewall.sh` templating with a static helper reading a privately mounted JSON policy (including Colima's `mode=on|off` and service ports); add an OCI label and check it during `image inspect` to reject legacy images.
+- [ ] 2. Test simultaneous `--no-build` launches with different domains, missing/invalid policy, legacy images, `--no-firewall`, Colima defaults, `--build-only`, generation-only, devcontainer separation and dry-run. Document when a rebuild is required.

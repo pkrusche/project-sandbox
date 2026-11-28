@@ -1,2 +1,2 @@
-- [ ] 1. Verify private asset delivery on Docker, Podman and Apple container. Exercise default, language-flavor and custom Dockerfile builds with their ignore rules.
-- [ ] 2. Fingerprint the generated inputs actually consumed. Check matching, missing and mismatched image metadata under the existing lock, including changed CAs and competing tags. Document the scope of `--no-build` verification.
+- [ ] 1. Verify out-of-context `-f` and inline heredoc vs `--build-context` on Docker, Podman and Apple `container`, then deliver CLI generated build assets privately for default, flavor and custom-Dockerfile builds.
+- [ ] 2. Record the build-input fingerprint OCI label on built images and verify it on `--no-build` inside the existing `image inspect` / `image_lock` path (covering matching, missing, legacy, changed-CA and competing-tag cases). Document the scope of `--no-build` verification.

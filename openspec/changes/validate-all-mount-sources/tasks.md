@@ -1,2 +1,3 @@
-- [ ] 1. Extend launch, preview and devcontainer validation. Reuse the existing private-storage and restricted-VCS checks.
-- [ ] 2. Cover ancestors, descendants, symlink escapes, protected targets and valid ordinary workspace submounts. Round-trip supported special characters on each runtime and document rejected forms.
+- [ ] 1. Protect the launcher state root and `egress.toml` across all egress modes in `implicit_mounts.validate_sources()` and `mount_storage.main()`; add protected target checks and workspace-symlink containment.
+- [ ] 2. Route literal devcontainer mounts through `mount_options.encode` and fail closed on control characters and unverified comma paths (Apple `container`, devcontainer `${localWorkspaceFolder}`).
+- [ ] 3. Test ancestors, descendants, symlink escapes, protected targets, valid ordinary workspace submounts, dry-run rejection, and CSV/fail-closed encoding. Document rejected forms.
