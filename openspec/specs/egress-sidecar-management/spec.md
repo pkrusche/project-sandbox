@@ -92,6 +92,22 @@ The package SHALL install a `project-sandbox-egress` executable with the subcomm
 - **WHEN** the user runs `allow add 10.0.0.1`
 - **THEN** the command exits non-zero, explaining that IP literals are not accepted
 
+### Requirement: CLI policy edits serialize across runtimes
+
+Editing commands SHALL lock the canonical policy path during read, edit,
+validation, and atomic replacement. The lock SHALL be shared across runtimes.
+The edit SHALL preserve a symlink used to name the policy and update its target.
+
+#### Scenario: Concurrent CLI edits
+
+- **WHEN** two commands edit the same policy file while targeting different runtimes
+- **THEN** each edit reads the result of earlier completed edits
+
+#### Scenario: Saved edit cannot be applied
+
+- **WHEN** a valid edit is saved but reload fails for the selected runtime
+- **THEN** the saved changes remain on disk and the command reports the reload failure
+
 ### Requirement: Log gives access to the sidecar's decisions
 `log` SHALL print the sidecar's access log. It SHALL support:
 - `--follow`;

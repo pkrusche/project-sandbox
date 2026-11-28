@@ -157,6 +157,25 @@ Items still to be considered:
 
 ## Additional hardening
 
+- **Generated build context and firewall delivery:** Keep generated build
+  inputs out of repository build contexts. Deliver the CLI firewall policy
+  as a read-only session input so policy changes can reuse an image, and
+  fail startup when an enabled firewall's policy input is missing.
+- **Prebuilt image compatibility:** Verify that `--no-build` selects an image
+  compatible with the requested build inputs. Record enough image metadata to
+  explain a mismatch. Include abandoned image aliases in runtime-aware
+  session recovery.
+- **Session state lifecycle:** Move persistent generated state and default
+  logs outside the checkout, with a safe migration of legacy files. Reap
+  abandoned session inputs only after checking whether a surviving container
+  still needs them. Add an opt-in for writable Claude history if default
+  history becomes read-only.
+- **Firewall and sidecar policy:** Scope default firewall destinations to
+  the selected agent and intended port, with explicit opt-in for private
+  destinations. Review wildcard scope, plain HTTP, provider selection,
+  Copilot request methods and tunnel lifetimes in sidecar policy. Coordinate
+  CLI edits with manual edits and expose the applied policy revision in
+  status.
 - **Mount encoding:** Verify live CSV mount round trips for unusual project names (including commas, quotes,
   dollars, spaces, and wildcards) on each runtime, and fail closed for unsupported
   control characters and mount forms. Keep raw user mount parsing aligned with

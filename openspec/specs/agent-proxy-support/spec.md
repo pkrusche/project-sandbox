@@ -48,8 +48,10 @@ admitted by proxy mode and SHALL be staged only for the selected agent.
 
 #### Scenario: Provider credentials are excluded
 - **WHEN** proxy mode prepares a session
-- **THEN** stale staged credentials are purged and no OpenAI/Anthropic key,
-  host agent credential file, or unrelated credential mount is included
+- **THEN** no OpenAI/Anthropic key, host agent credential file, or unrelated
+  credential mount is included
+- **AND** persistent devcontainer credentials and other sessions' inputs are
+  left intact
 
 #### Scenario: Gateway key is present where required
 - **WHEN** a supported agent is configured for an authenticated proxy
@@ -284,6 +286,24 @@ regular `--model` option.
 - **THEN** its temporary project is removed, the gateway remains running and
   unmodified, the key is not repeated in child argv or emitted in output, and
   any raw-key input received the unavoidable parent-argv exposure warning
+
+### Requirement: Proxy requests can be correlated with the sandbox session
+
+The launcher SHALL configure Pi and OpenCode to send the sandbox session ID
+as `x-project-sandbox-session-id` on gateway requests. It SHALL record
+`agent_proxy_session_header: true` in the local discovery record for proxy
+sessions. Bash SHALL expose the same ID as `AGENTGATEWAY_SESSION_ID`.
+
+#### Scenario: A request is sent by a configured agent
+
+- **WHEN** Pi or OpenCode makes a request through its generated proxy configuration
+- **THEN** the request header matches the ID printed by the launcher and used in the local session record
+
+#### Scenario: A Bash session starts with a gateway
+
+- **WHEN** Bash starts in proxy mode
+- **THEN** both generated agent configurations use the session header
+- **AND** commands in Bash can read the ID from `AGENTGATEWAY_SESSION_ID` to set that header in their own clients
 
 ### Requirement: Agentgateway remains independent from Internet proxy routing
 

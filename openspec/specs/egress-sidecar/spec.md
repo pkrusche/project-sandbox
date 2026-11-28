@@ -271,6 +271,23 @@ Before starting a sandbox, a sidecar-mode launch SHALL compare `egress.toml` and
 - **WHEN** the running sidecar uses an older sidecar image than the installed version would build
 - **THEN** the launch warns that the sidecar is stale and names `project-sandbox-egress restart`
 
+### Requirement: Reconciliation applies the latest locked policy
+
+Launches, `up`, `reload`, and `restart` SHALL reload the policy while holding
+its canonical-path lock and retain the lock through application under the
+runtime lock. An invalid current policy SHALL stop reconciliation before
+sidecar mutation. Status and dry-run SHALL remain read-only.
+
+#### Scenario: Host is revoked during a build
+
+- **WHEN** one CLI process removes a host after another launch has read policy for preflight
+- **THEN** reconciliation after the build reads the latest policy and does not reintroduce the revoked host
+
+#### Scenario: File becomes invalid before apply
+
+- **WHEN** the latest policy fails validation after preflight
+- **THEN** the operation stops without applying the earlier snapshot or mutating the running sidecar
+
 ### Requirement: Launches warn about an expiring CA
 When interception is active, a sidecar-mode launch SHALL warn when the sidecar's CA expires within 2 days, naming `project-sandbox-egress restart`. It SHALL refuse to start the sandbox when the CA has expired. When nothing is intercepted, launches SHALL NOT warn about CA expiry.
 

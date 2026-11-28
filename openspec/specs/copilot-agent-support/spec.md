@@ -37,7 +37,7 @@ The CLI SHALL provide `--copilot-host HOST`, defaulting to `github.com`. It SHAL
 - **THEN** the CLI exits with an error naming the supported host forms
 
 ### Requirement: Copilot token resolution prefers a pass-stored PAT
-At launch, for `--agent copilot`, the system SHALL first try `pass show <entry>`, and SHALL fall back to `gh auth token --hostname <host>` only when that lookup yields no token. The entry SHALL default to `copilot-github-token` for `github.com` and `copilot-github-token/<host>` for a tenant, and `--copilot-token-pass ENTRY` SHALL override it. If neither source yields a token, the CLI SHALL exit with an error naming both remedies.
+At launch with `--agent copilot` and credential forwarding enabled, the system SHALL first try `pass show <entry>` and SHALL fall back to `gh auth token --hostname <host>` when the default entry yields no token. The entry SHALL default to `copilot-github-token` for `github.com` and `copilot-github-token/<host>` for a tenant. `--copilot-token-pass ENTRY` SHALL override it. If neither default source yields a token, the CLI SHALL exit with an error naming both remedies.
 
 #### Scenario: PAT found in pass
 - **WHEN** `pass show copilot-github-token` returns a token
@@ -70,11 +70,15 @@ The system SHALL reject tokens with the classic `ghp_` prefix, SHALL NOT accept 
 - **THEN** neither `pass` nor `gh` is invoked, no token file is written, and the preview shows the planned token source and mount
 
 ### Requirement: Copilot token reaches only the Copilot process
-The system SHALL stage the resolved token as a mode-0600 file outside the repository on every launch, and SHALL mount it read-only at `/project-sandbox-secrets/copilot` only when Copilot is the selected agent. The Copilot entrypoint arms SHALL export `COPILOT_GITHUB_TOKEN` from that file only for the Copilot process. The token SHALL NOT be copied into `$COPILOT_HOME`, the image, or generated project files.
+The system SHALL stage the resolved token as a mode-0600 file in private CLI session storage and mount it read-only at `/project-sandbox-secrets/copilot`. The Copilot entrypoint arms SHALL export `COPILOT_GITHUB_TOKEN` from that file only for the Copilot process. The token SHALL NOT be copied into `$COPILOT_HOME`, the image, or generated project files.
 
 #### Scenario: Copilot run mounts the token
-- **WHEN** a container is launched with `--agent copilot`
+- **WHEN** a container is launched with `--agent copilot` and credential forwarding is enabled
 - **THEN** the run argv contains a read-only mount at `/project-sandbox-secrets/copilot` and the generated files in the project contain no token
+
+#### Scenario: Copilot starts without credential forwarding
+- **WHEN** a container is launched with `--agent copilot --no-forward-credentials`
+- **THEN** the launcher skips token lookup and staging and Copilot starts without a forwarded token
 
 #### Scenario: Bash session excludes the token
 - **WHEN** a container is launched with `--agent bash`, whether or not credentials are forwarded

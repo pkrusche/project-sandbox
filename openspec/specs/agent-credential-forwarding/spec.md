@@ -1,7 +1,10 @@
 # agent-credential-forwarding Specification
 
 ## Purpose
-TBD - created by archiving change agent-separation. Update Purpose after archive.
+
+Forward credentials to the agents authorized for each execution mode and keep
+staged credentials out of project and image contents.
+
 ## Requirements
 ### Requirement: Named-agent runs forward only the selected agent's credentials
 When credential forwarding is enabled, a direct run for `claude`, `codex`, `opencode`, or `pi` SHALL mount and provision credentials only for the selected agent. Credentials for every other agent SHALL remain unreachable even when they exist in the host credential stores or private staging area.
@@ -27,18 +30,18 @@ When credential forwarding is enabled, a direct run for `claude`, `codex`, `open
 - **THEN** credential selection is identical to the corresponding interactive named-agent run
 
 ### Requirement: Bash explicitly forwards multiple agents
-When credential forwarding is enabled, `--agent bash` sessions SHALL mount and provision credentials for supported agents detected on the host, subject to agent-only credential restrictions. User-facing security and runtime documentation SHALL identify this mode as intentionally multi-agent.
+When credential forwarding is enabled, `--agent bash` SHALL mount and provision detected Claude, Codex, OpenCode, and Pi credentials. Only Copilot sessions SHALL receive the Copilot token. User-facing security and runtime documentation SHALL identify which credentials Bash receives.
 
 #### Scenario: Bash receives detected credentials
 - **WHEN** the host has multiple supported agent credentials and the user runs with `--agent bash`
-- **THEN** the bash environment receives each detected agent's staged credentials
+- **THEN** the bash environment receives the supported multi-agent credentials without a Copilot token
 
 #### Scenario: Multi-agent exposure is documented
 - **WHEN** a user consults credential-forwarding documentation
 - **THEN** the documentation states which detected credentials a bash session exposes
 
 ### Requirement: Credential forwarding can be disabled globally
-When `--no-forward-credentials` is used, the system SHALL NOT read, stage, mount, or provision credentials for any agent in named-agent or bash sessions.
+With `--no-forward-credentials`, the launcher SHALL skip reading, staging, mounting, and provisioning host agent credentials for the session. It SHALL preserve the staged credentials of other active sessions.
 
 #### Scenario: Forwarding disabled for a named agent
 - **WHEN** the user selects a named agent with `--no-forward-credentials`
@@ -71,6 +74,6 @@ Host credentials SHALL be staged in private directories outside the project buil
 Credential isolation SHALL govern project-sandbox-managed mounts and SHALL NOT claim to prevent a user from explicitly bind-mounting a host credential path with `--mount`.
 
 #### Scenario: User supplies a credential-bearing custom mount
-- **WHEN** a user explicitly supplies a `--mount` whose source contains credentials
+- **WHEN** a user explicitly supplies a `--mount` whose source contains credentials and passes mount validation
 - **THEN** the mount is treated as user-authorized exposure and is not represented as a project-sandbox-managed credential mount
 
