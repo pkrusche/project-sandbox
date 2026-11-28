@@ -9,11 +9,11 @@ protect host writes to generated files from links in the checkout.
 
 ### Requirement: CLI inputs have private per-session storage
 
-The CLI SHALL stage each session's agent configuration, forwarded credentials,
-API environment, and prompt under its own directory in
+The CLI SHALL stage each session's agent configuration, forwarded credential
+files, and headless prompt under its own directory in
 `$XDG_STATE_HOME/project-sandbox/session-inputs`, with `~/.local/state` as
 the default state directory. It SHALL use private directories and secret
-files, mount only the required inputs read-only, and remove its own directory
+files, mount session inputs read-only, and remove its own directory
 on normal exit, startup failure, or handled interrupt.
 
 #### Scenario: Two launches share one checkout
@@ -27,12 +27,18 @@ on normal exit, startup failure, or handled interrupt.
 - **WHEN** the launcher terminates without running its cleanup
 - **THEN** its input files may remain on the host
 
+#### Scenario: A caller supplies API keys for a container run
+
+- **WHEN** a run uses `--no-forward-credentials --api-key-env NAME`
+- **THEN** Apple `container` reads the key from a mode-0600 environment file in the private session directory
+- **AND** on Docker, Colima, and Podman the runtime inherits the value from the launcher and its command line contains only the variable name
+
 ### Requirement: Generated writes are link-safe
 
 The launcher SHALL open managed parent directories without following symlinks
 and write generated files through those open directories. It SHALL atomically
 replace output files and set their mode before publication. Managed generation
-in `.project-sandbox` and `.devcontainer` SHALL apply these checks. On macOS,
+in `.project-sandbox` SHALL apply these checks. On macOS,
 the launcher can canonicalize the system `/tmp`, `/var`, and `/etc` aliases.
 
 #### Scenario: Directory symlink
@@ -44,6 +50,19 @@ the launcher can canonicalize the system `/tmp`, `/var`, and `/etc` aliases.
 
 - **WHEN** a generated output file is a symlink or hard link
 - **THEN** the new output replaces the directory entry without modifying the previous link target
+
+### Requirement: Generation prepares CLI assets without starting a session
+
+On a non-dry-run container invocation without an agent, prompt, or `--build-only`,
+the CLI SHALL generate the Dockerfile, entrypoint, firewall script, and non-secret
+agent configuration under `.project-sandbox`. It SHALL skip credential staging,
+image builds, and sandbox startup.
+
+#### Scenario: Prepare a fresh checkout
+
+- **WHEN** the user runs `project-sandbox PROJECT BASE_IMAGE`
+- **THEN** the generated files are ready for a later CLI build and the launcher prints the available agent commands
+- **AND** session discovery has no new record
 
 ### Requirement: Implicit history and masks use private mount storage
 
@@ -63,22 +82,24 @@ directory type and mount only authorized leaves. Empty masks SHALL be read-only.
 - **WHEN** a repository supplies `.project-sandbox/history` or `.project-sandbox/workspace-mask`
 - **THEN** the launcher sources those mounts from private host mount storage
 
-#### Scenario: Devcontainer reopen
+#### Scenario: Concurrent sessions mask the same checkout
 
-- **WHEN** an IDE creates a devcontainer from generated configuration
-- **THEN** the host initialization helper revalidates the sources and recreates missing authorized history or empty masks before container creation
+- **WHEN** two sessions mount the same workspace
+- **THEN** each covers `/workspace/.project-sandbox` with its own empty read-only directory
+- **AND** normal teardown removes only the ending session's mask
 
 ### Requirement: Session records and logs preserve their respective locations
 
 The CLI SHALL put its default headless run logs under the project's
 `.project-sandbox/sessions` directory. It SHALL honor explicit `--log` and
 `--json-summary` paths. The per-session discovery record SHALL use the user's
-`$XDG_STATE_HOME/project-sandbox/sessions` directory.
+`$XDG_STATE_HOME/project-sandbox/sessions` directory and advertise the configured
+output destinations as specified in [session artifact discovery](../session-artifact-discovery/spec.md).
 
 #### Scenario: Launcher supplies explicit output paths
 
 - **WHEN** a headless launch supplies `--log` and `--json-summary`
-- **THEN** the run outputs go to the requested locations and session discovery uses the state-directory record
+- **THEN** the native log and file summary go to the requested locations and the session record identifies their absolute paths
 
 ### Requirement: Dry runs leave host state untouched
 

@@ -1,15 +1,15 @@
 ## Why
 
-A firewall-mode launch can expose sidecar state through a bind. An extra mount can also cover files the image uses during privileged startup, and devcontainer mount strings bypass the shared CSV encoder.
+A firewall-mode launch can expose sidecar state through a bind. An extra mount can also cover files the image uses during privileged startup. Simple CLI binds already use CSV encoding, but mounts with runtime-specific options are passed through as supplied.
 
 ## What Changes
 
-Protect the launcher's entire private state tree and sidecar policy file in every egress mode. Protect the workspace root, managed masks, and privileged startup targets from user mounts. Reject workspace-relative bind sources that resolve outside the workspace. Encode literal devcontainer mounts with the shared CSV encoder and fail closed when a runtime or template cannot represent a path unambiguously.
+Protect the launcher's entire private state tree and sidecar policy file in every egress mode. Protect the workspace root, managed masks, and privileged startup targets from user mounts. Reject bind sources inside the workspace that resolve outside it. Pass the checked paths to the runtime and reject ambiguous encodings.
 
 ## Non-goals
 
 - Refusing user-authorized binds of host credential directories (tracked separately in `TODO.md`).
-- Adding comma-quoting support to runtimes or devcontainer templates that do not verify it (fail closed instead).
+- Relaxing existing project and worktree path restrictions or accepting comma-containing bind paths on runtimes without verified CSV support.
 
 ## Capabilities
 

@@ -10,8 +10,7 @@ allowing the agent to edit project files.
 ### Requirement: The caller selects the metadata access mode
 
 The CLI SHALL accept `--vcs-access full|read-only|hidden`, defaulting to
-`full`. The setting SHALL apply to VCS metadata mounts for CLI sessions and
-generated devcontainers.
+`full`. The setting SHALL govern access to VCS metadata in direct sandbox sessions.
 
 #### Scenario: Full mode
 

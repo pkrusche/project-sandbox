@@ -50,8 +50,7 @@ admitted by proxy mode and SHALL be staged only for the selected agent.
 - **WHEN** proxy mode prepares a session
 - **THEN** no OpenAI/Anthropic key, host agent credential file, or unrelated
   credential mount is included
-- **AND** persistent devcontainer credentials and other sessions' inputs are
-  left intact
+- **AND** other active sessions keep their own staged credentials
 
 #### Scenario: Gateway key is present where required
 - **WHEN** a supported agent is configured for an authenticated proxy

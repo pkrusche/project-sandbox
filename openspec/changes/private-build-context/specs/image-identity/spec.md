@@ -2,7 +2,7 @@
 
 ### Requirement: Launch holds a unique verified alias
 
-Under the image lock, the launcher SHALL verify a unique alias and retain it through teardown. Docker and Podman SHALL launch by full local image ID and Apple container by alias. An explicit `--no-build` launch SHALL require matching image metadata for the requested generated build inputs and image-affecting settings. Lookup, compatibility or pinning failure SHALL stop launch.
+Under the image lock, the launcher SHALL verify a unique alias and retain it through teardown. Docker, Colima, and Podman SHALL launch by full local image ID and Apple container by alias. An explicit `--no-build` launch SHALL require matching image metadata for the requested generated build inputs and image-affecting settings. Lookup, compatibility or pinning failure SHALL stop launch.
 
 #### Scenario: Another build moves the requested tag
 

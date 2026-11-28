@@ -9,7 +9,7 @@ Supply generated CLI build assets from private host storage outside the checkout
 ## Non-goals
 
 - Hashing arbitrary user source files inside whole-project contexts on `--no-build`.
-- Changing devcontainer `.devcontainer/` / `.project-sandbox/` generation or moving persistent logs (tracked in `TODO.md`).
+- Moving persistent session logs (tracked in `TODO.md`).
 
 ## Capabilities
 

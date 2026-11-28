@@ -7,7 +7,7 @@ staged credentials out of project and image contents.
 
 ## Requirements
 ### Requirement: Named-agent runs forward only the selected agent's credentials
-When credential forwarding is enabled, a direct run for `claude`, `codex`, `opencode`, or `pi` SHALL mount and provision credentials only for the selected agent. Credentials for every other agent SHALL remain unreachable even when they exist in the host credential stores or private staging area.
+When credential forwarding is enabled, a direct run for `claude`, `codex`, `opencode`, `pi`, or `copilot` SHALL make only the selected agent's credentials available through launcher-managed mounts. Credentials staged for other agents SHALL stay outside those mounts.
 
 #### Scenario: Claude run has only Claude credentials
 - **WHEN** the host has credentials for all supported agents and the user runs with `--agent claude`
@@ -24,6 +24,10 @@ When credential forwarding is enabled, a direct run for `claude`, `codex`, `open
 #### Scenario: Pi run has only Pi credentials
 - **WHEN** the host has credentials for all supported agents and the user runs with `--agent pi`
 - **THEN** only `/project-sandbox-secrets/pi` is mounted and only Pi credential files are provisioned in the container home
+
+#### Scenario: Copilot run has only the Copilot token
+- **WHEN** the user runs with `--agent copilot` and credential forwarding enabled
+- **THEN** the only secret mount is `/project-sandbox-secrets/copilot` and the Copilot process receives its token from that mount
 
 #### Scenario: Headless named-agent run uses the base-agent policy
 - **WHEN** a named agent is launched in headless mode

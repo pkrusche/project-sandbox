@@ -11,7 +11,8 @@ image available through launch and teardown.
 
 The CLI SHALL lock the generated context from rendering through image
 selection. A runtime-wide image-store lock SHALL serialize inspection,
-building, and pinning between CLI invocations that use the same runtime.
+building, and pinning between CLI invocations using the same runtime key.
+For Colima the key SHALL include the selected profile.
 
 #### Scenario: Two projects choose aliases for one tag
 
@@ -37,8 +38,8 @@ the runtime build and may reuse its layer cache.
 ### Requirement: Launch holds a unique verified alias
 
 Under the image lock, the launcher SHALL tag the selected image with a unique
-session alias, verify the alias, and retain it until teardown. Docker and
-Podman SHALL launch by full local image ID. Apple container SHALL launch by
+session alias, verify the alias, and retain it until teardown. Docker, Colima,
+and Podman SHALL launch by full local image ID. Apple container SHALL launch by
 the session alias. Failure to inspect or pin the image SHALL abort launch.
 
 #### Scenario: Another build moves the requested tag

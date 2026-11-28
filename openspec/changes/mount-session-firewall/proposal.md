@@ -9,7 +9,6 @@ Bake one static privileged firewall helper into CLI images and mount each sessio
 ## Non-goals
 
 - Narrowing provider/port/private-IP rules (handled next in `scope-firewall-allowlist`).
-- Redesigning devcontainer IDE policy delivery (devcontainers retain their separate `init-firewall-devcontainer.sh` unless changed later).
 
 ## Capabilities
 

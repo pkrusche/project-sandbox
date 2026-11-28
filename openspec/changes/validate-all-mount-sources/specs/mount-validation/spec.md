@@ -37,10 +37,14 @@ The launcher SHALL reject a user mount that covers the workspace root, a launche
 
 ### Requirement: Rendered mounts preserve the checked paths
 
-CLI and literal devcontainer mounts SHALL encode the checked source and destination through the shared CSV encoder. Values containing characters the target runtime or devcontainer template cannot represent unambiguously SHALL fail validation.
+CLI bind mounts SHALL pass the validated source and destination to the runtime using the shared CSV encoder, preserving supported bind options. Values containing control characters or characters the runtime cannot represent unambiguously SHALL fail validation.
 
-#### Scenario: Project path contains a comma
+#### Scenario: An extra bind source contains a comma
 
-- **WHEN** a Docker or Podman CLI launch renders a mount whose path contains a comma
+- **WHEN** a Docker or Podman CLI launch renders an extra bind whose source contains a comma
 - **THEN** the rendered mount quotes the field so the runtime receives the complete path
-- **AND** a runtime or devcontainer template without verified comma quoting fails validation closed
+
+#### Scenario: Runtime lacks verified comma quoting
+
+- **WHEN** an Apple `container` launch requests an extra bind with a comma in its source
+- **THEN** the CLI rejects the mount before launch

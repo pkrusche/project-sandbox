@@ -23,6 +23,11 @@ options subject to the runtime's support.
 - **WHEN** a mount uses a named volume or supplies volume-driver options
 - **THEN** it is rejected when checking protected storage
 
+#### Scenario: The project path contains a comma
+
+- **WHEN** the resolved project or planned branch workspace path contains a comma
+- **THEN** the CLI rejects that path before generating assets, including during dry-run
+
 ### Requirement: Mounts cannot overlap private launch storage
 
 The workspace, build context, and user-supplied mount sources SHALL be
