@@ -5,7 +5,7 @@
 - [agentbox (fletchgqc)](https://github.com/fletchgqc/agentbox/tree/main) -
   ephemeral per-project Docker containers for Claude/OpenCode/Gemini.
 - [Claude Code devcontainer](https://github.com/anthropics/claude-code/tree/main/.devcontainer) -
-  example for `init-firewall.sh` and devcontainer layout.
+  example for `init-firewall.sh`.
 - [Jarek Hartman: Codex in the jail](https://jhartman.pl/posts/macos/2026-02-02-codex-in-the-jail/) -
   why `sandbox-exec` falls short and apple/container fills the gap.
 

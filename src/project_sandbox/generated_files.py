@@ -150,17 +150,3 @@ def remove_matching(directory_path: Path, pattern: str, *, keep: set[str]) -> No
                     os.unlink(name, dir_fd=parent)
                 except FileNotFoundError:
                     pass
-
-
-def symlink(path: Path, target: Path) -> None:
-    """Atomically install an intentional generated symlink without traversal."""
-    with directory(path.parent) as parent:
-        name = f".project-sandbox-{uuid.uuid4().hex}.tmp"
-        os.symlink(target, name, dir_fd=parent)
-        try:
-            os.replace(name, path.name, src_dir_fd=parent, dst_dir_fd=parent)
-        finally:
-            try:
-                os.unlink(name, dir_fd=parent)
-            except FileNotFoundError:
-                pass

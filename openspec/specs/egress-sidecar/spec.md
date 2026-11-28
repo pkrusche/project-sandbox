@@ -7,7 +7,7 @@ The opt-in `--egress sidecar` mode routes a sandbox's Internet traffic through o
 ## Requirements
 
 ### Requirement: Sidecar egress is an explicit opt-in mode
-The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With `firewall`, egress behaviour SHALL be unchanged. The CLI SHALL reject `--egress sidecar` before any network, key generation, or container work when combined with `--no-firewall`, `--runtime chroot`, `--extra-domain`, `--internet-proxy`, `--ca-cert`, `--allow-github` or `--copilot-host`. Each rejection SHALL name the `egress.toml` key, `project-sandbox-egress` command or egress mode to use instead. Sidecar mode SHALL be supported on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman on a Linux host; on rootless Docker it SHALL be rejected before any container work, naming the supported runtimes. Devcontainers remain firewall-only: a sidecar-mode launch SHALL NOT render or modify `.devcontainer/` and SHALL say so.
+The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With `firewall`, egress behaviour SHALL be unchanged. The CLI SHALL reject `--egress sidecar` before any network, key generation, or container work when combined with `--no-firewall`, `--runtime chroot`, `--extra-domain`, `--internet-proxy`, `--ca-cert`, `--allow-github` or `--copilot-host`. Each rejection SHALL name the `egress.toml` key, `project-sandbox-egress` command or egress mode to use instead. Sidecar mode SHALL be supported on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman on a Linux host; on rootless Docker it SHALL be rejected before any container work, naming the supported runtimes.
 
 #### Scenario: Default mode is unchanged
 - **WHEN** the user omits `--egress`
@@ -32,10 +32,6 @@ The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With
 #### Scenario: Per-launch policy flags are rejected
 - **WHEN** `--egress sidecar` is combined with `--extra-domain pypi.org`, `--internet-proxy URL` or `--ca-cert PATH`
 - **THEN** the CLI exits with an error naming `project-sandbox-egress allow add` or the `egress.toml` upstream keys, and performs no network, key, or container work
-
-#### Scenario: Devcontainer is not rendered in sidecar mode
-- **WHEN** a sidecar-mode launch renders sandbox assets
-- **THEN** `.devcontainer/` is neither created nor modified, and the CLI prints that devcontainers support firewall egress only
 
 ### Requirement: The sidecar's proxy endpoint is published on the host
 The global sidecar SHALL publish its proxy port on the port set by `[egress.sidecar] port` in `egress.toml` (default 3129, range 1024–65535), and on exactly one host address: the gateway address of Docker's default bridge on Docker Engine, and the host's loopback address on every other runtime. The Colima runtime is the exception and publishes no port (see "On Colima the sidecar is reached over a private network"). Starting the sidecar SHALL fail before the container is created when that address and port are not free, naming the key. A sidecar-mode launch SHALL fail before the sandbox starts when the running sidecar publishes a different address or port than the configuration and runtime require, naming `project-sandbox-egress restart`.

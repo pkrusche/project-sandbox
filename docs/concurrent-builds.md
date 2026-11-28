@@ -36,9 +36,8 @@ image identity causes a rebuild. Fingerprints include generated certificate
 contents and Docker ignore files. Whole-project build contexts continue to
 build each time using the runtime's layer cache.
 
-These advisory locks coordinate project-sandbox CLI processes. External
-devcontainer builders and manual runtime operations do not take them. Avoid
-regenerating a context used by an externally managed devcontainer. Uncatchable
+These advisory locks coordinate project-sandbox CLI processes. Builders invoked
+outside the CLI and manual runtime operations do not take them. Uncatchable
 termination can leave running containers and Apple aliases behind; lifecycle
 recovery remains follow-up work. Unit tests simulate runtime
 image stores and force competing invocations to overlap; live runtime acceptance
@@ -66,7 +65,7 @@ editor, or container using that worktree, verify the lock is stale, and only the
 remove it manually and retry. The host lease cannot prove that an unrelated Git
 process has stopped, and manual Git operations do not take these advisory locks.
 
-Leases coordinate live host CLI processes, not external devcontainers or manual
-VCS commands. Uncatchable host termination releases advisory leases and may
+Leases coordinate live host CLI processes. Manual VCS commands run independently.
+Uncatchable host termination releases advisory leases and may
 leave a container running; stop that container before reusing its workspace.
 Runtime-aware orphan recovery remains future work (see [security verification](security-verification.md#what-remains-open)).

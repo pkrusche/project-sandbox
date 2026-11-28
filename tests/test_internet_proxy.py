@@ -335,25 +335,18 @@ class InternetProxyTests(TestCase):
                     ),
                 ],
             )
-            rendered = [
-                (Path(tmp) / name).read_text()
-                for name in ("init-firewall.sh", "init-firewall-devcontainer.sh")
-            ]
-        for text in rendered:
-            with self.subTest(script=text.splitlines()[-1]):
-                self.assertIn("--dport 18080", text)
-                self.assertIn("--dport 11434", text)
-                self.assertNotIn("ipset create allowed-ipv4", text)
-                self.assertNotIn('"api.openai.com"', text)
-                self.assertNotIn("api.github.com/meta", text)
-                self.assertNotIn("Allowing host gateway", text)
-                self.assertIn("requires enforceable IPv6 firewall policy", text)
-                self.assertIn("--dport 53 -j DROP", text)
-                self.assertIn(
-                    'socket.create_connection(("host.docker.internal", 18080)', text
-                )
-                self.assertIn(
-                    "configure the localhost domain and then restart runtime networking",
-                    text,
-                )
-                self.assertIn("final firewall cannot reach loopback-bound Ollama", text)
+            text = (Path(tmp) / "init-firewall.sh").read_text()
+        self.assertIn("--dport 18080", text)
+        self.assertIn("--dport 11434", text)
+        self.assertNotIn("ipset create allowed-ipv4", text)
+        self.assertNotIn('"api.openai.com"', text)
+        self.assertNotIn("api.github.com/meta", text)
+        self.assertNotIn("Allowing host gateway", text)
+        self.assertIn("requires enforceable IPv6 firewall policy", text)
+        self.assertIn("--dport 53 -j DROP", text)
+        self.assertIn('socket.create_connection(("host.docker.internal", 18080)', text)
+        self.assertIn(
+            "configure the localhost domain and then restart runtime networking",
+            text,
+        )
+        self.assertIn("final firewall cannot reach loopback-bound Ollama", text)

@@ -157,8 +157,7 @@ Items still to be considered:
 
 ## Additional hardening
 
-- **Mount encoding:** CLI bind mounts use CSV encoding, but devcontainer mount
-  strings still need consistent runtime encoding. Verify live parse/render round trips for unusual project names (including commas, quotes,
+- **Mount encoding:** Verify live CSV mount round trips for unusual project names (including commas, quotes,
   dollars, spaces, and wildcards) on each runtime, and fail closed for unsupported
   control characters and mount forms. Keep raw user mount parsing aligned with
   runtime grammar; JSON or argv escaping alone does not cover nested syntax.
@@ -174,15 +173,6 @@ Items still to be considered:
   resolution. Use reviewed lockfiles/integrity metadata or reproducible tool
   layers, and define a deliberate image/security-update cadence. Project build
   scripts and user-supplied Dockerfiles remain trusted image-producing code.
-- **Devcontainer hidden-VCS masks are created in the system temp dir.**
-  `devcontainer.render` calls `vcs_access.new_mask_dir()` (a `mkdtemp` under
-  `/tmp`) and writes that path into the persistent `devcontainer.json`. Temp
-  cleaners or a reboot delete it, and each regeneration leaks the old
-  directory. Left for the larger devcontainer rework. Notes for then: the mask
-  contents are static, so a deterministic per-project directory under the state
-  root, recreated by `initializeCommand`, would fix both the leak and the reboot
-  problem; check whether Colima-backed devcontainers (home-only exports) can see
-  `/tmp` masks at all today.
 
 ## Pi Ollama context limits
 

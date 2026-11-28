@@ -8,7 +8,7 @@
 - [Rust + Cargo Projects](#rust--cargo-projects)
 - [Node.js + npm Projects](#nodejs--npm-projects)
 - [Session observability and image warm-up](#session-observability-and-image-warm-up)
-- [Devcontainer Flow](#devcontainer-flow)
+- [VCS access](#vcs-access)
 - [Image Builds](#image-builds)
 - [Branch Mode](#branch-mode)
 - [Unsupervised Sessions](#unsupervised-sessions)
@@ -177,7 +177,7 @@ uv run project-sandbox --agent copilot --model gpt-5-mini --effort high \
 ```
 
 Copilot runs only on a Copilot subscription: `--agent-proxy` and `--fast` are
-rejected. It is not offered in the generated devcontainer.
+rejected.
 
 ### Host
 
@@ -466,16 +466,12 @@ external hosts, see [Internet proxy](internet-proxy.md#web-tests-that-need-exter
 With `--node-npm --branch`, the image is built from the resolved worktree or jj
 workspace, like `--python-uv --branch`.
 
-Generated Node/npm devcontainers are not supported yet: their config lacks the
-`node_modules` tmpfs and `--shm-size`. Starting a Node image through the sandbox
-entrypoint without the required tmpfs fails; use a direct CLI session instead.
-
 ## Session observability and image warm-up
 
 A direct session gets a generated ID after input validation, before workspace,
 credentials, and image preparation. The launcher reports the ID and, for
 container runs, a derived container name. Dry runs, image-only builds, and
-devcontainer generation create no session record.
+asset generation create no session record.
 
 Private session records are stored in
 `$XDG_STATE_HOME/project-sandbox/sessions/` (default
@@ -611,53 +607,20 @@ image previously created without Ollama support: `--no-build` cannot change the
 firewall baked into that image. `--ollama-model` can select the models used by
 the later session.
 
-## Devcontainer Flow
+## VCS access
 
 Use `--vcs-access read-only` or `--vcs-access hidden` to restrict `.git`/`.jj`
-access in CLI sessions and generated devcontainers. The default is `full`.
+access in CLI sessions. The default is `full`.
 Branch sessions still capture changes on the host after exit; ordinary
 working-copy sessions leave commits to the user. See [VCS access](vcs-access.md)
 for runtime/layout restrictions and the remaining `.gitattributes` risks.
-
-Before starting the devcontainer, run
-`project-sandbox /absolute/path/to/repo python:3.12-slim` once on the host. This
-refreshes the `/tmp/project-sandbox-<uid>/...` agent credential staging
-directories that the devcontainer mounts at startup.
-
-Then open the project in VS Code, Cursor, or any devcontainer-aware IDE and
-choose **Reopen in Container**. The generated `devcontainer.json` builds the same
-image, mounts the same sanitized configs and staged credentials, runs the same
-firewall via `postStartCommand`, and waits for it before opening a terminal.
-
-Firewall initialization revokes its sudo permission after success and cannot
-run twice in one container. After stopping a devcontainer, use **Rebuild
-Container** to create a fresh container; restarting the old one is unsupported.
-Failed initialization also requires recreation. Direct CLI runs already create
-fresh containers with `--rm`.
-
-Re-run the same `project-sandbox` command before starting or rebuilding the
-devcontainer again whenever credentials may have changed, `/tmp` may have been
-cleaned, or you are on a different host.
-
-Generate the devcontainer without building or running anything:
-
-```bash
-uv run project-sandbox /absolute/path/to/repo python:3.12-slim
-```
-
-This is useful for repos whose owners do not want to run a direct CLI runtime but
-want the sandboxed agent environment in a local devcontainer-capable IDE. Remote
-devcontainer services such as Codespaces need additional adaptation because the
-generated spec uses local `.project-sandbox/` files, absolute host credential
-staging under `/tmp/project-sandbox-<uid>/...`, and firewall capabilities
-(`NET_ADMIN`/`NET_RAW`) that may not be available remotely.
 
 ## Image Builds
 
 The container image is built before a direct-run session starts. To keep
 repeated local runs fast, the build is **skipped when nothing changed**:
 project-sandbox fingerprints the generated build inputs (the rendered
-`Dockerfile`, `entrypoint.sh`, `init-firewall.sh`, the devcontainer init script,
+`Dockerfile`, `entrypoint.sh`, `init-firewall.sh`,
 the base image, and the image tag) and records that fingerprint in
 `.project-sandbox/.build-state.json`. On the next run, if the fingerprint still
 matches and the runtime confirms the image exists, the build is skipped and
@@ -669,13 +632,12 @@ rebuilt and the build duration is reported (`Built image in 12.3s`).
   as the build context, so they always invoke the build and rely on the
   runtime's layer cache instead.
 - For the generated `--python-uv`, `--rust-cargo`, and `--node-npm` flows only,
-  generated `.project-sandbox/Dockerfile.dockerignore` and
-  `.project-sandbox/Dockerfile.devcontainer.dockerignore` files trim virtualenvs,
-  `node_modules`, and tool caches from the context (they do not exclude `.git`
+  the generated `.project-sandbox/Dockerfile.dockerignore` trims virtualenvs,
+  `node_modules`, and tool caches from the context (it does not exclude `.git`
   — git version backends read it during the in-image install — nor
-  `.project-sandbox/`, whose scripts are copied into the image). They are not
-  generated for user-supplied `--dockerfile` builds, which may legitimately copy
-  those paths. If the project already has a root `.dockerignore`, it is left
+  `.project-sandbox/`, whose scripts are copied into the image). User-supplied
+  `--dockerfile` builds may copy those paths and use their own ignore rules.
+  If the project already has a root `.dockerignore`, it is left
   authoritative and no per-Dockerfile ignore files are generated.
 - `--image-tag TAG` overrides the generated per-project image tag (see
   [Image tags](runtime.md#image-tags-and-openspec)).
@@ -947,11 +909,11 @@ uv run python -m compileall src tests scripts
 uv run pytest -q
 ```
 
-For session-time proxy trust, use repeatable [`--ca-cert PATH`](internet-proxy.md#injecting-proxy-ca-certificates) with `--internet-proxy`. This also applies to generated devcontainers.
+For session-time proxy trust, use repeatable [`--ca-cert PATH`](internet-proxy.md#injecting-proxy-ca-certificates) with `--internet-proxy`.
 
 With `--python-uv --branch`, the image is built from the resolved Git worktree
 or jj workspace, including its `pyproject.toml` and `uv.lock`. Generated sandbox
-and devcontainer files live in that workspace so the baked environment matches
+files live in that workspace so the baked environment matches
 the sources mounted at `/workspace`. Builds use the runtime's layer cache;
 `--no-build` still skips rebuilding, so the existing image must already contain
 the branch's dependencies.

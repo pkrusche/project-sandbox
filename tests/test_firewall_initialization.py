@@ -74,12 +74,9 @@ class FirewallInitializationTests(unittest.TestCase):
         self.calls = self.root / "calls"
         self.cwd = self.root / "cwd"
 
-    def script(
-        self, *, devcontainer=False, fail_rules=False, fail_revoke=False, pause=False
-    ):
+    def script(self, *, fail_rules=False, fail_revoke=False, pause=False):
         firewall.render(self.root, extra_domains=[], policy=firewall.INTERNET_PROXY)
-        name = "init-firewall-devcontainer.sh" if devcontainer else "init-firewall.sh"
-        script = (self.root / name).read_text()
+        script = (self.root / "init-firewall.sh").read_text()
         # Only these paths are writable in this fixture. Network commands below
         # are shell functions, so no host firewall tools are ever invoked.
         script = script.replace(
@@ -118,23 +115,19 @@ class FirewallInitializationTests(unittest.TestCase):
             timeout=10,
         )
 
-    def test_success_revokes_permission_and_rejects_rerun_for_both_variants(self):
-        for devcontainer in (False, True):
-            with self.subTest(devcontainer=devcontainer):
-                script = self.script(devcontainer=devcontainer)
-                result = self.run_script(script)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("Firewall initialized.", result.stdout)
-                self.assertFalse(self.sudoers.exists())
-                self.assertEqual(self.cwd.read_text().strip(), "/")
-                self.assertEqual(self.guard.stat().st_mode & 0o777, 0o700)
-                calls = self.calls.read_text()
-                retry = self.run_script(script)
-                self.assertNotEqual(retry.returncode, 0)
-                self.assertIn("fresh container", retry.stderr)
-                self.assertEqual(self.calls.read_text(), calls)
-                self.guard.rmdir()
-                self.sudoers.write_text("fixture sudo permission\n")
+    def test_success_revokes_permission_and_rejects_rerun(self):
+        script = self.script()
+        result = self.run_script(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Firewall initialized.", result.stdout)
+        self.assertFalse(self.sudoers.exists())
+        self.assertEqual(self.cwd.read_text().strip(), "/")
+        self.assertEqual(self.guard.stat().st_mode & 0o777, 0o700)
+        calls = self.calls.read_text()
+        retry = self.run_script(script)
+        self.assertNotEqual(retry.returncode, 0)
+        self.assertIn("fresh container", retry.stderr)
+        self.assertEqual(self.calls.read_text(), calls)
 
     def test_failed_rules_require_fresh_container_without_reporting_success(self):
         result = self.run_script(self.script(fail_rules=True))

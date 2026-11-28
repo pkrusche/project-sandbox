@@ -15,7 +15,7 @@ project-sandbox --build-proxy http://proxy.corp.example:3128 \
 
 These options work with base images, `--dockerfile`, `--python-uv`, `--rust-cargo`,
 and `--node-npm`. They require an image-based runtime; chroot is unsupported.
-Build CAs are included in both generated sandbox and devcontainer Dockerfiles.
+Build CAs are included in the generated sandbox Dockerfile.
 They also work independently of a proxy, for example with an internal HTTPS mirror.
 
 With `--egress sidecar`, sidecar image builds also use `--build-proxy`,
@@ -163,12 +163,7 @@ listens only on loopback during actual builds. Cached images need none;
 A busy preferred port falls back to a free port without changing
 the rendered Dockerfiles, though layers built with it miss the cache. Other host processes can use the forwarder while it is running.
 
-## Devcontainers and external downloads
-
-Devcontainer tools build outside project-sandbox and need their own proxy
-configuration, such as Docker's `proxies` settings in `~/.docker/config.json`.
-The generated `devcontainer.json` contains no build proxy arguments because it
-can be copied into image layers by a whole-project build.
+## External downloads
 
 Registry pulls and remote `ADD` downloads run outside image stages and need
 separate daemon/builder proxy and trust configuration. Allow all package hosts

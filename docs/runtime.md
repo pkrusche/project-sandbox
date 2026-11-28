@@ -5,24 +5,14 @@
 Given `project-sandbox /path/to/repo python:3.12-slim`:
 
 1. Read host `git config --global` identity.
-2. Render `<project>/.project-sandbox/` with generated Dockerfiles, entrypoint,
-   firewall scripts, sanitized agent configs, a local `.gitignore` safeguard, and
-   a devcontainer post-start init script. Agent credentials for the
-   devcontainer are staged outside the checkout, in
-   `/tmp/project-sandbox-<uid>/<digest>/<agent>` (directories mode 0700, files
-   0600), so they are not accidentally committed. `<digest>` is the first 16 hex
-   digits of the SHA-256 of the project's resolved `.project-sandbox/` path.
-   This staging persists between runs. CLI runs (`--agent`, below) do not use
-   it; they stage into [private session inputs](security.md#private-session-inputs).
-3. Render `<project>/.devcontainer/` with symlinks back into
-   `.project-sandbox/` so the Dockerfile and firewall script remain a single
-   source of truth.
-4. Detect available host agent markers (`~/.claude`, `~/.codex`,
+2. Render the Dockerfile, entrypoint, firewall script, and agent configuration
+   under `<project>/.project-sandbox/`. Generating these files requires no
+   credential staging.
+3. Detect available host agent markers (`~/.claude`, `~/.codex`,
    `~/.config/opencode`, `~/.pi/agent`, `~/.copilot`) and install only those
    agent CLIs into the generated Dockerfile. OpenSpec and Bash are always
    available.
-5. Append `.project-sandbox/` and `.devcontainer/` to `<project>/.gitignore`
-   idempotently.
+4. Add `.project-sandbox/` to the project’s `.gitignore` if needed.
 
 Given `project-sandbox --agent claude /path/to/repo python:3.12-slim`, it also:
 
@@ -30,8 +20,7 @@ Given `project-sandbox --agent claude /path/to/repo python:3.12-slim`, it also:
    [Runtimes](runtimes.md)).
 2. Builds or reuses the image, pins it for this session, and releases the build
    context lock. CLI configs, credentials, prompts, and env files are staged in
-   a unique private directory outside the checkout; persistent devcontainer
-   credentials are left alone.
+   a unique private directory outside the checkout.
 3. Starts the container entrypoint, which wires Git and jj identity, copies only
    the selected agent's mounted credentials into the container's home, then runs
    the firewall before exec'ing the agent. Headless modes use the same base-agent
@@ -42,12 +31,12 @@ Given `project-sandbox --agent claude /path/to/repo python:3.12-slim`, it also:
 Interactive `--agent codex` launches with `--no-daemon` to bypass Codex's shared
 background app server, which can fail to start inside the sandbox. Model, effort,
 fast mode, and forwarded arguments still apply. Headless runs continue to use `codex exec`.
-When launching Codex manually from a sandbox shell or devcontainer, use
-`codex --no-daemon` as well. Both generated Codex configs set
+When launching Codex manually from a sandbox shell, use
+`codex --no-daemon` as well. The generated Codex config sets
 `check_for_update_on_startup = false`; update Codex by rebuilding the image.
 
 With `--agent pi --pi-ollama`, a runtime networking adapter is selected before
-step 4. Native host-loopback forwarding is preferred; rootless Podman on Linux
+the session starts. Native host-loopback forwarding is preferred; rootless Podman on Linux
 with pasta forwards only the planned ports to host loopback over IPv4, and local
 Linux bridge modes (Docker Engine) lease a shared project-sandbox forwarder on the
 exact bridge address: one detached forwarder per bridge address and port, shared
@@ -66,47 +55,41 @@ Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
 ```text
 <project>/
 |-- .gitignore                         # appended idempotently
-|-- .project-sandbox/
-|   |-- .gitignore                     # local safeguard
-|   |-- .build-state.json              # cached build fingerprint (default flow)
-|   |-- Dockerfile                     # generated for direct CLI runs
-|   |-- Dockerfile.devcontainer        # generated for devcontainer build
-|   |-- Dockerfile.python-uv           # only with --python-uv
-|   |-- Dockerfile.rust-cargo          # only with --rust-cargo
-|   |-- Dockerfile.node-npm            # only with --node-npm
-|   |-- Dockerfile.dockerignore        # generated build flows without root .dockerignore
-|   |-- Dockerfile.devcontainer.dockerignore
-|   |-- entrypoint.sh                  # container PID 1
-|   |-- init-firewall.sh               # CLI firewall variant
-|   |-- init-firewall-devcontainer.sh  # devcontainer firewall variant
-|   |-- project-sandbox-devcontainer-init
-|   |-- claude/settings.json
-|   |-- claude-devcontainer/settings.json
-|   |-- codex/config.toml
-|   |-- codex-devcontainer/config.toml
-|   |-- pi/models.json                 # only with --pi-ollama
-|   |-- pi/settings.json               # only with --pi-ollama
-|   |-- .dockerfile-checksums.json     # trusted project Dockerfile hashes
-|   `-- sessions/                      # unsupervised-mode logs
-`-- .devcontainer/
-    |-- devcontainer.json
-    |-- Dockerfile                 -> ../.project-sandbox/Dockerfile.devcontainer
-    |-- init-firewall.sh           -> ../.project-sandbox/init-firewall-devcontainer.sh
-    |-- claude                     -> ../.project-sandbox/claude
-    |-- claude-devcontainer        -> ../.project-sandbox/claude-devcontainer
-    |-- codex                      -> ../.project-sandbox/codex
-    `-- codex-devcontainer         -> ../.project-sandbox/codex-devcontainer
+`-- .project-sandbox/
+    |-- .gitignore                     # local safeguard
+    |-- .build-state.json              # cached build fingerprint (default flow)
+    |-- Dockerfile                     # generated for direct CLI runs
+    |-- Dockerfile.python-uv           # only with --python-uv
+    |-- Dockerfile.rust-cargo          # only with --rust-cargo
+    |-- Dockerfile.node-npm            # only with --node-npm
+    |-- Dockerfile.dockerignore        # generated build flows without root .dockerignore
+    |-- entrypoint.sh                  # container PID 1
+    |-- init-firewall.sh               # CLI firewall variant
+    |-- claude/settings.json
+    |-- codex/config.toml
+    |-- copilot/config.json
+    |-- pi/models.json                 # only with --pi-ollama
+    |-- pi/settings.json
+    |-- .dockerfile-checksums.json     # trusted project Dockerfile hashes
+    `-- sessions/                      # unsupervised-mode logs
 ```
 
-The `.project-sandbox/` and `.devcontainer/` directories are generated local
-state and are ignored as a whole. Re-run `project-sandbox` after cloning, pulling
-generated config changes, or refreshing devcontainer credentials. Persistent
-devcontainer staging lives under `/tmp/project-sandbox-<uid>/...`; CLI runs use
-separate [private session inputs](security.md#private-session-inputs) and never
-refresh or purge that persistent tree. Neither root is mounted wholesale.
-Generated devcontainers are intentionally
-multi-agent and mount all detected credential directories. Use
-`--no-forward-credentials` to render an unauthenticated devcontainer.
+### Upgrading from generated devcontainers
+
+The next generation or launch removes obsolete editor-specific assets under
+`.project-sandbox/`. The CLI treats an existing `.devcontainer/` as ordinary
+project content, visible through the workspace mount. Older releases did not
+mark ownership of `.devcontainer/devcontainer.json` or the root ignore rule.
+If you used the generated integration, review that JSON file, its sibling
+symlinks into `.project-sandbox/`, and the `.devcontainer/` entry in your
+root `.gitignore`. Remove those you no longer use. Old credential copies under
+`/tmp/project-sandbox-<uid>/<project-digest>/` can also be removed once
+containers that used them have stopped.
+
+Older releases also stored startup helpers under
+`$XDG_STATE_HOME/project-sandbox/mounts/helpers/` and reusable empty masks
+under `mounts/projects/<hash>/masks/devcontainer/`. These can be retired
+after the last project using the old integration has migrated.
 
 ## Image Tags and OpenSpec
 
@@ -124,16 +107,10 @@ inside the project only when that project should own those files.
 
 ## Workspace Masking
 
-The generated `.project-sandbox/` directory remains on the host for image builds
-and devcontainer setup, but direct runs and devcontainers mask
+The host keeps `.project-sandbox/` for image builds. Each sandbox masks
 `/workspace/.project-sandbox` with an empty read-only bind mount. Agents still
 receive the generated config, credentials, prompts, and history through their
 dedicated mounts, but cannot edit the generated files through the workspace.
-
-The `/workspace/.devcontainer` directory is masked the same way (with the same
-empty read-only mount), so the agent cannot read the devcontainer's host-path
-mounts and config or edit them. For direct runs the mask is added only when a
-`.devcontainer` directory exists in the workspace.
 
 History and mask sources live outside the repository in
 `$XDG_STATE_HOME/project-sandbox/mounts`, defaulting to
@@ -141,25 +118,17 @@ History and mask sources live outside the repository in
 
 ```text
 mounts/
-|-- helpers/                       # isolated devcontainer startup helper
 `-- projects/<hash-of-project-path>/
     |-- history/
     |   |-- shell/                 # bash_history is written by the container
     |   `-- claude_projects/
     `-- masks/
-        |-- <session-id>/empty/    # removed at CLI session teardown
-        `-- devcontainer/empty/    # retained for subsequent reopen operations
+        `-- <session-id>/empty/    # removed at CLI session teardown
 ```
 
-Each CLI session gets its own empty read-only mask. Interactive CLI sessions and
-devcontainers share persistent history for the same canonical project path;
-headless sessions do not mount that history. Dry-runs create no host storage.
-
-Regenerate existing devcontainer configurations with `project-sandbox` to adopt
-the private sources and startup helper. Regeneration is also required after
-moving a workspace or removing the helper installation. Devcontainer startup
-recreates missing history/mask directories and empty credential mount roots,
-but refuses symlinks, unexpected ownership or permissions, and nonempty masks.
+Each session gets its own empty read-only mask. Interactive sessions share
+history for the same canonical project path. Headless sessions omit history
+mounts. Dry runs create no host storage.
 
 Existing `.project-sandbox/history` contents are left untouched and are not
 automatically migrated; history in the new location starts empty. Broad extra

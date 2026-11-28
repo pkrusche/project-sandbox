@@ -62,7 +62,7 @@ def _mock_image_selection_for_cli_tests(request):
 
 @pytest.fixture(autouse=True)
 def _private_mount_storage(tmp_path):
-    # Keep persistent history and generated helper installations out of the
+    # Keep persistent history and credential staging out of the
     # developer's real state directory, including in CLI/render integration tests.
     with (
         patch.object(mount_storage, "storage_root", return_value=tmp_path / "mounts"),

@@ -5,7 +5,7 @@ This directory contains the detailed project-sandbox documentation.
 ## Contents
 
 - [Usage guide](usage.md) - installation, quick start, custom Dockerfiles,
-  devcontainer setup, unsupervised sessions, runtime selection, and dependency
+  unsupervised sessions, runtime selection, and dependency
   pin updates.
 - [Agent proxy](agent-proxy.md) - routing Pi, OpenCode, and Bash through a
   local or remote authenticated LLM gateway.

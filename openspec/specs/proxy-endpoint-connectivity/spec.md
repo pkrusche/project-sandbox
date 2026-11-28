@@ -71,7 +71,7 @@ With firewall enforcement enabled, each endpoint SHALL be resolved from the sand
 - **THEN** setup fails before the agent runs without widening access or falling back to an unrelated endpoint
 
 ### Requirement: Remote TLS is verified on the host and in the sandbox
-HTTPS connections SHALL verify the certificate chain and configured hostname or IP using system trust plus supplied CA certificates. `--ca-cert` SHALL be accepted with either proxy and rejected with neither. Supplied CAs SHALL apply to host preflight and generated sandbox/devcontainer trust without modifying host trust stores. Verification bypass and client certificates SHALL NOT be offered.
+HTTPS connections SHALL verify the certificate chain and configured hostname or IP using system trust plus supplied CA certificates. `--ca-cert` SHALL be accepted with either proxy and rejected with neither. Supplied CAs SHALL apply to host preflight and generated sandbox trust without modifying host trust stores. Verification bypass and client certificates SHALL NOT be offered.
 
 #### Scenario: Private CA authenticates an agent-only endpoint
 - **WHEN** an HTTPS agent proxy uses a certificate signed by a CA supplied with `--ca-cert` and no Internet proxy is configured

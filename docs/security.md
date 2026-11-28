@@ -19,20 +19,19 @@ below remain until their fixes and live verification are complete.
 ## Generated files
 
 Repository contents are untrusted when the host generates sandbox files. Before
-generation, the CLI checks managed directories under `.project-sandbox` and
-`.devcontainer`. Every write and cleanup operation also opens parent directories
+generation, the CLI checks managed directories under `.project-sandbox`.
+Every write and cleanup operation also opens parent directories
 component by component with `O_NOFOLLOW` and operates relative to those open
 descriptors. A directory swapped for a symlink after validation cannot redirect
 the operation to its target. Symlinked directory components are refused, except
 for macOS's system `/tmp`, `/var`, and `/etc` aliases.
 
-Dockerfiles, scripts, agent settings, certificates, cache records, prompts, and
-devcontainer JSON are written to fresh files and atomically renamed into place.
+Dockerfiles, scripts, agent settings, certificates, cache records, and prompts
+are written to fresh files and atomically renamed into place.
 Existing output symlinks (including dangling links) and hard links are replaced
 without changing their targets or their targets' permissions. Script permissions
 are set through the open file descriptor before publication. Configs containing
-proxy keys are created privately and published with mode `0600`. Intentional
-relative symlinks in `.devcontainer` are still generated.
+proxy keys are created privately and published with mode `0600`.
 
 The root `.gitignore` must be read to preserve existing entries, so a symlink there
 is rejected instead of replaced. Session logs use a fresh `0600` file and keep its
@@ -72,19 +71,9 @@ options retain their runtime semantics while their sources are checked. Ambiguou
 and unmodeled passthrough forms fail closed. See [mount validation](egress-sidecar.md#extra-mount-validation). A fresh CLI mask belongs to one session and is removed on normal or
 exceptional teardown without deleting other sessions' masks or history.
 
-Generated devcontainers retain a private empty mask and run a standalone helper
-from protected host storage before each creation. The helper uses an absolute
-Python interpreter with `-I -S`, imports only the standard library, and validates
-sources again. It refuses substituted directories, nonempty masks, extra mounts
-redirected into protected storage, and relocated workspaces. The interpreter and
-its base installation must also remain outside exposed paths. Missing history
-or mask directories are recreated; unexpected ownership or permissions cause
-startup to fail. If the helper itself is missing, regenerate the configuration.
-
 These controls address repository and sandbox modification of implicit mount
 sources. They do not isolate state from an independently malicious host process
-running as the same user or as root. Devcontainer configuration itself is
-host-executable configuration and must be trusted before opening it.
+running as the same user or as root.
 
 ## Credential Isolation
 
@@ -99,13 +88,11 @@ mount was authorized and supplied.
 `--agent bash` is intentionally a multi-agent environment: every detected
 supported agent credential is mounted and can be read by any process in that
 session. The one exception is the Copilot token, which is never mounted into a
-bash session (see [GitHub Copilot token](#github-copilot-token)). Generated devcontainers are also intentionally multi-agent and receive
-all detected forwarded credentials. Use `--no-forward-credentials` when a bash
-session or devcontainer should start unauthenticated.
+bash session. Use `--no-forward-credentials` to start unauthenticated.
+See [GitHub Copilot token](#github-copilot-token).
 
 CLI credentials use [private session inputs](#private-session-inputs).
-Persistent devcontainer credentials remain under `/tmp/project-sandbox-<uid>/...`.
-Neither root is mounted as a whole. Individual authorized credential directories
+Individual authorized credential directories
 are mounted at `/project-sandbox-secrets/<agent>`; credentials never enter the
 checkout or image build context. Extra mounts that expose private CLI session
 storage are rejected.
@@ -126,12 +113,7 @@ own tree on exit, including handled interrupts and startup failures. SIGKILL or
 a host crash can leave files behind; orphan cleanup must account for live
 containers and remains follow-up work.
 
-CLI launches neither refresh nor purge persistent devcontainer credential
-staging. Use generation without `--agent` or a prompt (or `--build-only`) to
-refresh those credentials before reopening a devcontainer. Regenerating a live,
-externally managed devcontainer remains a separate lifecycle operation.
-`--no-forward-credentials` skips copying and mounting credentials; it does not
-delete inputs owned by another CLI session or persistent devcontainer.
+Each session stages its own credentials only when forwarding is enabled.
 
 Claude's forwarded files are its OAuth credentials (`~/.claude/.credentials.json`
 or the macOS Keychain entry), a sanitized `~/.claude.json`, and, when present,
@@ -205,7 +187,6 @@ Codex and Pi also stage only credential files; a directory named `auth.json`
 is never copied recursively. Prompt mounts expose only the current staged file,
 so older files in the prompt staging directory remain hidden.
 Interactive runs continue to forward OpenCode's data and state.
-Generated devcontainers use the credentials staged by the generating invocation.
 
 In every mode, `/workspace/.project-sandbox` is masked with an empty read-only
 mount, hiding generated host configuration and host session logs. Project files
@@ -239,9 +220,7 @@ for as long as possible and make any shortfall visible:
   is not yet parsed by this check, so no expiry warning is shown for Pi and the
   in-container agent's own refresh behavior applies.
 - `--no-forward-credentials` starts the container unauthenticated. Host
-  credentials are not read, staged, or mounted; other sessions' and persistent
-  devcontainer inputs are preserved, and the generated
-  `devcontainer.json` is rendered credential-free. It also disables the host
+  credentials are omitted from session staging and mounts. It also disables the host
   refresh and start-of-session warning. Direct CLI runs may opt in to API-key
   environment injection with `--api-key-env NAME` or `--api-key-env-file FILE`;
   dry-runs redact values, but real runs still pass those values through the
@@ -300,12 +279,10 @@ attempts, including after a failed initialization. After installing and checking
 the policy, the script removes its dedicated passwordless sudo entry before
 reporting success. The script remains executable only by root.
 
-Direct CLI sessions already use fresh containers with `--rm`. Do not restart a
-previously initialized container: create a fresh one from the image. For
-devcontainers, rebuild/recreate the container instead of restarting it. A failed
-initialization also requires a fresh container. This prevents agent-triggered
-reinitialization; it does not make the initial rule installation atomic or change
-the treatment of established connections.
+Direct CLI sessions use fresh containers with `--rm`. After a successful or
+failed initialization, create a fresh container from the image. The one-shot
+guard prevents agent-triggered reinitialization. Rule installation still runs
+in sequence, and existing connections retain their established treatment.
 
 When the firewall is enabled by default, `init-firewall.sh` runs as root inside
 the container and:
@@ -334,15 +311,10 @@ the container and:
   `copilot-api.<tenant>.ghe.com`, and `copilot-telemetry-service.<tenant>.ghe.com`.
   GitHub's allowlist reference lists `*.<tenant>.ghe.com`, which a per-IP
   firewall cannot express, so these are the concrete names Copilot CLI uses; add
-  any missing one with `--extra-domain`. The devcontainer firewall variant never
-  includes them.
-- In the devcontainer firewall variant only, allows the host gateway address so
-  port-forwarding and IDE attach work. Direct CLI runs omit this host-network
-  allowlist.
-- When `--pi-ollama` is set, both firewall variants additionally allow outbound
+  any missing one with `--extra-domain`.
+- When `--pi-ollama` is set, the firewall additionally allows outbound
   TCP to the runtime-adapter-selected host endpoint restricted to port `11434`
-  (Ollama's default port) — narrower than the devcontainer's all-ports gateway
-  rule above. The endpoint is exposed only through the runtime-private native
+  (Ollama's default port). The endpoint is exposed only through the runtime-private native
   mapping or exact Linux bridge listener, but other peers able to reach that
   private runtime network remain in the trust boundary. The fixed hostname is
   pinned where the runtime permits it.
@@ -382,7 +354,7 @@ the container and:
 Domain allowlists are resolved once when the container starts, then pinned as IP
 addresses in `ipset`. CDN-backed services can rotate IPs during long sessions; if
 an allowlisted service starts failing after it initially worked, create a fresh
-container (rebuild/recreate a devcontainer) so the firewall resolves fresh addresses.
+container so the firewall resolves fresh addresses.
 
 Customize:
 
@@ -449,7 +421,6 @@ Customize:
 | Agent sends telemetry / usage data | `CLAUDE_TELEMETRY_DISABLED=1` for Claude; `analytics.enabled = false` and `feedback.enabled = false` for Codex; `PI_OFFLINE=1` for Pi (disables startup update/telemetry network calls); `OPENSPEC_TELEMETRY=0` for OpenSpec. OpenCode config is not currently filtered for telemetry settings. |
 | API token leakage via process environment | Default forwarded agent tokens are passed through mounted credential files, not environment variables; CLI staging files are kept in private per-session storage. Explicit `--api-key-env*` injection is opt-in, requires `--no-forward-credentials`, and redacts dry-run output, but the selected keys are still present in the runtime process environment during real runs. |
 | Agent rewrites the project `--dockerfile` to poison the next build | The project Dockerfile's SHA256 is recorded under the masked `.project-sandbox/.dockerfile-checksums.json`, which the sandbox cannot read or modify; a later run warns when the Dockerfile changed since it was last built. |
-| Agent reads or edits `.devcontainer` host-path mounts and config | `/workspace/.devcontainer` is masked with an empty read-only mount in both direct runs and devcontainers. |
 
 The tool does not protect against:
 
@@ -489,9 +460,7 @@ The tool does not protect against:
   `sysctl net.ipv6.conf.all.disable_ipv6=1` first. If that also fails, the script
   aborts with an error.
 - **Credentials look stale.** Direct CLI runs stage fresh credentials into
-  [private session inputs](#private-session-inputs) on every launch. For
-  devcontainers, re-run `project-sandbox` on the host to refresh the `/tmp`
-  credential staging directory from the host agent config or macOS Keychain.
+  [private session inputs](#private-session-inputs) on every launch.
   The CLI also refreshes a near-expiry host Claude or Codex token before staging
   unless `--no-token-refresh` is set.
 - **Env vars in `vminitd.log`.** apple/container logs the full process
@@ -516,9 +485,6 @@ The tool does not protect against:
   (see [Runtimes](runtimes.md)). Everything but Apple `container` provides
   container isolation rather than a per-container MicroVM boundary. Incus is a future backend candidate, but it has a different
   image/import and launch lifecycle from the generated Dockerfile flow used here.
-- The generated `.devcontainer/` targets local Docker-compatible runtimes such as
-  Docker Desktop or OrbStack; remote services may require rewriting local mounts
-  and relaxing or replacing firewall capability requirements.
 - `--branch` creates an isolated workspace for the agent. In git repos it creates
   (or reuses) a git worktree on the given branch, mounts the worktree at
   `/workspace`, and bind-mounts the main repo's `.git/` so `git` works correctly
@@ -554,9 +520,7 @@ Pi and OpenCode proxy configs in addition to the `OPENAI_*` environment. Both
 configs contain the same gateway key, are mode 0600 before mounting, and are
 removed from staging after the session.
 
-Proxy-mode egress is gateway-only by default: normal OpenAI/Anthropic domains
-and the devcontainer's broad host-gateway exception are omitted. The exact
-forwarded gateway address and TCP port remain allowed. Only explicit
+Proxy mode permits egress to the forwarded gateway address and TCP port. Only explicit
 `--extra-domain` and `--allow-github` options widen that policy.
 
 Loopback publishing is not a confinement boundary, particularly with Apple

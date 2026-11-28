@@ -119,7 +119,7 @@ class CaCertificateTests(TestCase):
             self.assertIn("Would bake CA certificate", output.getvalue())
             self.assertEqual(list(root.iterdir()), [])
 
-    def test_render_all_sources_and_devcontainer_with_cache_invalidation(self):
+    def test_render_all_sources_with_cache_invalidation(self):
         certificates = dockerfile.read_ca_certificates([str(CERTIFICATE)])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -152,33 +152,32 @@ class CaCertificateTests(TestCase):
                 staged = list(context.glob("project-sandbox-ca-*.crt"))
                 self.assertEqual(len(staged), 1)
                 self.assertEqual(staged[0].read_bytes(), certificates[0])
-                for name in ("Dockerfile", "Dockerfile.devcontainer"):
-                    text = (context / name).read_text()
-                    self.assertIn("ENV NODE_USE_SYSTEM_CA=1", text)
-                    self.assertIn(
-                        "RUN chmod 0644 /usr/local/share/ca-certificates/"
-                        "project-sandbox-ca-*.crt\nRUN update-ca-certificates",
-                        text,
-                    )
-                    self.assertIn(
-                        'COPY ["'
-                        + ("sandbox with spaces/" if custom else "")
-                        + staged[0].name,
-                        text,
-                    )
+                text = (context / "Dockerfile").read_text()
+                self.assertIn("ENV NODE_USE_SYSTEM_CA=1", text)
+                self.assertIn(
+                    "RUN chmod 0644 /usr/local/share/ca-certificates/"
+                    "project-sandbox-ca-*.crt\nRUN update-ca-certificates",
+                    text,
+                )
+                self.assertIn(
+                    'COPY ["'
+                    + ("sandbox with spaces/" if custom else "")
+                    + staged[0].name,
+                    text,
+                )
+                self.assertGreater(
+                    text.index("RUN update-ca-certificates"),
+                    text.index("RUN npm install"),
+                )
+                if custom:
                     self.assertGreater(
                         text.index("RUN update-ca-certificates"),
-                        text.index("RUN npm install"),
+                        text.index("RUN echo project-build"),
                     )
-                    if custom:
-                        self.assertGreater(
-                            text.index("RUN update-ca-certificates"),
-                            text.index("RUN echo project-build"),
-                        )
-                    self.assertLess(
-                        text.index("RUN update-ca-certificates"),
-                        text.index("USER agent"),
-                    )
+                self.assertLess(
+                    text.index("RUN update-ca-certificates"),
+                    text.index("USER agent"),
+                )
                 before = build_cache.compute_fingerprint(context, extra={})
                 # A changed public PEM input must change the COPY source/cache key.
                 render(ca_certificates=(certificates[0] + b"\n",))

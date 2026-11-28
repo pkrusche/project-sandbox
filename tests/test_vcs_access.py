@@ -1,6 +1,5 @@
 import contextlib
 import io
-import json
 import os
 import shutil
 import tempfile
@@ -11,7 +10,6 @@ from unittest.mock import patch
 from project_sandbox import (
     cli,
     container_cli,
-    devcontainer,
     jj_workspace,
     vcs_access,
     worktree,
@@ -128,7 +126,8 @@ class VcsAccessTests(TestCase):
     def test_symlinked_and_nested_metadata_rejected(self):
         for name in (".git", ".jj"):
             with self.subTest(name=name):
-                nested = self.project / "nested"
+                # This is an ordinary, unmasked part of the workspace.
+                nested = self.project / ".devcontainer"
                 nested.mkdir(exist_ok=True)
                 link = nested / name
                 link.symlink_to(self.git, target_is_directory=True)
@@ -248,39 +247,8 @@ class VcsAccessTests(TestCase):
                 self.assertTrue(layout.roots)
                 self.assertTrue(all(m.readonly for m in layout.mounts))
 
-    def test_devcontainer_applies_the_selected_mode(self):
-        (self.project / ".project-sandbox").mkdir()
-        for mode in ("read-only", "hidden"):
-            with (
-                self.subTest(mode=mode),
-                patch.object(vcs_access, "new_mask_dir", return_value=self.mask_dir()),
-            ):
-                devcontainer.render(
-                    self.project,
-                    identity=GitIdentity(None, None),
-                    firewall_enabled=True,
-                    memory=None,
-                    cpus=None,
-                    extra_mounts=[],
-                    credential_dirs={},
-                    forward_credentials=False,
-                    vcs_mode=mode,
-                )
-                spec = json.loads(
-                    (self.project / ".devcontainer/devcontainer.json").read_text()
-                )
-                metadata = [m for m in spec["mounts"] if "target=/workspace/.git," in m]
-                self.assertEqual(len(metadata), 1)
-                self.assertTrue(metadata[0].endswith(",readonly"))
-                self.assertEqual(
-                    spec["containerEnv"].get("GIT_OPTIONAL_LOCKS"),
-                    "0" if mode == "read-only" else None,
-                )
-
     def test_comma_paths_round_trip_on_docker_and_podman_only(self):
-        # Regression: security e2e test_private_mounts_and_devcontainer_reopen
-        # [comma,name] refused --vcs-access hidden although CSV encoding
-        # round-trips the path on Docker and Podman.
+        # Docker and Podman accept CSV-encoded mount paths containing commas.
         project = self.root / "comma,name"
         self.project.rename(project)
         layout = vcs_access.inspect(project)

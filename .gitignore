@@ -16,8 +16,6 @@ dist/
 .claude/worktrees
 .agents
 .claude/skills
-# project-sandbox — do not commit agent secrets
-.devcontainer/
 # release state tracking
 .release-status/
 # run-e2e-tests.sh --incremental results

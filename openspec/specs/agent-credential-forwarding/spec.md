@@ -26,31 +26,27 @@ When credential forwarding is enabled, a direct run for `claude`, `codex`, `open
 - **WHEN** a named agent is launched in headless mode
 - **THEN** credential selection is identical to the corresponding interactive named-agent run
 
-### Requirement: Bash and devcontainers explicitly forward multiple agents
-When credential forwarding is enabled, `--agent bash` sessions and generated devcontainers SHALL mount and provision credentials for every supported agent detected on the host. User-facing security and runtime documentation SHALL identify these modes as intentionally multi-agent.
+### Requirement: Bash explicitly forwards multiple agents
+When credential forwarding is enabled, `--agent bash` sessions SHALL mount and provision credentials for supported agents detected on the host, subject to agent-only credential restrictions. User-facing security and runtime documentation SHALL identify this mode as intentionally multi-agent.
 
 #### Scenario: Bash receives detected credentials
 - **WHEN** the host has multiple supported agent credentials and the user runs with `--agent bash`
 - **THEN** the bash environment receives each detected agent's staged credentials
 
-#### Scenario: Devcontainer receives detected credentials
-- **WHEN** a devcontainer configuration is generated with credential forwarding enabled
-- **THEN** its mounts include each detected agent's staged credentials
-
 #### Scenario: Multi-agent exposure is documented
 - **WHEN** a user consults credential-forwarding documentation
-- **THEN** the documentation states that bash sessions and devcontainers expose all detected forwarded agent credentials
+- **THEN** the documentation states which detected credentials a bash session exposes
 
 ### Requirement: Credential forwarding can be disabled globally
-When `--no-forward-credentials` is used, the system SHALL NOT read, stage, mount, or provision credentials for any agent in named-agent, bash, or generated-devcontainer modes, and SHALL purge credentials previously staged for the project.
+When `--no-forward-credentials` is used, the system SHALL NOT read, stage, mount, or provision credentials for any agent in named-agent or bash sessions.
 
 #### Scenario: Forwarding disabled for a named agent
 - **WHEN** the user selects a named agent with `--no-forward-credentials`
 - **THEN** no agent secret mount or provisioned credential file is present
 
 #### Scenario: Forwarding disabled for multi-agent modes
-- **WHEN** credential forwarding is disabled for a bash run or generated devcontainer
-- **THEN** no agent secret mount is configured and previously staged project credentials are removed
+- **WHEN** credential forwarding is disabled for a bash run
+- **THEN** no agent secret mount is configured
 
 ### Requirement: Staged credentials are reachable only through authorized secret mounts
 Host credentials SHALL be staged in private directories outside the project build context and SHALL NOT be included in generated configuration mounts, the workspace staging directory, or a built image. Direct runtime mount construction SHALL independently enforce the execution mode's credential allowlist even if supplied an over-broad set of staged credential directories.

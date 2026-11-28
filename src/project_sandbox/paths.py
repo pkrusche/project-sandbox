@@ -23,7 +23,6 @@ HISTORY_SHELL_TARGET = "/home/agent/.bash_history.d"
 HISTORY_HISTFILE = HISTORY_SHELL_TARGET + "/bash_history"
 HISTORY_CLAUDE_PROJECTS_TARGET = "/home/agent/.claude/projects"
 WORKSPACE_SANDBOX_TARGET = "/workspace/.project-sandbox"
-WORKSPACE_DEVCONTAINER_TARGET = "/workspace/.devcontainer"
 WORKSPACE_CARGO_TARGET = "/workspace/target"
 WORKSPACE_NODE_MODULES_TARGET = "/workspace/node_modules"
 
@@ -36,9 +35,9 @@ def ensure_history_paths(project: Path, *, create: bool = True) -> tuple[Path, P
 
 
 def ensure_workspace_sandbox_mask(
-    project: Path, *, create: bool = True, token: str = "devcontainer"
+    project: Path, *, token: str, create: bool = True
 ) -> Path:
-    """Return an empty private mask; CLI callers supply a unique session token."""
+    """Return an empty private mask; each session owns its own mask."""
     if create:
         return mount_storage.prepare_mask(project, token)
     return mount_storage.mask_path(project, token)

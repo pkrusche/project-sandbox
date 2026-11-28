@@ -170,8 +170,7 @@ manage the proxy.
 ### Requirement: Proxy firewall defaults to gateway-only egress
 
 With the firewall enabled, proxy mode SHALL add a TCP allow rule scoped to the
-configured proxy endpoint address(es) and port, omit the normal provider-domain allowlist and
-the devcontainer's broad host-gateway exception, and retain only domains the
+configured proxy endpoint address(es) and port, omit the normal provider-domain allowlist, and retain only domains the
 user explicitly adds with `--extra-domain` or `--allow-github`. It SHALL NOT
 infer domain exceptions from a Bash prompt. Without proxy mode no such rule
 SHALL appear. With `--no-firewall`, remote endpoints SHALL use ordinary resolution without pinning guarantees; forwarded local endpoints SHALL retain the hostname-resolution warning used by local Ollama support. When an Internet proxy is also configured, its stricter option conflicts and endpoint-only egress policy SHALL apply.

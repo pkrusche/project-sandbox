@@ -87,7 +87,7 @@ image-changing options (`--dockerfile`, `--rust-cargo`, `--extra-domain`, a
 non-default base, and the others in `IMAGE_OPTIONS` in
 `scripts/security_e2e/conftest.py`) use the test's own image. Tests whose
 subject is the build itself — Cargo paths, mount-path builds, concurrent builds,
-the devcontainer image, the Ollama build, and the dependency inventory — keep
+the Ollama build, and the dependency inventory — keep
 their own builds.
 
 ## Coverage map
@@ -106,10 +106,8 @@ Names below are pytest function names; parametrization covers the listed cases.
 | Workspace lifetime ownership and host capture | `test_workspace_lease_and_capture`: Git/jj × full/read-only/hidden, overlapping same-ref launch rejected while owner remains live, subsequent reuse succeeds, and a source edit is captured into the host branch/bookmark. |
 | Live external Git lock | `test_live_external_git_lock_is_preserved`: a separate real `git update-index --index-info` process holds the worktree's actual index lock while CLI reuse is refused; its inode/content remain intact. |
 | VCS metadata writes, unlink/rename and hiding | `test_existing_mount_and_firewall_audits[vcs-access]`: real Git/jj metadata mounts, direct write/unlink/rename attempts, full metadata hashes before/after, persisted full-access commit, read-only history, and hidden contents. |
-| Private mount storage and devcontainer reopen | `test_private_mounts_and_devcontainer_reopen`: run the generated standalone `initializeCommand`, apply generated mounts on the selected runtime, delete empty private workspace masks, and repeat initialization/launch, including a project name with a space and `$`. On Apple `container` the replay drops the Docker-only `consistency=` mount hint. This tests the reopen helper and mounts, not VS Code's UI. |
 | Sole Ollama owner SIGKILL | `test_only_pi_ollama_owner_sigkill_and_reattach`: build with `--build-only --pi-ollama`, prove container reachability, kill the sole host CLI, require bridge listener release within one poll interval plus scheduling allowance, stop its orphan container, and verify a fresh owner/forwarder works. |
 | Private DNS pins and unexpected ports | `test_private_domain_pin_opens_unexpected_tcp_port`: controlled host listener works without a firewall, is denied without a pin, and is probed with a private-address DNS pin. Reports current unrestricted-port behavior as a known limitation. |
-| Devcontainer gateway DNS/host ports | `test_devcontainer_gateway_unexpected_port_and_dns`: generated devcontainer firewall image, controlled gateway TCP listener and UDP/53 responder. Reports broad gateway access as a known limitation. |
 | Spliced TLS domain fronting and plain HTTP | `test_spliced_domain_fronting_and_http_default`: a controlled origin accepts differing CONNECT/SNI and encrypted Host; compare allowed control, denied CONNECT, fronted request and HTTP request. Establishes the splice limit without asserting any real provider supports fronting. |
 | Wildcard apex/public suffix and implicit providers | `test_wildcard_apex_public_suffix_and_implicit_providers`: apex/subdomain requests, implicit provider request, and real `allow add '*.co.uk'`. |
 | GitHub repository transports | `test_repository_host_exclusions`: each configured repository host plus `lfs.github.com`, via HTTPS, plain HTTP, SSH-port CONNECT and Git-port CONNECT. These are host/port boundary probes, not authenticated clone or LFS transfer tests. |
@@ -150,9 +148,7 @@ Names below are pytest function names; parametrization covers the listed cases.
   DNS domain (see [Apple container DNS](apple-container-dns.md)), so those probes
   need that domain configured. The startup probe first proves its connection
   carries data, so an unreachable host fails instead of passing as "reset".
-  Override with `--fixture-host IP` (aggregate: `--security-fixture-host IP`). The
-  devcontainer gateway DNS test additionally needs the gateway to be a local
-  host address and UDP/53 free and bindable; otherwise it reports a skip.
+  Override with `--fixture-host IP` (aggregate flag `--security-fixture-host IP`).
 - The DNS fixture runs only in the disposable Squid container and adds Python
   there. It does not change host DNS. Standard NAT64 address classification is
   covered independently of whether the host has native IPv6.

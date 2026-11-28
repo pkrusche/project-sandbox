@@ -152,10 +152,7 @@ def inspect(workspace: Path) -> Layout:
             name
             for name in dirs
             if name not in NAMES
-            and not (
-                Path(parent) == workspace
-                and name in (".project-sandbox", ".devcontainer")
-            )
+            and not (Path(parent) == workspace and name == ".project-sandbox")
         ]
     # A read-only directory mount does not protect a symlink's target. Reject
     # metadata trees that could redirect config/index/object writes back into

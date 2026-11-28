@@ -233,7 +233,7 @@ class Sandbox:
         path = self.directory / name
         path.mkdir()
         (path / "README.md").write_text("Disposable security fixture\n")
-        (path / ".gitignore").write_text(".project-sandbox/\n.devcontainer/\n")
+        (path / ".gitignore").write_text(".project-sandbox/\n")
         return path
 
     @property

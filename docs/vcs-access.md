@@ -42,7 +42,7 @@ hints; the read-only mounts enforce the restriction.
 ## Supported layouts and runtimes
 
 - Docker and Podman support root metadata directories and Git worktree pointer
-  files. Generated Docker-compatible devcontainers receive the selected mode.
+  files.
 - Apple container supports directory metadata. Restricted sessions whose root
   `.git` is a file, including Git `--branch` jobs, are rejected because they need
   file bind mounts. Use Docker/Podman for those layouts. jj `--branch` jobs with
@@ -60,11 +60,8 @@ hints; the read-only mounts enforce the restriction.
   unsupported; commas are supported on Docker and Podman but not on Apple
   `container`.
 
-Hidden mask sources are private directories outside the repository. CLI sources
-are removed after the session; generated devcontainer sources remain for that
-configuration. Regenerate the devcontainer configuration after temporary-file
-cleanup or a reboot that removes those sources. Regenerate after any change to
-the repository's metadata layout, and recreate the devcontainer.
+Hidden mask sources are private directories outside the repository. The CLI
+removes them after the session.
 
 ## Scope and remaining risks
 

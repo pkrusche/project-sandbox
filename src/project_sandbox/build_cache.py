@@ -21,13 +21,12 @@ from pathlib import Path
 from . import generated_files, host_locks
 
 # Top-level files in the generated context that fully determine the CLI image.
-# The CLI always builds context_dir/"Dockerfile"; entrypoint.sh, init-firewall.sh
-# and project-sandbox-devcontainer-init are COPY'd into it.
+# The CLI builds context_dir/"Dockerfile"; entrypoint.sh and init-firewall.sh
+# are copied into it.
 _BUILD_INPUT_FILES = (
     "Dockerfile",
     "entrypoint.sh",
     "init-firewall.sh",
-    "project-sandbox-devcontainer-init",
     ".dockerignore",
     "Dockerfile.dockerignore",
 )

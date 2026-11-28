@@ -15,7 +15,6 @@ from project_sandbox import (
     chroot,
     cli,
     config_agents,
-    devcontainer,
     dockerfile,
     firewall,
     generated_files,
@@ -43,17 +42,6 @@ class GeneratedFilesTests(TestCase):
         self.assertEqual(self.victim.read_text(), "outside contents\n")
         self.assertEqual(self.victim.stat().st_mode & 0o777, 0o640)
 
-    def render_devcontainer(self) -> None:
-        devcontainer.render(
-            self.project,
-            identity=GitIdentity("Test", "test@example.com"),
-            firewall_enabled=True,
-            memory=None,
-            cpus=None,
-            extra_mounts=[],
-            forward_credentials=False,
-        )
-
     def test_renderers_replace_leaf_links_without_writing_or_chmodding_target(
         self,
     ) -> None:
@@ -64,21 +52,9 @@ class GeneratedFilesTests(TestCase):
                 "Dockerfile",
                 lambda: dockerfile.render(self.context, base_image="debian:bookworm"),
             ),
-            (
-                "Dockerfile.devcontainer",
-                lambda: dockerfile.render(self.context, base_image="debian:bookworm"),
-            ),
             ("entrypoint.sh", lambda: dockerfile.render_entrypoint(self.context)),
             (
-                "project-sandbox-devcontainer-init",
-                lambda: dockerfile.render_devcontainer_entrypoint(self.context),
-            ),
-            (
                 "init-firewall.sh",
-                lambda: firewall.render(self.context, extra_domains=[]),
-            ),
-            (
-                "init-firewall-devcontainer.sh",
                 lambda: firewall.render(self.context, extra_domains=[]),
             ),
             ("chroot-run.sh", lambda: chroot.render(self.context)),
@@ -119,25 +95,9 @@ class GeneratedFilesTests(TestCase):
                     self.assertFalse((self.outside / "absent").exists())
                     self.assert_victim_unchanged()
 
-    def test_devcontainer_replaces_json_link_and_preserves_intentional_links(
-        self,
-    ) -> None:
-        dc = self.project / ".devcontainer"
-        dc.mkdir()
-        (dc / "devcontainer.json").symlink_to(self.victim)
-        (dc / "Dockerfile").symlink_to(self.victim)
-        self.render_devcontainer()
-        self.assertFalse((dc / "devcontainer.json").is_symlink())
-        self.assertEqual(
-            (dc / "Dockerfile").readlink(),
-            Path("../.project-sandbox/Dockerfile.devcontainer"),
-        )
-        self.assert_victim_unchanged()
-
     def test_symlinked_managed_directories_are_rejected_before_generation(self) -> None:
         for name in (
             ".project-sandbox",
-            ".devcontainer",
             ".project-sandbox/codex",
             ".project-sandbox/sessions",
         ):
@@ -163,10 +123,6 @@ class GeneratedFilesTests(TestCase):
         ):
             with self.assertRaises((OSError, RuntimeError)):
                 render()
-        dc = self.project / ".devcontainer"
-        dc.symlink_to(self.outside, target_is_directory=True)
-        with self.assertRaises(OSError):
-            self.render_devcontainer()
         self.assertEqual(list(self.outside.iterdir()), [self.victim])
 
     def test_gitignore_rejects_existing_and_dangling_links(self) -> None:

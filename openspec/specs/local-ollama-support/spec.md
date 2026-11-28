@@ -74,9 +74,9 @@ When `--pi-ollama` is set and the firewall is enabled, the system SHALL determin
 - **WHEN** the user passes `--no-firewall` alongside `--pi-ollama`
 - **THEN** no firewall rules are applied at all (existing `--no-firewall` behavior is unchanged) and Ollama reachability depends entirely on the absence of any firewall
 
-#### Scenario: Direct CLI run without devcontainer's host-network allowance
-- **WHEN** `--pi-ollama` is set on a direct (non-devcontainer) CLI run
-- **THEN** the gateway-discovery and port-scoped allow rule are applied even though the broader devcontainer-only `allow_host_network` all-ports gateway rule is not active
+#### Scenario: CLI run with a host Ollama endpoint
+- **WHEN** `--pi-ollama` is set on a CLI run
+- **THEN** gateway discovery admits only the configured Ollama port on the gateway
 
 ### Requirement: One host-loopback alias resolves to the Ollama endpoint
 The system SHALL use the shared internal hostname `host.docker.internal` for Apple `container`, Docker, Podman, supported Linux bridge modes, and chroot when `--pi-ollama` is set. Across supported combinations, enabled host-loopback services SHALL share this one hostname and SHALL remain distinguishable by port. Remote proxies SHALL retain their own hostnames and SHALL NOT alter the Ollama alias. Chroot SHALL support Ollama only when Internet-proxy mode is absent. The system SHALL pin the verified runtime-selected address for the container lifetime where the runtime permits it.

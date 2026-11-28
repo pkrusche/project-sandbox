@@ -234,7 +234,7 @@ class CliTests(TestCase):
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "chroot runtime is Linux-only"
     )
-    def test_chroot_real_run_skips_devcontainer_render(self) -> None:
+    def test_chroot_run_generates_its_launch_script(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             (project / "README.md").write_text("# demo\n", encoding="utf-8")
@@ -267,8 +267,6 @@ class CliTests(TestCase):
 
             self.assertEqual(rc, 0)
             self.assertTrue((project / ".project-sandbox" / "chroot-run.sh").exists())
-            # devcontainer.render targets docker-style build/run tooling that
-            # chroot never generates; writing it would leave dangling symlinks.
             self.assertFalse((project / ".devcontainer").exists())
             run_mock.assert_called_once()
 
@@ -290,7 +288,7 @@ class CliTests(TestCase):
                 patch.object(
                     cli.config_agents, "_agent_host_paths", return_value=paths
                 ),
-                patch.object(cli.config_agents, "sync_credentials"),
+                patch.object(cli.config_agents, "sync_credentials") as sync_credentials,
                 patch.object(
                     cli.container_cli, "ensure_system_started"
                 ) as ensure_system_started,
@@ -302,7 +300,12 @@ class CliTests(TestCase):
 
             self.assertEqual(rc, 0)
             self.assertTrue((project / ".project-sandbox" / "Dockerfile").exists())
-            self.assertTrue((project / ".devcontainer" / "devcontainer.json").exists())
+            self.assertFalse((project / ".devcontainer").exists())
+            self.assertEqual(
+                list((project / ".project-sandbox").rglob("*devcontainer*")), []
+            )
+            self.assertNotIn("devcontainer", out.getvalue().lower())
+            sync_credentials.assert_not_called()
             self.assertIn("project-sandbox ready", out.getvalue())
             ensure_system_started.assert_not_called()
             build_image.assert_not_called()
@@ -319,11 +322,19 @@ class CliTests(TestCase):
                 "#!/bin/sh\necho old\n",
                 encoding="utf-8",
             )
-            (sandbox / "project-sandbox-devcontainer-init").write_text(
-                "#!/bin/sh\necho old\n",
-                encoding="utf-8",
-            )
+            for name in (
+                "Dockerfile.devcontainer",
+                "Dockerfile.devcontainer.dockerignore",
+                "project-sandbox-devcontainer-init",
+                "init-firewall-devcontainer.sh",
+            ):
+                (sandbox / name).write_text("old generated asset")
+            for name in ("codex-devcontainer", "claude-devcontainer"):
+                (sandbox / name).mkdir()
+                (sandbox / name / "old-config").touch()
             (sandbox / "claude").mkdir()
+            old_credentials = sandbox / "claude" / ".credentials.json"
+            old_credentials.write_text("legacy credentials")
             (sandbox / "claude" / "settings.json").write_text(
                 '{"theme":"dark"}\n',
                 encoding="utf-8",
@@ -365,12 +376,8 @@ class CliTests(TestCase):
                 "project-sandbox-run",
                 (sandbox / "entrypoint.sh").read_text(encoding="utf-8"),
             )
-            self.assertIn(
-                "devcontainer init complete",
-                (sandbox / "project-sandbox-devcontainer-init").read_text(
-                    encoding="utf-8"
-                ),
-            )
+            self.assertEqual(list(sandbox.glob("*devcontainer*")), [])
+            self.assertFalse(old_credentials.exists())
             self.assertIn(
                 '"theme": "auto"',
                 (sandbox / "claude" / "settings.json").read_text(encoding="utf-8"),
@@ -379,8 +386,8 @@ class CliTests(TestCase):
                 'approval_policy = "never"',
                 (sandbox / "codex" / "config.toml").read_text(encoding="utf-8"),
             )
-            self.assertIn(
-                '"remoteUser": "agent"',
+            self.assertEqual(
+                '{"old":true}\n',
                 (dc_dir / "devcontainer.json").read_text(encoding="utf-8"),
             )
 
@@ -1086,7 +1093,6 @@ class CliTests(TestCase):
                     "sync_credentials",
                     return_value={
                         "claude": host_home / "c",
-                        "claude-devcontainer": host_home / "cd",
                     },
                 ),
                 patch.object(cli.worktree_mod, "setup", return_value=fake_wt),
@@ -1586,11 +1592,10 @@ class CliTests(TestCase):
         self.assertIn(mask, out)
         self.assertLess(out.index(custom), out.index(mask))
 
-    def test_dry_run_masks_devcontainer_when_present(self) -> None:
+    def test_dry_run_omits_devcontainer_mount_when_present(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             (project / "README.md").write_text("# demo\n", encoding="utf-8")
-            # A pre-existing .devcontainer must be hidden from inside the sandbox.
             (project / ".devcontainer").mkdir()
             out = io.StringIO()
             with (
@@ -1619,7 +1624,8 @@ class CliTests(TestCase):
                     ]
                 )
             self.assertEqual(rc, 0)
-            self.assertIn("target=/workspace/.devcontainer,readonly", out.getvalue())
+            self.assertNotIn("devcontainer", out.getvalue().lower())
+            self.assertIn("target=/workspace/.project-sandbox,readonly", out.getvalue())
 
     def test_dry_run_warns_when_project_dockerfile_changed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4318,7 +4324,7 @@ class BuildCacheReuseTests(TestCase):
                 generated = (context / "Dockerfile.python-uv").read_text()
                 self.assertEqual("RUN uv sync --frozen" in generated, has_lock)
                 self.assertTrue((context / "Dockerfile.dockerignore").is_file())
-                self.assertTrue((workspace / ".devcontainer/Dockerfile").is_file())
+                self.assertFalse((workspace / ".devcontainer").exists())
 
     def test_first_run_builds_and_records_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -7191,12 +7197,8 @@ class CopilotAgentTests(TestCase):
         self.assertIn("COPILOT_GH_HOST=acme.ghe.com", run["cmd"])
         context = self.project / ".project-sandbox"
         sandbox = (context / "init-firewall.sh").read_text(encoding="utf-8")
-        devcontainer = (context / "init-firewall-devcontainer.sh").read_text(
-            encoding="utf-8"
-        )
         self.assertIn("copilot-api.acme.ghe.com", sandbox)
         self.assertIn('"api.individual.githubcopilot.com"', sandbox)
-        self.assertNotIn("acme.ghe.com", devcontainer)
 
     def test_launch_installs_copilot_in_image(self) -> None:
         runner = _copilot_runner(pass_result=(0, COPILOT_PAT))
@@ -7382,17 +7384,15 @@ class EgressModeCliTests(TestCase):
     @staticmethod
     def _snapshot(project: Path) -> dict[str, bytes]:
         files: dict[str, bytes] = {}
-        for root in (".project-sandbox", ".devcontainer"):
-            base = project / root
-            for path in sorted(base.rglob("*")) if base.exists() else ():
-                if path.is_file() and not path.is_symlink():
-                    files[str(path.relative_to(project))] = path.read_bytes()
+        base = project / ".project-sandbox"
+        for path in sorted(base.rglob("*")) if base.exists() else ():
+            if path.is_file() and not path.is_symlink():
+                files[str(path.relative_to(project))] = path.read_bytes()
         return files
 
     @staticmethod
     def _clear_generated(project: Path) -> None:
-        for name in (".project-sandbox", ".devcontainer"):
-            shutil.rmtree(project / name, ignore_errors=True)
+        shutil.rmtree(project / ".project-sandbox", ignore_errors=True)
         (project / ".gitignore").unlink(missing_ok=True)
 
     def test_help_lists_egress_flag(self) -> None:
@@ -7489,19 +7489,9 @@ class EgressModeCliTests(TestCase):
                 project, ["--dry-run", "--no-build", "--egress", "sidecar"]
             )
             self.assertEqual(rc, 0)
-            self.assertIn("Would not render devcontainer", out)
-            self.assertNotIn("Would render devcontainer under", out)
+            self.assertNotIn("devcontainer", out.lower())
             self.assertFalse((project / ".project-sandbox").exists())
             run.assert_not_called()
-
-    def test_sidecar_skips_devcontainer_render(self) -> None:
-        args = cli.build_parser().parse_args(["--egress", "sidecar", "project"])
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertFalse(cli._renders_devcontainer(args, is_chroot=False))
-        self.assertIn("firewall egress only", out.getvalue())
-        default = cli.build_parser().parse_args(["project"])
-        self.assertTrue(cli._renders_devcontainer(default, is_chroot=False))
-        self.assertFalse(cli._renders_devcontainer(default, is_chroot=True))
 
     def test_explicit_firewall_mode_is_byte_identical_to_default(self) -> None:
         """Regression: omitting --egress and --egress firewall render the same files."""
@@ -7707,7 +7697,6 @@ class EgressSidecarLaunchTests(TestCase):
             "Sidecar: would start project-sandbox-egress",
             "--publish 127.0.0.1:3140:3128 --memory 256M --cpus 1",
             "Would inject proxy environment: HTTP_PROXY=http://host.docker.internal:3140",
-            "Would not render devcontainer",
         ):
             self.assertIn(needle, text)
         self.assertNotIn("network create", text)
@@ -8422,7 +8411,7 @@ class EgressSidecarLaunchTests(TestCase):
         )
         self.assertFalse((context / "init-firewall-devcontainer.sh").exists())
         self.assertFalse((self.project / ".devcontainer").exists())
-        self.assertIn("not rendering .devcontainer/", out)
+        self.assertNotIn("devcontainer", out.lower())
 
     ENGINE: ClassVar[dict] = {
         "OperatingSystem": "Debian GNU/Linux 13 (trixie)",

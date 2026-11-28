@@ -235,45 +235,33 @@ def render(
         "install_pi": "pi" in install_agents,
         "install_copilot": "copilot" in install_agents,
     }
-    container = _write_dockerfile(
-        tmpl,
-        context_dir / "Dockerfile",
-        **shared,
-        firewall_src_filename="init-firewall.sh",
-    )
-    _write_dockerfile(
-        tmpl,
-        context_dir / "Dockerfile.devcontainer",
-        **shared,
-        firewall_src_filename="init-firewall-devcontainer.sh",
-    )
+    container = context_dir / "Dockerfile"
+    generated_files.write_text(container, tmpl.render(**shared) + "\n")
     if build_certificate_sources:
         setup = templating.get_template("_build-network.Dockerfile.j2").render(**shared)
         skipped: dict[str, None] = {}
-        for path in (container, context_dir / "Dockerfile.devcontainer"):
-            blocks = _dockerfile_blocks(path.read_text(encoding="utf-8"))
-            stages = _dockerfile_stages(blocks)
-            # Inject without adding stages, preserving all positional references.
-            for index in reversed(range(len(stages))):
-                stage = stages[index]
-                body = blocks[stage.from_block_index + 1 : stage.end_block_index]
-                if not any(_is_run_block(block) for block in body):
-                    continue
-                if not _stage_uses_apt(blocks, stages, index):
-                    skipped[stage.alias or stage.base] = None
-                    continue
-                blocks.insert(_build_setup_index(blocks, stage), [setup])
-            generated_files.write_text(
-                path, _join_dockerfile_blocks(blocks), encoding="utf-8"
-            )
+        blocks = _dockerfile_blocks(container.read_text(encoding="utf-8"))
+        stages = _dockerfile_stages(blocks)
+        # Inject without adding stages, preserving all positional references.
+        for index in reversed(range(len(stages))):
+            stage = stages[index]
+            body = blocks[stage.from_block_index + 1 : stage.end_block_index]
+            if not any(_is_run_block(block) for block in body):
+                continue
+            if not _stage_uses_apt(blocks, stages, index):
+                skipped[stage.alias or stage.base] = None
+                continue
+            blocks.insert(_build_setup_index(blocks, stage), [setup])
+        generated_files.write_text(
+            container, _join_dockerfile_blocks(blocks), encoding="utf-8"
+        )
         if warn is not None:
             for name in skipped:
                 warn(
                     f"WARNING: --build-ca-cert is not applied to stage '{name}': "
                     "its base is not recognized as Debian/Ubuntu."
                 )
-    for path in (container, context_dir / "Dockerfile.devcontainer"):
-        _declare_build_proxy_args(path)
+    _declare_build_proxy_args(container)
     return container
 
 
@@ -415,21 +403,9 @@ def render_dockerignore(
     if (root / ".dockerignore").exists():
         return ()
     body = "\n".join(_DOCKERIGNORE_PATTERNS) + "\n"
-    written = []
-    for dockerfile_name in ("Dockerfile", "Dockerfile.devcontainer"):
-        out = context_dir / f"{dockerfile_name}.dockerignore"
-        generated_files.write_text(out, body, encoding="utf-8")
-        written.append(out)
-    return tuple(written)
-
-
-def _write_dockerfile(tmpl, out: Path, *, firewall_src_filename: str, **kwargs) -> Path:
-    generated_files.write_text(
-        out,
-        tmpl.render(firewall_src_filename=firewall_src_filename, **kwargs) + "\n",
-        encoding="utf-8",
-    )
-    return out
+    out = context_dir / "Dockerfile.dockerignore"
+    generated_files.write_text(out, body, encoding="utf-8")
+    return (out,)
 
 
 def source_warnings(base_dockerfile: Path) -> tuple[str, ...]:
@@ -1135,11 +1111,4 @@ def render_entrypoint(
         + "\n",
         mode=0o755,
     )
-    return out
-
-
-def render_devcontainer_entrypoint(context_dir: Path) -> Path:
-    out = context_dir / "project-sandbox-devcontainer-init"
-    tmpl = templating.get_template("devcontainer-entrypoint.sh.j2")
-    generated_files.write_text(out, tmpl.render() + "\n", mode=0o755)
     return out

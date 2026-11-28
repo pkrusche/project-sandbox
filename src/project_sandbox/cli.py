@@ -29,7 +29,6 @@ from . import (
     config_agents,
     container_cli,
     copilot_auth,
-    devcontainer,
     dockerfile,
     dockerfile_checksum,
     doctor,
@@ -69,7 +68,6 @@ from .paths import (
     HISTORY_HISTFILE,
     HISTORY_SHELL_TARGET,
     WORKSPACE_CARGO_TARGET,
-    WORKSPACE_DEVCONTAINER_TARGET,
     WORKSPACE_SANDBOX_TARGET,
     ensure_dir,
     ensure_history_paths,
@@ -502,9 +500,8 @@ def build_parser() -> ArgumentParser:
         "--no-forward-credentials",
         action="store_true",
         help=(
-            "Do not stage, mount, or forward host agent credentials (and remove "
-            "any previously staged), and generate a credential-free devcontainer; "
-            "start unauthenticated and log in inside the sandbox. Disables the host "
+            "Start unauthenticated without staging or mounting host agent credentials. "
+            "Log in inside the sandbox. Disables the host "
             "token refresh and the credential-lifetime warning."
         ),
     )
@@ -877,7 +874,7 @@ def _main_scoped(
     )
     # What the sandbox connects to: the external proxy, or on Apple container
     # a host-loopback relay to it. The original stays authoritative for host
-    # preflight and devcontainer configuration.
+    # preflight.
     sandbox_proxy_config = internet_proxy.for_runtime(internet_proxy_config, runtime)
     private_sidecar = (
         egress_strategy is not None
@@ -1082,9 +1079,23 @@ def _main_scoped(
             build_context=build_context,
             extra_mounts=args.extra_mounts,
         )
-        # Remove a prior interrupted session's env file before exposing this
-        # context to a builder. config_agents.render clears old provider keys.
+        forward_credentials = not args.no_forward_credentials and not args.agent_proxy
+        if run_agent is None and forward_credentials:
+            # Generation used to refresh credentials and remove legacy copies
+            # from the checkout. Only the build-context cleanup is needed now.
+            config_agents.clear_legacy_build_credentials(context_dir, available_agents)
         generated_files.remove(context_dir / "api-keys.env")
+        # Retire assets from older releases inside the managed build context.
+        # The project's editor configuration has no ownership marker.
+        for name in (
+            "Dockerfile.devcontainer",
+            "Dockerfile.devcontainer.dockerignore",
+            "init-firewall-devcontainer.sh",
+            "project-sandbox-devcontainer-init",
+        ):
+            generated_files.remove(context_dir / name)
+        for name in ("claude-devcontainer", "codex-devcontainer"):
+            generated_files.remove(context_dir / name, recursive=True)
         if not is_chroot:
             dockerfile.render(
                 context_dir,
@@ -1108,7 +1119,6 @@ def _main_scoped(
                 egress_sidecar=sidecar,
                 sandbox_firewall_switch=service_host is not None,
             )
-            dockerfile.render_devcontainer_entrypoint(context_dir)
             firewall.render(
                 context_dir,
                 extra_domains=args.extra_domain,
@@ -1139,12 +1149,6 @@ def _main_scoped(
                     pi_ollama_enabled=pi_ollama_enabled,
                     service_host=service_host,
                 ),
-                devcontainer_destinations=_local_firewall_destinations(
-                    internet_proxy_config,
-                    proxy_port=proxy_port,
-                    proxy_url=args.agent_proxy,
-                    pi_ollama_enabled=pi_ollama_enabled,
-                ),
                 copilot_tenant_hosts=_copilot_tenant_hosts(run_agent, copilot_host),
                 egress_sidecar=sidecar,
                 sandbox_firewall_switch=service_host is not None,
@@ -1157,54 +1161,14 @@ def _main_scoped(
         # use ``COPY . .``, so a proxy provider file rendered here could leak the
         # gateway key into the build context or an image layer.  This call also
         # removes secret-bearing proxy files left by an interrupted prior run.
-        cfg = config_agents.render(
+        config_agents.render(
             context_dir,
             pi_ollama=pi_ollama_enabled,
             ollama_models=args.ollama_model,
             ollama_base_url=ollama_base_url,
         )
-        forward_credentials = not args.no_forward_credentials and not args.agent_proxy
-        # Persistent devcontainer credentials are updated only by explicit
-        # generation/build-only invocations. CLI sessions stage their own copy
-        # after the image is selected and never purge this persistent tree.
-        credential_dirs = None
-        if run_agent is None:
-            credential_dirs = (
-                config_agents.sync_credentials(context_dir)
-                if forward_credentials
-                else {}
-            )
-
         _write_project_sandbox_gitignore(context_dir)
         _update_project_gitignore(context_dir.parent)
-
-        # The devcontainer integration targets docker-style build/run tooling
-        # (VS Code "Reopen in Container"); chroot renders no Dockerfile/firewall
-        # for it to reference, so skip it rather than write dangling symlinks.
-        if _renders_devcontainer(args, is_chroot=is_chroot):
-            devcontainer.render(
-                context_dir.parent,
-                identity=identity,
-                firewall_enabled=not args.no_firewall,
-                memory=args.memory,
-                cpus=args.cpus,
-                extra_mounts=args.extra_mounts,
-                vcs_mode=args.vcs_access,
-                credential_dirs=credential_dirs,
-                forward_credentials=forward_credentials,
-                build_context=build_context,
-                proxy_environment=(
-                    internet_proxy.environment(
-                        internet_proxy_config,
-                        bypass_local_services=pi_ollama_enabled,
-                        bypass_hosts=(proxy_endpoint.sandbox_host,)
-                        if proxy_endpoint
-                        else (),
-                    )
-                    if internet_proxy_config
-                    else None
-                ),
-            )
 
         if run_agent is None and not args.build_only:
             _print_next_steps(
@@ -1218,7 +1182,7 @@ def _main_scoped(
         rc = container_cli.ensure_system_started(runtime=runtime, verbose=args.verbose)
         if rc != 0:
             print(
-                "[W] Apple container system not running - if you're on a Mac, you may need to install or start it. Otherwise, you can still work with the devcontainer setup."
+                "[W] Apple container system is unavailable. Check that it is installed and running."
             )
 
         tracked_dockerfiles = _tracked_project_dockerfiles(base_dockerfile, context_dir)
@@ -2324,20 +2288,6 @@ def _print_egress_denials(
         print(line)
 
 
-def _renders_devcontainer(args, *, is_chroot: bool) -> bool:
-    """Devcontainers are firewall-only; sidecar sessions leave them untouched."""
-    if is_chroot:
-        # chroot renders no Dockerfile/firewall for a devcontainer to reference.
-        return False
-    if args.egress == EGRESS_SIDECAR:
-        print(
-            "[i] --egress sidecar: not rendering .devcontainer/ "
-            "(devcontainers support firewall egress only)"
-        )
-        return False
-    return True
-
-
 def _validate_internet_proxy_args(args) -> internet_proxy.InternetProxy | None:
     value = getattr(args, "internet_proxy", None)
     if getattr(args, "ca_cert", []) and not value and not args.agent_proxy:
@@ -2594,23 +2544,11 @@ def _dry_run(
         if build_no_proxy:
             print("Would exclude from the build proxy: " + ",".join(build_no_proxy))
     for certificate in args.build_ca_cert:
-        images = (
-            "sandbox and sidecar" if egress is not None else "sandbox and devcontainer"
-        )
-        print(
-            f"Would install build CA before downloads in {images} images: {certificate}"
-        )
+        images = "sandbox and sidecar images" if egress is not None else "sandbox image"
+        print(f"Would install build CA before downloads in {images}: {certificate}")
     for certificate in args.ca_cert:
-        print(
-            f"Would bake CA certificate into sandbox and devcontainer images: {certificate}"
-        )
+        print(f"Would bake CA certificate into sandbox image: {certificate}")
     print(f"Would render sandbox assets under: {context_dir}")
-    if egress is not None:
-        print(
-            "Would not render devcontainer (devcontainers support firewall egress only)"
-        )
-    else:
-        print(f"Would render devcontainer under: {asset_project / '.devcontainer'}")
     preview_runtime = (
         container_cli.select_runtime(
             args.runtime, dry_run=True, colima_profile=args.colima_profile
@@ -3596,14 +3534,14 @@ _GLOB_METACHARACTERS = "*?["
 # Podman's builder overlay-mounts the build context and writes its path
 # unescaped into the comma-separated overlay options, where ',' splits the
 # option, ':' separates lower directories, '\' is the escape character and an
-# unbalanced '"' is invalid. Quotes also make mount, devcontainer and shell
+# unbalanced '"' is invalid. Quotes also make mount and shell
 # encodings needlessly fragile. Such names are not needed; refuse them on every
 # runtime.
 _MOUNT_OPTION_CHARACTERS = "'\",:\\"
 
 
 def _refuse_unsupported_path(path: Path, *, what: str) -> None:
-    """Fail closed on paths the mount, devcontainer, shell and build-context
+    """Fail closed on paths the mount, shell and build-context
     encodings were never proven to round-trip. Checked on the resolved path,
     so a symlink cannot hide such a component."""
     text = str(path)
@@ -4222,14 +4160,6 @@ def _build_session_command(
     extra_mounts.append(
         f"type=bind,source={mask_source},target={WORKSPACE_SANDBOX_TARGET},readonly"
     )
-    # Hide the .devcontainer directory from inside the sandbox by masking it with
-    # the same empty dir. It holds host-path mounts and config the agent has no
-    # reason to read or edit. Only mask when it exists so the bind target is
-    # present (apple/container rejects a bind onto a missing target).
-    if (workspace / ".devcontainer").exists():
-        extra_mounts.append(
-            f"type=bind,source={mask_source},target={WORKSPACE_DEVCONTAINER_TARGET},readonly"
-        )
     # Hide the Rust build artifact tree from the sandbox when using --rust-cargo.
     # CARGO_TARGET_DIR=/opt/cargo-target already redirects cargo output, but a
     # visible host target/ would expose thousands of files to the agent and allow
@@ -4362,10 +4292,6 @@ def _print_next_steps(
     print(f"  Project:  {project}")
     print(f"  Sandbox:  {context_dir}")
     print()
-    print("  Devcontainer:")
-    print(f"    {project / '.devcontainer' / 'devcontainer.json'}")
-    print("  → Open this project in VS Code / Cursor and choose 'Reopen in Container'.")
-    print()
     if not launching:
         # When an agent is about to start, this hint is redundant noise.
         print("  To run an agent from the CLI:")
@@ -4383,7 +4309,6 @@ def _validate_generated_dirs(project: Path) -> None:
     context = project / ".project-sandbox"
     config_agents.validate_project_dirs(context)
     for path in (
-        project / ".devcontainer",
         context / "sessions",
         context / "prompt",
         context / "prompts",
@@ -4397,7 +4322,6 @@ def _update_project_gitignore(project: Path) -> None:
     lines_to_add = [
         marker,
         ".project-sandbox/",
-        ".devcontainer/",
     ]
     gi = project / ".gitignore"
     try:
@@ -4436,19 +4360,12 @@ def _write_project_sandbox_gitignore(context_dir: Path) -> None:
 !.gitignore
 !claude/
 !claude/settings.json
-!claude-devcontainer/
-!claude-devcontainer/settings.json
 !codex/
 !codex/config.toml
-!codex-devcontainer/
-!codex-devcontainer/config.toml
 !copilot/
 !copilot/config.json
 !init-firewall.sh
-!init-firewall-devcontainer.sh
 !Dockerfile
-!Dockerfile.devcontainer
 !entrypoint.sh
-!project-sandbox-devcontainer-init
 """
     generated_files.write_text(context_dir / ".gitignore", content)

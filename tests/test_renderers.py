@@ -36,47 +36,45 @@ class RendererTests(TestCase):
     def test_codex_configs_forward_uv_environment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_agents.render(Path(tmp))
-            for agent in ("codex", "codex-devcontainer"):
-                config = tomllib.loads(
-                    (Path(tmp) / agent / "config.toml").read_text(encoding="utf-8")
-                )
-                policy = config["shell_environment_policy"]
-                self.assertEqual(policy["inherit"], "all")
-                # Model inheritance followed by the exact-name allowlist.
-                environment = {
-                    "HOME": "/home/agent",
-                    "PATH": "/usr/bin",
-                    "UV_CACHE_DIR": "/custom/uv-cache",
-                    "UV_OFFLINE": "0",
-                    "UV_PROJECT_ENVIRONMENT": "/opt/venv",
-                    "UV_PYTHON_INSTALL_DIR": "/opt/uv-python",
-                    "GIT_OPTIONAL_LOCKS": "0",
-                    "UNRELATED_VARIABLE": "private",
-                }
-                forwarded = {
+            config = tomllib.loads(
+                (Path(tmp) / "codex" / "config.toml").read_text(encoding="utf-8")
+            )
+            policy = config["shell_environment_policy"]
+            self.assertEqual(policy["inherit"], "all")
+            # Model inheritance followed by the exact-name allowlist.
+            environment = {
+                "HOME": "/home/agent",
+                "PATH": "/usr/bin",
+                "UV_CACHE_DIR": "/custom/uv-cache",
+                "UV_OFFLINE": "0",
+                "UV_PROJECT_ENVIRONMENT": "/opt/venv",
+                "UV_PYTHON_INSTALL_DIR": "/opt/uv-python",
+                "GIT_OPTIONAL_LOCKS": "0",
+                "UNRELATED_VARIABLE": "private",
+            }
+            forwarded = {
+                key: value
+                for key, value in environment.items()
+                if key in policy["include_only"]
+            }
+            self.assertEqual(
+                forwarded,
+                {
                     key: value
                     for key, value in environment.items()
-                    if key in policy["include_only"]
-                }
-                self.assertEqual(
-                    forwarded,
-                    {
-                        key: value
-                        for key, value in environment.items()
-                        if key != "UNRELATED_VARIABLE"
-                    },
-                )
-                self.assertNotIn("set", policy)
+                    if key != "UNRELATED_VARIABLE"
+                },
+            )
+            self.assertNotIn("set", policy)
 
     def test_codex_configs_disable_startup_update_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config_agents.render(Path(tmp))
-            for agent in ("codex", "codex-devcontainer"):
-                config = tomllib.loads(
-                    (Path(tmp) / agent / "config.toml").read_text(encoding="utf-8")
-                )
-                self.assertIs(config["check_for_update_on_startup"], False)
-                self.assertNotIn("disable_update_check", config)
+            config = tomllib.loads(
+                (Path(tmp) / "codex" / "config.toml").read_text(encoding="utf-8")
+            )
+            self.assertIs(config["check_for_update_on_startup"], False)
+            self.assertNotIn("disable_update_check", config)
 
     def test_codex_interactive_startup_bypasses_daemon(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,22 +268,15 @@ class RendererTests(TestCase):
                 extra_domains=[],
                 agent_proxy_port=4000,
             )
-            for filename in (
-                "init-firewall.sh",
-                "init-firewall-devcontainer.sh",
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            self.assertIn("--dport 4000", text)
+            for domain in (
+                "api.openai.com",
+                "api.anthropic.com",
+                "github.com",
             ):
-                with self.subTest(filename=filename):
-                    text = (context / filename).read_text(encoding="utf-8")
-                    self.assertIn("--dport 4000", text)
-                    for domain in (
-                        "api.openai.com",
-                        "api.anthropic.com",
-                        "github.com",
-                    ):
-                        self.assertNotIn(domain, text)
-                    self.assertNotIn(
-                        "Host gateway (port-forwarding / IDE attach)", text
-                    )
+                self.assertNotIn(domain, text)
+            self.assertNotIn("Host gateway (port-forwarding / IDE attach)", text)
 
     def test_agent_proxy_firewall_keeps_explicit_domain_additions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -694,7 +685,7 @@ class RendererTests(TestCase):
             self.assertNotIn("claude-secret-token", docker_text)
             self.assertNotIn("codex-secret-token", docker_text)
 
-    def test_claude_settings_disable_auto_mode_outside_the_auto_profile(self) -> None:
+    def test_claude_settings_disable_auto_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             paths = config_agents.render(context)
@@ -706,24 +697,13 @@ class RendererTests(TestCase):
             self.assertEqual(bypass["permissions"]["disableAutoMode"], "disable")
             self.assertTrue(bypass["skipDangerousModePermissionPrompt"])
 
-            devcontainer = json.loads(
-                paths["claude-devcontainer"].read_text(encoding="utf-8")
-            )
-            self.assertEqual(devcontainer["permissions"]["defaultMode"], "auto")
-            self.assertNotIn("disableAutoMode", devcontainer["permissions"])
-            self.assertNotIn("skipDangerousModePermissionPrompt", devcontainer)
-
     def test_claude_config_state_marks_the_auto_mode_nudge_as_seen(self) -> None:
-        for profile in config_agents.CLAUDE_PROFILES:
-            with self.subTest(profile=profile):
-                state = config_agents._claude_config_state(
-                    config_agents.CLAUDE_PROFILES[profile]
-                )
-                self.assertTrue(state["hasSeenAutoDefaultNudge"])
-                self.assertTrue(state["hasSeenAutoDefaultNotice"])
-                # Settings keys do not belong in .claude.json; nothing reads
-                # them there, at the top level or under "permissions".
-                self.assertNotIn("skipAutoPermissionPrompt", json.dumps(state))
+        state = config_agents._claude_config_state()
+        self.assertTrue(state["hasSeenAutoDefaultNudge"])
+        self.assertTrue(state["hasSeenAutoDefaultNotice"])
+        # Settings keys do not belong in .claude.json; nothing reads
+        # them there, at the top level or under "permissions".
+        self.assertNotIn("skipAutoPermissionPrompt", json.dumps(state))
 
     def test_claude_config_state_is_created_to_accept_bypass_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -914,7 +894,7 @@ class RendererTests(TestCase):
                 ],
             )
 
-    def test_claude_managed_settings_consent_is_staged_for_all_profiles(
+    def test_claude_managed_settings_consent_is_staged(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -933,10 +913,9 @@ class RendererTests(TestCase):
             with _credentials_root(root):
                 staged = config_agents.sync_credentials(context, home=home)
 
-            for profile in ("claude", "claude-devcontainer"):
-                staged_consent = staged[profile] / "remote-settings-consent.json"
-                self.assertEqual(staged_consent.read_text(encoding="utf-8"), consent)
-                self.assertEqual(staged_consent.stat().st_mode & 0o777, 0o600)
+            staged_consent = staged["claude"] / "remote-settings-consent.json"
+            self.assertEqual(staged_consent.read_text(encoding="utf-8"), consent)
+            self.assertEqual(staged_consent.stat().st_mode & 0o777, 0o600)
 
     def test_removed_claude_managed_settings_consent_is_unstaged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1720,7 +1699,9 @@ class RendererTests(TestCase):
             self.assertNotIn(".git", patterns)
             # Must not exclude the generated dir whose scripts are COPY'd in.
             self.assertNotIn(".project-sandbox", patterns)
-            self.assertTrue((context / "Dockerfile.devcontainer.dockerignore").exists())
+            self.assertFalse(
+                (context / "Dockerfile.devcontainer.dockerignore").exists()
+            )
 
     def test_render_dockerignore_skips_when_context_is_sandbox(self) -> None:
         # When the build context is just .project-sandbox/ there is nothing heavy
@@ -2151,59 +2132,6 @@ class RendererTests(TestCase):
             self.assertIn("/project-sandbox-secrets/claude/.claude.json", text)
             self.assertNotIn("/project-sandbox-config/claude/.claude.json", text)
 
-    def test_devcontainer_entrypoint_copies_staged_claude_credentials(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            dockerfile.render_devcontainer_entrypoint(context)
-            text = (context / "project-sandbox-devcontainer-init").read_text(
-                encoding="utf-8"
-            )
-            self.assertIn("/project-sandbox-config/claude/settings.json", text)
-            self.assertIn("/project-sandbox-secrets/claude/.claude.json", text)
-            self.assertIn("/project-sandbox-secrets/claude/.credentials.json", text)
-            self.assertIn(
-                "/project-sandbox-secrets/claude/remote-settings-consent.json", text
-            )
-            self.assertIn('"$HOME/.claude/remote-settings-consent.json"', text)
-            self.assertIn('"$HOME/.claude/.claude.json"', text)
-            self.assertIn("CLAUDE_SECURESTORAGE_CONFIG_DIR", text)
-            self.assertNotIn("CLAUDE_CONFIG_DIR", text)
-            self.assertIn("re-run 'project-sandbox <project> <base_image>'", text)
-            self.assertNotIn(".claude.host", text)
-            self.assertIn("/project-sandbox-config/codex/config.toml", text)
-            self.assertIn("/project-sandbox-secrets/codex/auth.json", text)
-            self.assertIn("/project-sandbox-secrets/opencode/.config/opencode", text)
-            self.assertIn(
-                "/project-sandbox-secrets/opencode/.local/share/opencode", text
-            )
-            self.assertIn(
-                "/project-sandbox-secrets/opencode/.local/state/opencode", text
-            )
-            self.assertNotIn(".codex.host", text)
-            self.assertNotIn("opencode.host", text)
-            self.assertIn('jj config set --user user.name "$NAME"', text)
-            self.assertIn('jj config set --user user.email "$EMAIL"', text)
-
-    def test_devcontainer_entrypoint_renderer_overwrites_config_dir_claude_credentials(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            existing = context / "project-sandbox-devcontainer-init"
-            existing.write_text(
-                "#!/bin/sh\n"
-                'if [ -f "/project-sandbox-config/claude/.claude.json" ]; then\n'
-                '  cp "/project-sandbox-config/claude/.claude.json" "$HOME/.claude.json"\n'
-                "fi\n",
-                encoding="utf-8",
-            )
-
-            dockerfile.render_devcontainer_entrypoint(context)
-            text = existing.read_text(encoding="utf-8")
-
-            self.assertIn("/project-sandbox-secrets/claude/.claude.json", text)
-            self.assertNotIn("/project-sandbox-config/claude/.claude.json", text)
-
     def test_entrypoint_renderer_overwrites_stale_claude_config_dir_env(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
@@ -2220,82 +2148,34 @@ class RendererTests(TestCase):
             self.assertIn("CLAUDE_SECURESTORAGE_CONFIG_DIR", text)
             self.assertNotIn("CLAUDE_CONFIG_DIR", text)
 
-    def test_devcontainer_entrypoint_overwrites_missing_jj_identity_setup(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            existing = context / "project-sandbox-devcontainer-init"
-            existing.write_text(
-                '#!/bin/sh\n[ -n "$NAME" ] && git config --global user.name "$NAME"\n',
-                encoding="utf-8",
-            )
-
-            dockerfile.render_devcontainer_entrypoint(context)
-            text = existing.read_text(encoding="utf-8")
-
-            self.assertIn('jj config set --user user.name "$NAME"', text)
-            self.assertIn('jj config set --user user.email "$EMAIL"', text)
-
-    def test_firewall_render_writes_both_container_and_devcontainer_scripts(
-        self,
-    ) -> None:
+    def test_default_firewall_omits_host_gateway_access(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             fw = firewall.render(context, extra_domains=[])
             container_text = (context / "init-firewall.sh").read_text(encoding="utf-8")
-            devcontainer_text = (context / "init-firewall-devcontainer.sh").read_text(
-                encoding="utf-8"
-            )
 
             self.assertEqual(fw, context / "init-firewall.sh")
             self.assertNotIn("HOST_GW4", container_text)
             self.assertNotIn("HOST_GW6", container_text)
             self.assertNotIn("Host gateway", container_text)
-            self.assertIn("HOST_GW4", devcontainer_text)
-            self.assertIn("HOST_GW6", devcontainer_text)
-            self.assertIn("Host gateway", devcontainer_text)
-            for text in (container_text, devcontainer_text):
-                self.assertIn('"api.anthropic.com"', text)
-                self.assertIn('"claude.ai"', text)
-
-    def test_firewall_host_network_allows_gateway_not_interface_cidr(self) -> None:
-        # Regression: the devcontainer (allow_host_network) variant must allow
-        # only the default IPv4 gateway, not the entire interface CIDR, so peers
-        # sharing the container subnet are not reachable. Mirrors the IPv6 path,
-        # which already restricts to the gateway.
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            firewall.render(context, extra_domains=[])
-            text = (context / "init-firewall-devcontainer.sh").read_text(
-                encoding="utf-8"
-            )
-            # Must derive the gateway from the default route and allow only it.
-            self.assertIn("HOST_GW4", text)
-            self.assertIn('iptables -A OUTPUT -d "$HOST_GW4"', text)
-            self.assertIn('iptables -A INPUT  -s "$HOST_GW4"', text)
-            # Must NOT open the whole interface CIDR any more.
-            self.assertNotIn("HOST_NET4", text)
-            self.assertNotIn('-d "$HOST_NET4"', text)
-            self.assertNotIn('-s "$HOST_NET4"', text)
-            # The IPv4 narrowing should match the IPv6 gateway derivation style.
-            self.assertIn("ip -4 route", text)
-            self.assertIn("/default/ {print $3; exit}", text)
+            self.assertIn('"api.anthropic.com"', container_text)
+            self.assertIn('"claude.ai"', container_text)
 
     def test_firewall_collects_all_resolvers_not_just_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                # Must NOT use the single-resolver awk pattern
-                self.assertNotIn("{print $2; exit}", text)
-                # Must collect all nameservers via mapfile arrays
-                self.assertIn("mapfile -t DNS4_LIST", text)
-                self.assertIn("mapfile -t DNS6_LIST", text)
-                # Fallback for empty IPv4 list (uses ${var+x} to avoid Jinja2 {# conflict)
-                self.assertIn('DNS4_LIST=("127.0.0.11")', text)
-                # ACCEPT rules must iterate over the list, not reference a scalar
-                self.assertIn('for dns in "${DNS4_LIST[@]}"', text)
-                self.assertIn('for dns6 in "${DNS6_LIST[@]}"', text)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            # Must NOT use the single-resolver awk pattern
+            self.assertNotIn("{print $2; exit}", text)
+            # Must collect all nameservers via mapfile arrays
+            self.assertIn("mapfile -t DNS4_LIST", text)
+            self.assertIn("mapfile -t DNS6_LIST", text)
+            # Fallback for empty IPv4 list (uses ${var+x} to avoid Jinja2 {# conflict)
+            self.assertIn('DNS4_LIST=("127.0.0.11")', text)
+            # ACCEPT rules must iterate over the list, not reference a scalar
+            self.assertIn('for dns in "${DNS4_LIST[@]}"', text)
+            self.assertIn('for dns6 in "${DNS6_LIST[@]}"', text)
 
     def test_firewall_narrows_icmpv6_to_required_types(self) -> None:
         # Regression: a blanket "ip6tables -p ipv6-icmp -j ACCEPT" on INPUT and
@@ -2305,45 +2185,40 @@ class RendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                # Execute the rendered control-rule loops with an argv recorder.
-                # Inspect all ICMPv6 commands too, so a blanket rule outside
-                # the extracted block cannot escape the assertion.
-                start = text.index("  for icmp6_type")
-                end = text.index("  # Outbound DNS over IPv6", start)
-                block = text[start:end]
-                self.assertEqual(
-                    [
-                        line.strip()
-                        for line in text.splitlines()
-                        if "ip6tables " in line and "-p ipv6-icmp" in line
-                    ],
-                    [
-                        line.strip()
-                        for line in block.splitlines()
-                        if "ip6tables " in line
-                    ],
-                )
-                result = subprocess.run(
-                    ["/bin/sh", "-c", 'ip6tables() { echo "$*"; }\n' + block],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                expected = []
-                for kind in (1, 2, 3, 4):
-                    for chain in ("INPUT", "OUTPUT"):
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            # Execute the rendered control-rule loops with an argv recorder.
+            # Inspect all ICMPv6 commands too, so a blanket rule outside
+            # the extracted block cannot escape the assertion.
+            start = text.index("  for icmp6_type")
+            end = text.index("  # Outbound DNS over IPv6", start)
+            block = text[start:end]
+            self.assertEqual(
+                [
+                    line.strip()
+                    for line in text.splitlines()
+                    if "ip6tables " in line and "-p ipv6-icmp" in line
+                ],
+                [line.strip() for line in block.splitlines() if "ip6tables " in line],
+            )
+            result = subprocess.run(
+                ["/bin/sh", "-c", 'ip6tables() { echo "$*"; }\n' + block],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            expected = []
+            for kind in (1, 2, 3, 4):
+                for chain in ("INPUT", "OUTPUT"):
+                    expected.append(
+                        f"-A {chain} -p ipv6-icmp --icmpv6-type {kind} -j ACCEPT"
+                    )
+            for kind in (133, 134, 135, 136, 137):
+                for scope in ("fe80::/10", "ff02::/16"):
+                    for chain, flag in (("INPUT", "-s"), ("OUTPUT", "-d")):
                         expected.append(
-                            f"-A {chain} -p ipv6-icmp --icmpv6-type {kind} -j ACCEPT"
+                            f"-A {chain} -p ipv6-icmp --icmpv6-type {kind} {flag} {scope} -j ACCEPT"
                         )
-                for kind in (133, 134, 135, 136, 137):
-                    for scope in ("fe80::/10", "ff02::/16"):
-                        for chain, flag in (("INPUT", "-s"), ("OUTPUT", "-d")):
-                            expected.append(
-                                f"-A {chain} -p ipv6-icmp --icmpv6-type {kind} {flag} {scope} -j ACCEPT"
-                            )
-                self.assertCountEqual(result.stdout.splitlines(), expected)
+            self.assertCountEqual(result.stdout.splitlines(), expected)
 
     def test_firewall_blocks_general_dns_after_preresolution(self) -> None:
         # The resolver must no longer be reachable for arbitrary names (which
@@ -2352,24 +2227,23 @@ class RendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                # No blanket DNS ACCEPT to/from the resolver any more.
-                self.assertNotIn('--dport 53 -d "$dns" -j ACCEPT', text)
-                self.assertNotIn('--dport 53 -d "$dns6" -j ACCEPT', text)
-                self.assertNotIn('--sport 53 -s "$dns" -j ACCEPT', text)
-                # Allowlisted names are pinned into /etc/hosts.
-                self.assertIn("/etc/hosts", text)
-                self.assertIn("project-sandbox-dns-pin", text)
-                # General outbound DNS is dropped (both transports).
-                self.assertIn("-p udp --dport 53 -j DROP", text)
-                self.assertIn("-p tcp --dport 53 -j DROP", text)
-                # The DROP must precede the allowlist ACCEPT so DNS is blocked
-                # even toward an allowlisted address.
-                self.assertLess(
-                    text.index("--dport 53 -j DROP"),
-                    text.index("--match-set allowed-ipv4 dst -j ACCEPT"),
-                )
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            # No blanket DNS ACCEPT to/from the resolver any more.
+            self.assertNotIn('--dport 53 -d "$dns" -j ACCEPT', text)
+            self.assertNotIn('--dport 53 -d "$dns6" -j ACCEPT', text)
+            self.assertNotIn('--sport 53 -s "$dns" -j ACCEPT', text)
+            # Allowlisted names are pinned into /etc/hosts.
+            self.assertIn("/etc/hosts", text)
+            self.assertIn("project-sandbox-dns-pin", text)
+            # General outbound DNS is dropped (both transports).
+            self.assertIn("-p udp --dport 53 -j DROP", text)
+            self.assertIn("-p tcp --dport 53 -j DROP", text)
+            # The DROP must precede the allowlist ACCEPT so DNS is blocked
+            # even toward an allowlisted address.
+            self.assertLess(
+                text.index("--dport 53 -j DROP"),
+                text.index("--match-set allowed-ipv4 dst -j ACCEPT"),
+            )
 
     def test_firewall_nat_restore_is_valid_and_non_fatal(self) -> None:
         # Regression: "iptables-restore --noflush -t nat" is invalid (-t is not
@@ -2380,17 +2254,16 @@ class RendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                self.assertNotIn("--noflush -t nat", text)
-                self.assertIn(
-                    "printf '*nat\\n%sCOMMIT\\n' \"$NAT4\" | "
-                    "iptables-restore --noflush 2>/dev/null || true",
-                    text,
-                )
-                # Only append real matches (no bare-newline padding that made
-                # NAT4/NAT6 look non-empty and forced a restore on empty input).
-                self.assertIn('[ -n "$match" ] && NAT4+="$match"', text)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            self.assertNotIn("--noflush -t nat", text)
+            self.assertIn(
+                "printf '*nat\\n%sCOMMIT\\n' \"$NAT4\" | "
+                "iptables-restore --noflush 2>/dev/null || true",
+                text,
+            )
+            # Only append real matches (no bare-newline padding that made
+            # NAT4/NAT6 look non-empty and forced a restore on empty input).
+            self.assertIn('[ -n "$match" ] && NAT4+="$match"', text)
 
     def test_firewall_allowlist_summary_handles_empty_set(self) -> None:
         # Regression: "grep -c PATTERN || echo 0" double-prints "0\n0" when an
@@ -2451,48 +2324,45 @@ class RendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=["example.com"])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                # Rendered as a shell-safe token inside the DOMAINS=( ... ) array.
-                array = text.split("DOMAINS=(", 1)[1].split(")", 1)[0]
-                self.assertIn("example.com", array)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            # Rendered as a shell-safe token inside the DOMAINS=( ... ) array.
+            array = text.split("DOMAINS=(", 1)[1].split(")", 1)[0]
+            self.assertIn("example.com", array)
 
     def test_firewall_allows_github_only_when_requested(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[], allow_github=True)
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                self.assertIn("https://api.github.com/meta", text)
-                self.assertIn('"github.com"', text)
-                self.assertIn('"api.github.com"', text)
-                self.assertIn('"raw.githubusercontent.com"', text)
-                self.assertIn('"objects.githubusercontent.com"', text)
-                self.assertIn('"api.githubcopilot.com"', text)
-                self.assertIn('"api.individual.githubcopilot.com"', text)
-                self.assertIn('"api.business.githubcopilot.com"', text)
-                self.assertIn('"api.enterprise.githubcopilot.com"', text)
-                self.assertIn('"copilot-proxy.githubusercontent.com"', text)
-                self.assertIn('"origin-tracker.githubusercontent.com"', text)
-                self.assertIn('"copilot-telemetry.githubusercontent.com"', text)
-                self.assertIn('"collector.github.com"', text)
-                self.assertIn('"default.exp-tas.com"', text)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            self.assertIn("https://api.github.com/meta", text)
+            self.assertIn('"github.com"', text)
+            self.assertIn('"api.github.com"', text)
+            self.assertIn('"raw.githubusercontent.com"', text)
+            self.assertIn('"objects.githubusercontent.com"', text)
+            self.assertIn('"api.githubcopilot.com"', text)
+            self.assertIn('"api.individual.githubcopilot.com"', text)
+            self.assertIn('"api.business.githubcopilot.com"', text)
+            self.assertIn('"api.enterprise.githubcopilot.com"', text)
+            self.assertIn('"copilot-proxy.githubusercontent.com"', text)
+            self.assertIn('"origin-tracker.githubusercontent.com"', text)
+            self.assertIn('"copilot-telemetry.githubusercontent.com"', text)
+            self.assertIn('"collector.github.com"', text)
+            self.assertIn('"default.exp-tas.com"', text)
 
     def test_firewall_pi_ollama_adds_port_scoped_gateway_rule(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[], pi_ollama=True)
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                self.assertIn("--dport 11434", text)
-                self.assertIn(
-                    'iptables -A OUTPUT -p tcp --dport 11434 -d "$OLLAMA_HOST_IP4"',
-                    text,
-                )
-                self.assertIn("host.docker.internal", text)
-                self.assertIn("project-sandbox-dns-pin", text)
-                # Reuses the existing gateway-discovery approach.
-                self.assertIn("ip -4 route", text)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            self.assertIn("--dport 11434", text)
+            self.assertIn(
+                'iptables -A OUTPUT -p tcp --dport 11434 -d "$OLLAMA_HOST_IP4"',
+                text,
+            )
+            self.assertIn("host.docker.internal", text)
+            self.assertIn("project-sandbox-dns-pin", text)
+            # Reuses the existing gateway-discovery approach.
+            self.assertIn("ip -4 route", text)
 
     def test_firewall_pi_ollama_uses_the_shared_host_alias_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2539,14 +2409,13 @@ class RendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[])
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                text = (context / name).read_text(encoding="utf-8")
-                self.assertNotIn("11434", text)
-                self.assertNotIn("# project-sandbox-dns-pin' /etc/hosts", text)
-                self.assertNotIn("host.docker.internal # project-sandbox-dns-pin", text)
+            text = (context / "init-firewall.sh").read_text(encoding="utf-8")
+            self.assertNotIn("11434", text)
+            self.assertNotIn("# project-sandbox-dns-pin' /etc/hosts", text)
+            self.assertNotIn("host.docker.internal # project-sandbox-dns-pin", text)
 
     def test_firewall_pi_ollama_scoped_to_ollama_port_not_all_ports(self) -> None:
-        # Regression: the CLI (non-devcontainer) firewall variant must not gain
+        # Regression: the sandbox firewall must not gain
         # the broader all-ports gateway rule just because --pi-ollama is set —
         # only the narrow port-scoped rule.
         with tempfile.TemporaryDirectory() as tmp:
@@ -2558,29 +2427,13 @@ class RendererTests(TestCase):
                 text,
             )
 
-    def test_render_returns_all_four_config_paths(self) -> None:
+    def test_render_returns_default_config_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             cfg = config_agents.render(context)
             self.assertEqual(cfg["claude"], context / "claude" / "settings.json")
-            self.assertEqual(
-                cfg["claude-devcontainer"],
-                context / "claude-devcontainer" / "settings.json",
-            )
             self.assertEqual(cfg["codex"], context / "codex" / "config.toml")
-            self.assertEqual(
-                cfg["codex-devcontainer"],
-                context / "codex-devcontainer" / "config.toml",
-            )
-
-    def test_render_claude_devcontainer_uses_auto_permission_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            cfg = config_agents.render(context)
-            out = cfg["claude-devcontainer"]
-            settings = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual(settings["permissions"]["defaultMode"], "auto")
-            self.assertNotIn("bypassPermissions", out.read_text(encoding="utf-8"))
+            self.assertEqual(set(cfg), {"claude", "codex", "pi", "copilot"})
 
     def test_render_claude_container_uses_bypass_permission_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2589,14 +2442,6 @@ class RendererTests(TestCase):
             settings = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(
                 settings["permissions"]["defaultMode"], "bypassPermissions"
-            )
-
-    def test_render_codex_devcontainer_uses_on_request_approval(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            context = Path(tmp)
-            out = config_agents.render(context)["codex-devcontainer"]
-            self.assertIn(
-                'approval_policy = "on-request"', out.read_text(encoding="utf-8")
             )
 
     def test_render_codex_container_uses_never_approval(self) -> None:
@@ -2904,29 +2749,7 @@ class RendererTests(TestCase):
             self.assertTrue(any("apt-get" in w for w in warnings))
             self.assertTrue(any("/workspace" in w for w in warnings))
 
-    def test_sync_credentials_devcontainer_uses_auto_permission_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            home = root / "home"
-            context = root / ".project-sandbox"
-            home.mkdir()
-            with _credentials_root(root):
-                staged_dir = config_agents.sync_credentials(context, home=home)[
-                    "claude-devcontainer"
-                ]
-            state = json.loads(
-                (staged_dir / ".claude.json").read_text(encoding="utf-8")
-            )
-            self.assertEqual(state["permissions"]["defaultMode"], "auto")
-            self.assertNotIn("bypassPermissionsModeAccepted", state)
-            self.assertNotIn(
-                "skipDangerousModePermissionPrompt", state.get("permissions", {})
-            )
-            self.assertEqual(staged_dir.stat().st_mode & 0o777, 0o700)
-
-    def test_dockerfile_renderer_produces_separate_container_and_devcontainer_dockerfiles(
-        self,
-    ) -> None:
+    def test_dockerfile_installs_the_sandbox_firewall(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             context = project / ".project-sandbox"
@@ -2940,36 +2763,19 @@ class RendererTests(TestCase):
                 install_agents=("claude",),
             )
             container_text = (context / "Dockerfile").read_text(encoding="utf-8")
-            devcontainer_text = (context / "Dockerfile.devcontainer").read_text(
-                encoding="utf-8"
-            )
 
             self.assertIn(
                 "COPY .project-sandbox/init-firewall.sh /usr/local/bin/project-sandbox-init-firewall",
                 container_text,
             )
             self.assertNotIn("init-firewall-devcontainer", container_text)
-            self.assertIn(
-                "COPY .project-sandbox/init-firewall-devcontainer.sh /usr/local/bin/project-sandbox-init-firewall",
-                devcontainer_text,
-            )
-            self.assertNotIn(
-                "init-firewall.sh",
-                devcontainer_text.replace("init-firewall-devcontainer.sh", ""),
-            )
-            # Both Dockerfiles have the same binary name — only one sudoers entry each
             self.assertEqual(container_text.count("NOPASSWD"), 1)
-            self.assertEqual(devcontainer_text.count("NOPASSWD"), 1)
-            for text in (container_text, devcontainer_text):
-                self.assertIn(
-                    "chmod 0700 /usr/local/bin/project-sandbox-init-firewall", text
-                )
+            self.assertIn(
+                "chmod 0700 /usr/local/bin/project-sandbox-init-firewall",
+                container_text,
+            )
             self.assertIn(
                 "NOPASSWD: /usr/local/bin/project-sandbox-init-firewall", container_text
-            )
-            self.assertIn(
-                "NOPASSWD: /usr/local/bin/project-sandbox-init-firewall",
-                devcontainer_text,
             )
 
 
@@ -3417,7 +3223,7 @@ class CopilotRendererTests(TestCase):
         )
         self.assertEqual(lines, ["TOKEN=<unset>"])
 
-    def test_firewall_pins_tenant_hosts_only_in_sandbox_script(self) -> None:
+    def test_firewall_pins_tenant_hosts(self) -> None:
         hosts = (
             "acme.ghe.com",
             "api.acme.ghe.com",
@@ -3433,13 +3239,9 @@ class CopilotRendererTests(TestCase):
                 copilot_tenant_hosts=hosts,
             )
             sandbox = (context / "init-firewall.sh").read_text(encoding="utf-8")
-            devcontainer = (context / "init-firewall-devcontainer.sh").read_text(
-                encoding="utf-8"
-            )
         domains = sandbox[sandbox.index("DOMAINS=(") : sandbox.index("\n)\n")]
         for host in hosts:
             self.assertIn(f"\n  {host}\n", domains)
-            self.assertNotIn(host, devcontainer)
         # Pinned through the same DNS-pinning loop as the GitHub hosts.
         self.assertIn('for domain in "${DOMAINS[@]}"; do', sandbox)
 
@@ -3447,10 +3249,9 @@ class CopilotRendererTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)
             firewall.render(context, extra_domains=[], allow_github=True)
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                self.assertNotIn(
-                    "ghe.com", (context / name).read_text(encoding="utf-8")
-                )
+            self.assertNotIn(
+                "ghe.com", (context / "init-firewall.sh").read_text(encoding="utf-8")
+            )
 
     def test_firewall_rejects_unsafe_tenant_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3496,7 +3297,7 @@ class SidecarSandboxRendererTests(TestCase):
         )
         self.assertIn("Policy: egress sidecar only", sidecar)
 
-    def test_sidecar_mode_leaves_the_devcontainer_script_alone(self) -> None:
+    def test_sidecar_mode_writes_only_the_sandbox_script(self) -> None:
         tmp = self._render(egress_sidecar=True)
         self.assertEqual([p.name for p in tmp.iterdir()], ["init-firewall.sh"])
 

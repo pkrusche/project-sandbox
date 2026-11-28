@@ -2,10 +2,7 @@
 
 import contextlib
 import io
-import json
 import os
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +12,6 @@ from unittest.mock import patch
 from project_sandbox import (
     cli,
     container_cli,
-    devcontainer,
     host_locks,
     implicit_mounts,
     mount_storage,
@@ -72,26 +68,6 @@ class ImplicitMountTests(TestCase):
             create_prompt_files=create,
             session_id=token,
         )[0]
-
-    def render(self, *, extra_mounts=()):
-        devcontainer.render(
-            self.project,
-            identity=GitIdentity(None, None),
-            firewall_enabled=False,
-            memory=None,
-            cpus=None,
-            extra_mounts=list(extra_mounts),
-            forward_credentials=False,
-        )
-        return json.loads(
-            (self.project / ".devcontainer/devcontainer.json").read_text()
-        )
-
-    def initialize_command(self, spec):
-        return [
-            arg.replace("${localWorkspaceFolder}", str(self.project))
-            for arg in spec["initializeCommand"]
-        ]
 
     def test_planted_repository_links_never_become_implicit_sources(self) -> None:
         (self.context / "history").symlink_to(self.outside)
@@ -298,110 +274,6 @@ class ImplicitMountTests(TestCase):
             self.command(create=False)
         self.assertFalse(self.root.exists())
         self.assertEqual(list(self.context.iterdir()), [])
-
-    def test_devcontainer_reopens_using_private_sources_and_isolated_helper(
-        self,
-    ) -> None:
-        spec = self.render()
-        command = self.initialize_command(spec)
-        self.assertEqual(command[1], "-I")
-        self.assertEqual(command[2], "-S")
-        self.assertTrue(Path(command[3]).is_relative_to(self.root))
-        (self.project / "argparse.py").write_text(
-            "raise RuntimeError('workspace import')"
-        )
-        (self.context / "history").symlink_to(self.outside)
-        (self.context / "workspace-mask").symlink_to(self.outside)
-        history = mount_storage.history_paths(self.project)[0].parent
-        shutil.rmtree(history)
-        mask = mount_storage.mask_path(self.project, "devcontainer")
-        mask.rmdir()
-        subprocess.run(command, cwd=self.project, check=True, capture_output=True)
-        self.assertTrue(history.is_dir())
-        self.assertEqual(list(mask.iterdir()), [])
-        for value in spec["mounts"]:
-            if any(
-                f"target={target}," in value
-                for target in (
-                    paths.HISTORY_SHELL_TARGET,
-                    paths.HISTORY_CLAUDE_PROJECTS_TARGET,
-                    paths.WORKSPACE_SANDBOX_TARGET,
-                    paths.WORKSPACE_DEVCONTAINER_TARGET,
-                )
-            ):
-                self.assertTrue(
-                    container_cli.parse_mount(value).source.is_relative_to(self.root)
-                )
-
-    def test_devcontainer_reopen_refuses_substituted_private_history_root(self) -> None:
-        spec = self.render()
-        shell, _ = mount_storage.history_paths(self.project)
-        shell.rmdir()
-        shell.symlink_to(self.outside)
-        proc = subprocess.run(
-            self.initialize_command(spec),
-            cwd=self.project,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("Cannot prepare private container mounts", proc.stderr)
-        self.assertEqual(sorted(p.name for p in self.outside.iterdir()), ["keep"])
-
-    def test_devcontainer_reopen_cannot_expose_cli_session_inputs(self) -> None:
-        spec = self.render()
-        source = self.root.parent / "session-inputs" / "another-session"
-        proc = subprocess.run(
-            [*self.initialize_command(spec), "--source", str(source)],
-            cwd=self.project,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("overlaps exposed host path", proc.stderr)
-        self.assertFalse(source.exists())
-
-    def test_devcontainer_reopen_refuses_nonempty_mask(self) -> None:
-        spec = self.render()
-        mask = mount_storage.mask_path(self.project, "devcontainer")
-        (mask / "unexpected").write_text("keep")
-        proc = subprocess.run(
-            self.initialize_command(spec), capture_output=True, text=True, check=False
-        )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("not empty", proc.stderr)
-
-    def test_copied_devcontainer_cannot_reuse_another_projects_history(self) -> None:
-        spec = self.render()
-        command = [
-            arg.replace("${localWorkspaceFolder}", str(self.outside))
-            for arg in spec["initializeCommand"]
-        ]
-        proc = subprocess.run(command, capture_output=True, text=True, check=False)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("Workspace moved or changed", proc.stderr)
-
-    def test_devcontainer_rechecks_extra_mount_symlink_on_reopen(self) -> None:
-        alias = self.project.parent / "alias"
-        alias.symlink_to(self.outside)
-        spec = self.render(extra_mounts=[f"source={alias},target=/extra,type=bind"])
-        alias.unlink()
-        alias.symlink_to(self.root)
-        proc = subprocess.run(
-            self.initialize_command(spec), capture_output=True, text=True, check=False
-        )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("overlaps", proc.stderr)
-
-    def test_helper_interpreter_cannot_live_in_the_exposed_workspace(self) -> None:
-        with patch.object(
-            implicit_mounts.sys, "executable", str(self.project / "python")
-        ):
-            with self.assertRaisesRegex(ValueError, "overlaps"):
-                self.render()
-        self.assertFalse((self.project / ".devcontainer/devcontainer.json").exists())
 
     def test_cli_cleans_mask_after_exit_and_startup_failure(self) -> None:
         # Exercise the full CLI lifecycle with all runtime execution mocked.

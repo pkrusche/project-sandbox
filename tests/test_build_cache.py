@@ -12,9 +12,6 @@ def _seed_context(context_dir: Path) -> None:
     (context_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
     (context_dir / "entrypoint.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     (context_dir / "init-firewall.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    (context_dir / "project-sandbox-devcontainer-init").write_text(
-        "#!/bin/sh\n", encoding="utf-8"
-    )
 
 
 class BuildCacheTests(TestCase):

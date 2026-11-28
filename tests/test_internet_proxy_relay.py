@@ -3,7 +3,6 @@
 import contextlib
 import errno
 import io
-import json
 import socket
 import tempfile
 import threading
@@ -195,12 +194,6 @@ class CliRelayTests(TestCase):
             observed["firewall"] = (
                 root / ".project-sandbox/init-firewall.sh"
             ).read_text()
-            observed["devcontainer_firewall"] = (
-                root / ".project-sandbox/init-firewall-devcontainer.sh"
-            ).read_text()
-            observed["devcontainer"] = json.loads(
-                (root / ".devcontainer/devcontainer.json").read_text()
-            )
         if failure is None:
             self.assertEqual(rc, 0)
         observed["output"] = out.getvalue()
@@ -227,13 +220,6 @@ class CliRelayTests(TestCase):
         self.assertTrue(observed["listening"])
         self.assertIn(f"--dport {port} ", observed["firewall"])
         self.assertNotIn("corp.proxy.example", observed["firewall"])
-        # Devcontainer tooling runs on Docker and reaches the proxy directly.
-        self.assertIn("corp.proxy.example", observed["devcontainer_firewall"])
-        self.assertIn("--dport 3128 ", observed["devcontainer_firewall"])
-        self.assertEqual(
-            observed["devcontainer"]["containerEnv"]["HTTP_PROXY"],
-            "http://corp.proxy.example:3128",
-        )
         self.assertIn("container system dns create", observed["output"])
         # The relay stops with the session.
         with self.assertRaises(OSError):

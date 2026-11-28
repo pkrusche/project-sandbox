@@ -30,10 +30,6 @@ When credential forwarding is enabled, the system SHALL sync Pi's credential fil
 - **WHEN** `~/.pi/agent/auth.json` exists on the host and bash is selected with credential forwarding enabled
 - **THEN** the staged Pi credential is mounted and provisioned as part of the documented multi-agent environment
 
-#### Scenario: Pi credentials included in a devcontainer
-- **WHEN** `~/.pi/agent/auth.json` exists on the host and a devcontainer is generated with credential forwarding enabled
-- **THEN** the staged Pi credential is included as part of the documented multi-agent devcontainer environment
-
 #### Scenario: Credentials absent on host
 - **WHEN** `~/.pi/agent/auth.json` does not exist on the host
 - **THEN** no `/project-sandbox-secrets/pi` mount is created and no error is raised

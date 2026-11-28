@@ -11,7 +11,7 @@ The launcher SHALL allocate one session ID after initial validation of an
 accepted direct invocation. It SHALL attempt to publish a `preparing` record
 before expensive credential, image or workspace preparation, and SHALL update
 that same record when identities and artifact destinations become known. Dry
-runs, build-only invocations and devcontainer generation SHALL create no session
+runs, build-only invocations and asset generation SHALL create no session
 record.
 
 #### Scenario: Preparation blocks before the agent starts

@@ -51,7 +51,6 @@ VCS modes also differ by runtime; see [VCS access](vcs-access.md).
 - Docker Engine reaches host services through a shared forwarder bound to the
   default bridge gateway; the sidecar publishes on that gateway too
   ([egress sidecar](egress-sidecar.md#linux-hosts)).
-- Generated devcontainers target Docker-compatible runtimes.
 
 ## Podman
 

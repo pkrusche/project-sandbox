@@ -168,7 +168,7 @@ def main() -> None:
             ROOT / "scripts/fixtures/vcs-access.sh", project / "vcs-access-audit.sh"
         )
         (project / "README.md").write_text("VCS access fixture\n")
-        (project / ".gitignore").write_text(".project-sandbox/\n.devcontainer/\n.jj/\n")
+        (project / ".gitignore").write_text(".project-sandbox/\n.jj/\n")
         git(project, "init")
         git(project, "add", "README.md", ".gitignore", "vcs-access-audit.sh")
         git(project, "commit", "-m", "vcs-access: initial commit")

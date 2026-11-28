@@ -62,31 +62,15 @@ fi
 echo
 
 PS="$TMP_PROJECT/.project-sandbox"
-DC="$TMP_PROJECT/.devcontainer"
 
 REQUIRED=(
   "$PS/Dockerfile"
-  "$PS/Dockerfile.devcontainer"
   "$PS/entrypoint.sh"
   "$PS/init-firewall.sh"
-  "$PS/init-firewall-devcontainer.sh"
-  "$PS/project-sandbox-devcontainer-init"
   "$PS/.gitignore"
   "$PS/claude/settings.json"
-  "$PS/claude-devcontainer/settings.json"
   "$PS/codex/config.toml"
-  "$PS/codex-devcontainer/config.toml"
-  "$DC/devcontainer.json"
   "$TMP_PROJECT/.gitignore"
-)
-
-SYMLINKS=(
-  "$DC/Dockerfile"
-  "$DC/init-firewall.sh"
-  "$DC/claude"
-  "$DC/claude-devcontainer"
-  "$DC/codex"
-  "$DC/codex-devcontainer"
 )
 
 fail=0
@@ -96,31 +80,6 @@ for f in "${REQUIRED[@]}"; do
     echo "  ok    $f"
   else
     echo "  MISS  $f"
-    fail=1
-  fi
-done
-
-echo
-echo "Checking devcontainer symlinks:"
-for s in "${SYMLINKS[@]}"; do
-  if [ -L "$s" ]; then
-    target="$(readlink "$s")"
-    case "$target" in
-      ../.project-sandbox/*)
-        # -e follows the symlink: this fails for a dangling link whose target
-        # file does not exist, so a correct-looking prefix can't mask a missing
-        # artefact.
-        if [ -e "$s" ]; then
-          echo "  ok    $s -> $target"
-        else
-          echo "  DANG  $s -> $target (target does not exist)"
-          fail=1
-        fi
-        ;;
-      *) echo "  BAD   $s -> $target (expected ../.project-sandbox/...)" ; fail=1 ;;
-    esac
-  else
-    echo "  MISS  $s (not a symlink)"
     fail=1
   fi
 done
@@ -147,15 +106,6 @@ check_contains "$PS/codex/config.toml" 'approval_policy = "never"'
 check_contains "$PS/entrypoint.sh" "project-sandbox-init-firewall"
 check_contains "$PS/entrypoint.sh" "bash-headless"
 check_contains "$TMP_PROJECT/.gitignore" "project-sandbox — do not commit agent secrets"
-
-if command -v python3 >/dev/null 2>&1; then
-  if python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$DC/devcontainer.json" 2>/dev/null; then
-    echo "  ok    $DC/devcontainer.json parses as JSON"
-  else
-    echo "  BAD   $DC/devcontainer.json is not valid JSON"
-    fail=1
-  fi
-fi
 
 if [ "$WITH_CONTAINER" = 1 ]; then
   echo
@@ -204,7 +154,6 @@ Test project kept for inspection:
 Useful next commands:
   ls -la $TMP_PROJECT
   cat $PS/Dockerfile
-  cat $DC/devcontainer.json
   cat $PS/init-firewall.sh
 
 Remove when done:

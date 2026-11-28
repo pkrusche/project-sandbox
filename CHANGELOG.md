@@ -2,6 +2,14 @@
 
 Notable changes to `project-sandbox` are documented here.
 
+## [Unreleased]
+
+### Removed
+
+- Removed devcontainer generation and the `/workspace/.devcontainer` mask.
+  The next run cleans obsolete assets from `.project-sandbox/`. Existing
+  project editor settings stay in place. [Upgrade notes](docs/runtime.md#upgrading-from-generated-devcontainers).
+
 ## [0.4.2]
 
 ### Fixed

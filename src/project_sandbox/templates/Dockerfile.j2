@@ -125,13 +125,11 @@ RUN install -d /project-sandbox-config/claude /project-sandbox-config/codex \
     install -m 0644 -o agent -g "${AGENT_GID}" /dev/null /home/agent/.claude/settings.json && \
     install -m 0644 -o agent -g "${AGENT_GID}" /dev/null /home/agent/.codex/config.toml
 
-COPY {{ sandbox_copy_prefix }}{{ firewall_src_filename }} /usr/local/bin/project-sandbox-init-firewall
+COPY {{ sandbox_copy_prefix }}init-firewall.sh /usr/local/bin/project-sandbox-init-firewall
 COPY {{ sandbox_copy_prefix }}entrypoint.sh /usr/local/bin/project-sandbox-entrypoint
-COPY {{ sandbox_copy_prefix }}project-sandbox-devcontainer-init /usr/local/bin/project-sandbox-devcontainer-init
 
 RUN chmod 0700 /usr/local/bin/project-sandbox-init-firewall && \
-    chmod 0755 /usr/local/bin/project-sandbox-entrypoint \
-    /usr/local/bin/project-sandbox-devcontainer-init && \
+    chmod 0755 /usr/local/bin/project-sandbox-entrypoint && \
     echo 'agent ALL=(root) NOPASSWD: /usr/local/bin/project-sandbox-init-firewall' > /etc/sudoers.d/agent-firewall && \
     chmod 0440 /etc/sudoers.d/agent-firewall
 

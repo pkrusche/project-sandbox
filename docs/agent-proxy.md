@@ -51,9 +51,7 @@ Claude 5, and 1,048,576/32,768–65,536 for Gemini 4. Where a family's models
 differ, the smaller value is used. Unknown model IDs get no limits, so each
 agent uses its own defaults (Pi: 128,000/16,384).
 
-Proxy mode is gateway-only by default. The firewall omits the normal OpenAI and
-Anthropic endpoint allowlist and the devcontainer's broad host-gateway rule;
-only the gateway’s admitted addresses and selected TCP port are reachable. Add
+The firewall allows the gateway’s admitted addresses and selected TCP port. Add
 other destinations deliberately with `--extra-domain DOMAIN` or
 `--allow-github`. No provider endpoint is added automatically, including when a
 headless Bash command invokes another CLI.

@@ -1,10 +1,5 @@
-"""Private host storage for implicit mounts.
+"""Private host storage for implicit mounts."""
 
-This module is also installed as a standalone devcontainer initialization helper.
-Keep it standard-library-only: reopening a container must not import the project.
-"""
-
-import argparse
 import hashlib
 import os
 import stat
@@ -196,53 +191,3 @@ def cleanup_mask(path: Path, *, root: Path) -> None:
             os.rmdir(path.parent.name, dir_fd=parent)
     except FileNotFoundError:
         pass
-
-
-def _prepare_credential_dir(path: Path) -> None:
-    # Preserve devcontainers' empty-credential-directory recovery. Its staging
-    # root is separate from history storage; never read or copy credentials.
-    path = canonical_path(path)
-    with directory(path, root=path.parent.parent, create=True):
-        pass
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Validate private devcontainer mount sources"
-    )
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--project", required=True, type=Path)
-    parser.add_argument("--workspace", required=True, type=Path)
-    parser.add_argument("--source", action="append", default=[], type=Path)
-    parser.add_argument("--credential-dir", action="append", default=[], type=Path)
-    args = parser.parse_args(argv)
-    try:
-        if args.workspace.resolve() != canonical_path(args.project):
-            raise ValueError(
-                "Workspace moved or changed; regenerate its devcontainer configuration"
-            )
-        check_exposure(args.root, [args.project, *args.source])
-        # CLI session inputs are a separate private sibling tree. Reopening a
-        # persisted devcontainer must not expose it through a relocated mount.
-        check_exposure(
-            args.root.parent / "session-inputs", [args.project, *args.source]
-        )
-        for trusted in (
-            Path(sys.executable).resolve(),
-            Path(sys.base_prefix).resolve(),
-        ):
-            check_exposure(trusted, [args.project, *args.source])
-        prepare_history(args.project, root=args.root)
-        prepare_mask(args.project, "devcontainer", root=args.root)
-        for path in args.credential_dir:
-            _prepare_credential_dir(path)
-    except (OSError, ValueError) as exc:
-        parser.exit(
-            1,
-            f"Cannot prepare private container mounts: {exc}\nRegenerate the devcontainer with project-sandbox after correcting the path.\n",
-        )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

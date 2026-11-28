@@ -11,14 +11,7 @@ from pathlib import Path
 
 from . import generated_files
 
-# Claude profiles: a profile's settings.json defaultMode IS its .claude.json
-# permission posture, so both the rendered settings file and the staged config
-# state derive from a single value per profile. This is the one place that
-# encodes Claude's permission posture.
-CLAUDE_PROFILES = {
-    "claude": "bypassPermissions",
-    "claude-devcontainer": "auto",
-}
+_CLAUDE_PERMISSION_MODE = "bypassPermissions"
 
 _CLAUDE_CONFIG_BASE = {
     "autoUpdaterStatus": "disabled",
@@ -29,24 +22,13 @@ _CLAUDE_CONFIG_BASE = {
 }
 
 
-def _claude_config_state(permission_mode: str) -> dict[str, object]:
-    """Build the .claude.json config state for a profile's permission mode.
-
-    Claude Code reads settings keys from settings.json, not from .claude.json;
-    the only prompt suppression that belongs here is the "has seen it" state
-    Claude Code itself persists in .claude.json. hasSeenAutoDefaultNudge is
-    what gates the "Make auto mode your default permission mode?" startup
-    dialog, and hasSeenAutoDefaultNotice the matching startup banner. Both are
-    set here so the dialog stays suppressed even for a profile where auto mode
-    is otherwise reachable; see _claude_settings_json for the settings side.
-    """
+def _claude_config_state() -> dict[str, object]:
+    """Record onboarding and permission acknowledgements in .claude.json."""
     state: dict[str, object] = dict(_CLAUDE_CONFIG_BASE)
     state["hasSeenAutoDefaultNudge"] = True
     state["hasSeenAutoDefaultNotice"] = True
-    permissions: dict[str, object] = {"defaultMode": permission_mode}
-    if permission_mode == "bypassPermissions":
-        state["bypassPermissionsModeAccepted"] = True
-    state["permissions"] = permissions
+    state["permissions"] = {"defaultMode": _CLAUDE_PERMISSION_MODE}
+    state["bypassPermissionsModeAccepted"] = True
     return state
 
 
@@ -204,23 +186,12 @@ def render(
     """Render all agent config files and return a dict of written paths."""
     validate_project_dirs(context_dir)
     paths: dict[str, Path] = {}
-    for key, permission_mode in CLAUDE_PROFILES.items():
-        out_dir = _ensure_project_subdir(context_dir, key)
-        out = out_dir / "settings.json"
-        generated_files.write_text(
-            out, _claude_settings_json(permission_mode), encoding="utf-8"
-        )
-        paths[key] = out
-    for key, approval_policy in (
-        ("codex", "never"),
-        ("codex-devcontainer", "on-request"),
-    ):
-        out_dir = _ensure_project_subdir(context_dir, key)
-        out = out_dir / "config.toml"
-        generated_files.write_text(
-            out, _codex_config_toml(approval_policy), encoding="utf-8"
-        )
-        paths[key] = out
+    claude = _ensure_project_subdir(context_dir, "claude") / "settings.json"
+    generated_files.write_text(claude, _claude_settings_json())
+    paths["claude"] = claude
+    codex = _ensure_project_subdir(context_dir, "codex") / "config.toml"
+    generated_files.write_text(codex, _codex_config_toml())
+    paths["codex"] = codex
     out_dir = _ensure_project_subdir(context_dir, "pi")
     # These files contain the agent-proxy bearer key.  Remove any copy left by
     # an interrupted prior run before deciding which provider (if any) this
@@ -289,24 +260,15 @@ def sync_credentials(
     """Stage credentials for all agents present on this host.
 
     Unsupervised sessions exclude OpenCode's host history and runtime state.
-    CLI callers supply a private session staging_root; the default location is
-    persistent devcontainer storage, which CLI sessions must never purge.
-
-    Returns a dict keyed by agent name:
-      "claude", "claude-devcontainer" — always present
-      "codex", "opencode", "pi"       — present only if the agent is installed
+    CLI sessions supply their own private staging_root.
     """
     _home = home or Path.home()
     host_paths = _agent_host_paths(_home)
-    result: dict[str, Path] = {}
-    for profile, permission_mode in CLAUDE_PROFILES.items():
-        result[profile] = _sync_claude_credentials(
-            project_sandbox_dir,
-            agent=profile,
-            config_state=_claude_config_state(permission_mode),
-            home=home,
-            staging_root=staging_root,
+    result = {
+        "claude": _sync_claude_credentials(
+            project_sandbox_dir, home=home, staging_root=staging_root
         )
+    }
     if host_paths["codex"].exists():
         result["codex"] = _sync_generic_credentials(
             project_sandbox_dir,
@@ -358,9 +320,10 @@ def credentials_dir(
     return CREDENTIALS_ROOT / f"project-sandbox-{uid}" / digest / agent
 
 
-def _claude_settings_json(permission_mode: str) -> str:
+def _claude_settings_json() -> str:
     permissions: dict[str, object] = {
-        "defaultMode": permission_mode,
+        "defaultMode": _CLAUDE_PERMISSION_MODE,
+        "disableAutoMode": "disable",
         "allow": [],
         "deny": [],
         "ask": [],
@@ -376,24 +339,14 @@ def _claude_settings_json(permission_mode: str) -> str:
         "theme": "auto",
         "autoUpdaterStatus": "disabled",
         "includeCoAuthoredBy": False,
+        "skipDangerousModePermissionPrompt": True,
     }
-    if permission_mode != "auto":
-        # The container is the security boundary, so a classifier deciding
-        # each tool call adds latency without adding containment. Turning auto
-        # mode off also makes it unreachable, which is what suppresses the
-        # "Make auto mode your default permission mode?" startup dialog.
-        permissions["disableAutoMode"] = "disable"
-    if permission_mode == "bypassPermissions":
-        # Pre-accept the bypass disclaimer. Claude Code reads this from
-        # settings.json; .claude.json's bypassPermissionsModeAccepted is the
-        # legacy spelling it migrates from.
-        settings["skipDangerousModePermissionPrompt"] = True
     return json.dumps(settings, indent=2) + "\n"
 
 
-def _codex_config_toml(approval_policy: str) -> str:
+def _codex_config_toml() -> str:
     return (
-        f'approval_policy = "{approval_policy}"\n'
+        'approval_policy = "never"\n'
         'sandbox_mode = "danger-full-access"\n'
         "check_for_update_on_startup = false\n"
         "\n"
@@ -518,17 +471,14 @@ def _pi_settings_json() -> str:
 def _sync_claude_credentials(
     project_sandbox_dir: Path,
     *,
-    agent: str,
-    config_state: dict,
     home: Path | None,
     staging_root: Path | None = None,
 ) -> Path:
     use_host_keychain = home is None
     home = home or Path.home()
-    out_dir = credentials_dir(project_sandbox_dir, agent, staging_root=staging_root)
+    out_dir = credentials_dir(project_sandbox_dir, "claude", staging_root=staging_root)
     _ensure_private_dir(out_dir)
-    if agent == "claude":
-        _remove_stale_project_credentials(project_sandbox_dir)
+    _remove_stale_project_credentials(project_sandbox_dir)
     if not (use_host_keychain and _stage_macos_keychain_credentials(out_dir)):
         copied = _copy_if_file(
             home / ".claude" / ".credentials.json",
@@ -547,7 +497,7 @@ def _sync_claude_credentials(
             home / ".claude" / ".claude.json",
         ),
         out_dir / ".claude.json",
-        config_state=config_state,
+        config_state=_claude_config_state(),
     )
     return out_dir
 
@@ -637,14 +587,7 @@ def _reject_symlinked_project_path(path: Path) -> None:
 
 def validate_project_dirs(context_dir: Path) -> None:
     """Reject unsafe managed directories before rendering any agent config."""
-    for name in (
-        *CLAUDE_PROFILES,
-        "codex",
-        "codex-devcontainer",
-        "pi",
-        "opencode",
-        "copilot",
-    ):
+    for name in _CONFIGURED_AGENTS:
         path = context_dir / name
         _reject_symlinked_project_path(path)
         generated_files.validate_dir(path)
@@ -690,6 +633,16 @@ def _remove_stale_project_credentials(project_sandbox_dir: Path) -> None:
     _reject_symlinked_project_path(project_claude_dir)
     for name in (".credentials.json", ".claude.json"):
         _remove_if_exists(project_claude_dir / name)
+
+
+def clear_legacy_build_credentials(context_dir: Path, agents: tuple[str, ...]) -> None:
+    """Keep the legacy cleanup for detected agents, without staging new copies."""
+    _remove_stale_project_credentials(context_dir)
+    for agent in ("codex", "pi"):
+        if agent in agents:
+            _remove_stale_project_agent_credentials(context_dir, agent, ("auth.json",))
+    if "opencode" in agents:
+        _remove_stale_project_agent_credentials(context_dir, "opencode", None)
 
 
 def _remove_stale_project_agent_credentials(

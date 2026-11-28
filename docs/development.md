@@ -48,7 +48,7 @@ dry-run must not write files or start containers.
 fingerprint plus image tag in `.project-sandbox/.build-state.json`. `cli.py`
 skips the build when the fingerprint matches and `container_cli.image_exists()`
 confirms the image is present; auto-skip is limited to the default flow where the
-build context equals the generated `.project-sandbox` dir. `dockerfile.render_dockerignore()` writes scoped `Dockerfile.dockerignore` and `Dockerfile.devcontainer.dockerignore` files
+build context equals the generated `.project-sandbox` dir. `dockerfile.render_dockerignore()` writes a scoped `Dockerfile.dockerignore` file
 (BuildKit's per-Dockerfile ignore convention) for the synthesized whole-project flows
 (`--python-uv`, `--rust-cargo`, and `--node-npm`) so they don't tar
 virtualenvs/caches to the daemon. It is skipped for user-supplied `--dockerfile`
@@ -59,7 +59,7 @@ or inconclusive check falls through to a normal build.
 ## Tests
 
 Tests cover CLI surface, runtime selection, dry-run non-mutation, renderer
-output, container `argv` construction, devcontainer JSON validity and symlinks,
+output, container `argv` construction,
 gitignore helpers, image-build caching, and Python-native unsupervised-session
 timeout handling.
 
@@ -67,7 +67,7 @@ A self-contained end-to-end smoke test creates a throwaway hello-world project,
 runs the tool against it, and validates every generated artefact:
 
 ```bash
-./scripts/e2e-test.sh                  # portable: devcontainer-only path
+./scripts/e2e-test.sh                  # portable asset generation
 ./scripts/e2e-test.sh --with-container # also exercises direct CLI container runs
 ```
 

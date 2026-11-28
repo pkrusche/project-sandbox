@@ -3,7 +3,6 @@
 import functools
 import http.server
 import json
-import socket
 import threading
 
 import pytest
@@ -137,76 +136,6 @@ def test_private_domain_pin_opens_unexpected_tcp_port(sandbox, listener, request
             pytest.xfail(
                 "TODO: normal DNS pins admit private addresses and unrestricted TCP ports; ICMP capabilities recorded"
             )
-
-
-def test_devcontainer_gateway_unexpected_port_and_dns(sandbox, listener):
-    from project_sandbox import container_cli
-
-    project = sandbox.project()
-    sandbox.session(project, "ip -4 route show default > gateway.txt", build=True)
-    gateway = (project / "gateway.txt").read_text().split()[2]
-    (project / "probe.py").write_text(PROBE)
-    (project / "destination.json").write_text(
-        json.dumps({"url": f"http://{gateway}:{listener.server_port}/"})
-    )
-    sandbox.session(project, "python3 -I probe.py")
-    if not json.loads((project / "network-result.json").read_text())["reached"]:
-        pytest.skip(
-            "default gateway is not this host; run gateway listener probe on Linux Docker Engine"
-        )
-    # Bind only a synthetic DNS responder, and never take over an existing port.
-    dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        dns.bind((gateway, 53))
-    except OSError as error:
-        dns.close()
-        pytest.skip(f"gateway UDP/53 must be free and bindable for DNS probe: {error}")
-    dns.settimeout(0.2)
-    stop = threading.Event()
-
-    def serve():
-        while not stop.is_set():
-            try:
-                data, peer = dns.recvfrom(1024)
-                dns.sendto(data, peer)
-            except TimeoutError:
-                continue
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    try:
-        assert (
-            container_cli.build_image(
-                runtime=sandbox.runtime,
-                context_dir=project / ".project-sandbox",
-                dockerfile_path=project / ".project-sandbox/Dockerfile.devcontainer",
-                image_tag=sandbox.image,
-            )
-            == 0
-        )
-        (project / "dns.py").write_text(f"""import socket
-from pathlib import Path
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-    s.settimeout(5)
-    s.sendto(b'SECURITY_E2E_DNS', ({gateway!r}, 53))
-    try:
-        body, peer = s.recvfrom(1024)
-        Path('dns-result').write_text('reachable' if body == b'SECURITY_E2E_DNS' else 'wrong reply')
-    except TimeoutError:
-        Path('dns-result').write_text('blocked')
-""")
-        argv = sandbox.argv(project, "python3 -I probe.py && python3 -I dns.py")
-        argv.remove("--no-firewall")
-        sandbox.finish(sandbox.start(argv))
-        result = json.loads((project / "network-result.json").read_text())
-        if result["reached"] or (project / "dns-result").read_text() == "reachable":
-            pytest.xfail(
-                "TODO: devcontainer default-gateway exemption admits unexpected host ports and UDP/53"
-            )
-    finally:
-        stop.set()
-        thread.join(timeout=2)
-        dns.close()
 
 
 @pytest.mark.shared_image

@@ -218,24 +218,14 @@ class BuildEnvironmentTests(TestCase):
                     ),
                     0,
                 )
-            for name in ("init-firewall.sh", "init-firewall-devcontainer.sh"):
-                self.assertEqual(
-                    (plain / ".project-sandbox" / name).read_bytes(),
-                    (corporate / ".project-sandbox" / name).read_bytes(),
-                )
-            for name in ("Dockerfile", "Dockerfile.devcontainer"):
-                self.assertNotIn(
-                    "proxy.example",
-                    (corporate / ".project-sandbox" / name).read_text(),
-                )
-            # Regression: devcontainer.json sits inside whole-project build
-            # contexts (COPY . .), so the proxy must never be written to it.
-            devcontainer_text = (
-                corporate / ".devcontainer/devcontainer.json"
-            ).read_text()
-            self.assertNotIn("proxy.example", devcontainer_text)
-            self.assertNotIn("_proxy", devcontainer_text.lower())
-            self.assertNotIn("args", json.loads(devcontainer_text)["build"])
+            self.assertEqual(
+                (plain / ".project-sandbox" / "init-firewall.sh").read_bytes(),
+                (corporate / ".project-sandbox" / "init-firewall.sh").read_bytes(),
+            )
+            self.assertNotIn(
+                "proxy.example",
+                (corporate / ".project-sandbox" / "Dockerfile").read_text(),
+            )
 
     def test_proxy_url_changes_do_not_change_rendered_build_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -282,20 +272,19 @@ class BuildNetworkRendererTests(TestCase):
                 base_dockerfile=source,
                 build_ca_certificates=(CERTIFICATE.read_bytes(),),
             )
-            for name in ("Dockerfile", "Dockerfile.devcontainer"):
-                text = (root / name).read_text()
-                self.assertIn('SHELL ["/bin/bash", "-euc"]', text)
-                self.assertNotIn('SHELL ["/bin/sh"', text)
-                bootstraps = [
-                    json.loads(block[0].removeprefix("RUN "))
-                    for block in dockerfile._dockerfile_blocks(text)
-                    if block and block[0].startswith('RUN ["/bin/sh",')
-                ]
-                self.assertEqual(len(bootstraps), 3)
-                for argv in bootstraps:
-                    self.assertEqual(argv[:2], ["/bin/sh", "-c"])
-                    self.assertIn("update-ca-certificates", argv[2])
-                    self.assertNotIn("Proxy", argv[2])
+            text = (root / "Dockerfile").read_text()
+            self.assertIn('SHELL ["/bin/bash", "-euc"]', text)
+            self.assertNotIn('SHELL ["/bin/sh"', text)
+            bootstraps = [
+                json.loads(block[0].removeprefix("RUN "))
+                for block in dockerfile._dockerfile_blocks(text)
+                if block and block[0].startswith('RUN ["/bin/sh",')
+            ]
+            self.assertEqual(len(bootstraps), 3)
+            for argv in bootstraps:
+                self.assertEqual(argv[:2], ["/bin/sh", "-c"])
+                self.assertIn("update-ca-certificates", argv[2])
+                self.assertNotIn("Proxy", argv[2])
 
     def test_all_stages_early_setup_and_separate_runtime_ca(self):
         certificates = dockerfile.read_ca_certificates([str(CERTIFICATE)])
@@ -314,34 +303,31 @@ class BuildNetworkRendererTests(TestCase):
                 build_ca_certificates=certificates,
                 ca_certificates=certificates,
             )
-            for name in ("Dockerfile", "Dockerfile.devcontainer"):
-                text = (context / name).read_text()
-                self.assertNotIn(
-                    "ENV", text[text.index("FROM scratch") : text.index("FROM python")]
-                )
-                self.assertLess(
-                    text.index("update-ca-certificates;"),
-                    text.index("RUN echo early"),
-                )
-                self.assertLess(
-                    text.index("NODE_EXTRA_CA_CERTS"), text.index("RUN npm install")
-                )
-                self.assertGreater(
-                    text.index("# Session trust"), text.index("RUN echo late")
-                )
-                # Proxy names are declared per stage, ahead of the CA bootstrap
-                # (which may download ca-certificates), but never given values.
-                self.assertNotRegex(text, r"(?i)_proxy=")
-                self.assertNotRegex(text, r"(?im)^ENV\s+\S*_proxy")
-                self.assertEqual(text.count("ARG https_proxy\n"), 3)
-                self.assertLess(
-                    text.index("ARG http_proxy"), text.index("update-ca-certificates;")
-                )
-                self.assertNotIn("Acquire::http::Proxy", text)
-                self.assertIn(
-                    'COPY ["sandbox with spaces/project-sandbox-build-ca-', text
-                )
-                self.assertEqual(text.count("# CA trust"), 3)
+            text = (context / "Dockerfile").read_text()
+            self.assertNotIn(
+                "ENV", text[text.index("FROM scratch") : text.index("FROM python")]
+            )
+            self.assertLess(
+                text.index("update-ca-certificates;"),
+                text.index("RUN echo early"),
+            )
+            self.assertLess(
+                text.index("NODE_EXTRA_CA_CERTS"), text.index("RUN npm install")
+            )
+            self.assertGreater(
+                text.index("# Session trust"), text.index("RUN echo late")
+            )
+            # Proxy names are declared per stage, ahead of the CA bootstrap
+            # (which may download ca-certificates), but never given values.
+            self.assertNotRegex(text, r"(?i)_proxy=")
+            self.assertNotRegex(text, r"(?im)^ENV\s+\S*_proxy")
+            self.assertEqual(text.count("ARG https_proxy\n"), 3)
+            self.assertLess(
+                text.index("ARG http_proxy"), text.index("update-ca-certificates;")
+            )
+            self.assertNotIn("Acquire::http::Proxy", text)
+            self.assertIn('COPY ["sandbox with spaces/project-sandbox-build-ca-', text)
+            self.assertEqual(text.count("# CA trust"), 3)
             self.assertEqual(
                 len(list(context.glob("project-sandbox-build-ca-*.crt"))), 1
             )
@@ -548,36 +534,29 @@ class BuildNetworkRendererTests(TestCase):
                     base_dockerfile=base_dockerfile,
                     build_context=root,
                 )
-                for name in ("Dockerfile", "Dockerfile.devcontainer"):
-                    text = (root / name).read_text()
-                    with self.subTest(source=label, file=name):
-                        self.assertNotRegex(text, r"(?i)_proxy=")
-                        for stage in stages(text):
-                            runs = [
-                                i
-                                for i, line in enumerate(stage)
-                                if line.startswith("RUN")
-                            ]
-                            if not runs:
-                                self.assertNotIn("ARG http_proxy", stage, stage[0])
-                                continue
-                            for declaration in declarations:
-                                self.assertIn(declaration, stage, stage[0])
-                                self.assertLess(
-                                    stage.index(declaration), runs[0], stage[0]
-                                )
-                        if label == "python-uv":
-                            self.assertLess(
-                                text.rindex(
-                                    "ARG https_proxy", 0, text.index("uv sync")
-                                ),
-                                text.index("uv sync"),
-                            )
-                        if label == "rust-cargo":
-                            self.assertLess(
-                                text.index("ARG https_proxy"),
-                                text.index("cargo fetch --locked"),
-                            )
+                text = (root / "Dockerfile").read_text()
+                with self.subTest(source=label, file="Dockerfile"):
+                    self.assertNotRegex(text, r"(?i)_proxy=")
+                    for stage in stages(text):
+                        runs = [
+                            i for i, line in enumerate(stage) if line.startswith("RUN")
+                        ]
+                        if not runs:
+                            self.assertNotIn("ARG http_proxy", stage, stage[0])
+                            continue
+                        for declaration in declarations:
+                            self.assertIn(declaration, stage, stage[0])
+                            self.assertLess(stage.index(declaration), runs[0], stage[0])
+                    if label == "python-uv":
+                        self.assertLess(
+                            text.rindex("ARG https_proxy", 0, text.index("uv sync")),
+                            text.index("uv sync"),
+                        )
+                    if label == "rust-cargo":
+                        self.assertLess(
+                            text.index("ARG https_proxy"),
+                            text.index("cargo fetch --locked"),
+                        )
 
     def test_bootstrap_works_without_existing_ca_tools_or_bundle(self):
         # Execute the actual rendered bootstrap in a fake root. The fake apt

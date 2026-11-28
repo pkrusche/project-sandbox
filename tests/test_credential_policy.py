@@ -37,14 +37,14 @@ class CredentialPolicyTests(TestCase):
         )
 
     def test_unknown_modes_fail_closed(self) -> None:
-        for mode in ("unknown", "unknown-headless", "claude-devcontainer"):
+        for mode in ("unknown", "unknown-headless", "unknown-profile"):
             with self.subTest(mode=mode):
                 self.assertEqual(allowed_credential_agents(mode), frozenset())
 
     def test_filter_credential_dirs_drops_unselected_and_profile_entries(self) -> None:
         staged = {
             "claude": Path("/staged/claude"),
-            "claude-devcontainer": Path("/staged/claude-devcontainer"),
+            "unknown-profile": Path("/staged/unknown-profile"),
             "codex": Path("/staged/codex"),
         }
         self.assertEqual(

@@ -253,11 +253,7 @@ class SessionInputLifecycleTests(TestCase):
                 self.assertNotIn(b"first-key", path.read_bytes())
                 self.assertNotIn(b"first prompt", path.read_bytes())
 
-    def test_failed_launch_cleans_private_inputs_and_preserves_devcontainer_credentials(
-        self,
-    ):
-        persistent = self.sync(self.project / ".project-sandbox", home=self.home)
-        original = (persistent["claude"] / ".credentials.json").read_bytes()
+    def test_failed_launch_cleans_private_inputs(self):
         seen = []
 
         def fail(argv, **kwargs):
@@ -267,9 +263,6 @@ class SessionInputLifecycleTests(TestCase):
         with patch.object(cli.session, "run", side_effect=fail):
             with self.assertRaises(KeyboardInterrupt):
                 self.launch("claude", "private prompt", "--no-forward-credentials")
-        self.assertEqual(
-            (persistent["claude"] / ".credentials.json").read_bytes(), original
-        )
         self.assertFalse(seen[0].exists())
 
     def test_dry_run_does_not_allocate_private_inputs(self):
