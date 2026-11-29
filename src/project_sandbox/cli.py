@@ -718,14 +718,24 @@ def _main_scoped(
         args.image_tag = _default_image_tag(project)
     if args.image_tag.rsplit("/", 1)[-1].split(":", 1)[0] == "project-sandbox-session":
         raise SystemExit("The project-sandbox-session image repository is reserved")
+    _, planned_workspace = (
+        _plan_worktree(args, project) if run_agent else (None, project)
+    )
+    # Check user mounts before inspecting sidecar state or creating a worktree.
+    # Auto selection is checked again against the runtime actually used.
+    _validate_user_mounts(args, project, planned_workspace, runtime_name=args.runtime)
+    if args.docker_context and not is_chroot:
+        requested_context = _resolve_required_path(
+            args.docker_context, what="--docker-context"
+        )
+        implicit_mounts.validate_sources(
+            project, workspace=planned_workspace, build_context=requested_context
+        )
     # --egress sidecar: the global policy, checked to lie outside every mount
     # before any worktree exists. The sandbox is then planned exactly like
     # firewall mode with --internet-proxy at the sidecar's published endpoint.
     egress: egress_policy.PolicyFile | None = None
     if sidecar:
-        _, planned_workspace = (
-            _plan_worktree(args, project) if run_agent else (None, project)
-        )
         egress = _egress_sidecar_policy(
             args, project=project, workspace=planned_workspace, run_agent=run_agent
         )
@@ -830,8 +840,12 @@ def _main_scoped(
             runtime_context=runtime.context,
             container_name=session_container_name,
         )
-    if runtime is not None and runtime.context is not None:
-        container_cli.verify_colima_profile(runtime)
+    if runtime is not None:
+        _validate_user_mounts(
+            args, project, planned_workspace, runtime_name=runtime.name
+        )
+        if runtime.context is not None:
+            container_cli.verify_colima_profile(runtime)
     if args.cpus is None:
         args.cpus = _default_cpus(runtime)
     if args.vcs_access != "full":
@@ -954,7 +968,6 @@ def _main_scoped(
     # branch/worktree. _resolve_build_source also writes the synthesised
     # python-uv/rust-cargo Dockerfile, but only into .project-sandbox
     # (project-level, not the worktree).
-    implicit_mounts.validate_sources(project, extra_mounts=args.extra_mounts)
     # Acquire before even synthesized Dockerfiles are written; release after
     # image selection, before staging the session's independent private inputs.
     context_resources = resources.enter_context(
@@ -3895,6 +3908,26 @@ def _vcs_layout_for_session(
     )
 
 
+def _validate_user_mounts(
+    args, project: Path, workspace: Path, *, runtime_name: str
+) -> list[str]:
+    if runtime_name == "auto" and getattr(args, "dry_run", False):
+        runtime_name = container_cli.select_runtime("auto", dry_run=True).name
+    try:
+        return implicit_mounts.validate_user_mounts(
+            project,
+            workspace,
+            args.extra_mounts,
+            csv_paths=runtime_name != container_cli.APPLE_CONTAINER.name,
+            mask_cargo=getattr(args, "rust_cargo", False),
+            mask_node_modules=getattr(args, "node_npm", False),
+        )
+    except (OSError, ValueError, egress_policy.EgressPolicyError) as exc:
+        raise SystemExit(
+            f"Invalid --mount for --runtime {runtime_name}: {exc}"
+        ) from exc
+
+
 def _build_session_command(
     args,
     *,
@@ -3927,19 +3960,21 @@ def _build_session_command(
     sandbox_firewall: bool | None = None,
 ) -> tuple[list[str], Path | None, bool, list[str] | None]:
     inputs_dir = inputs_dir or context_dir
-    try:
-        implicit_mounts.validate_sources(
-            project,
-            workspace=workspace,
-            extra_mounts=args.extra_mounts,
-            sources=[*credential_dirs.values(), claude_cfg.parent, codex_cfg.parent],
-        )
-    except (OSError, ValueError) as exc:
-        raise SystemExit(
-            f"Invalid --mount for --runtime {runtime.name}: {exc}"
-        ) from exc
-    # Agent availability is validated up front in main() via _ensure_agent_available.
-    extra_mounts = list(args.extra_mounts)
+    extra_mounts = _validate_user_mounts(
+        args, project, workspace, runtime_name=runtime.name
+    )
+    implicit_mounts.validate_sources(
+        project,
+        workspace=workspace,
+        sources=[
+            path
+            for path in (*credential_dirs.values(), claude_cfg.parent, codex_cfg.parent)
+            if not (
+                inputs_dir.parent == session_inputs.storage_root()
+                and path.resolve().is_relative_to(inputs_dir.resolve())
+            )
+        ],
+    )
     if egress_mount is not None:
         # --egress sidecar: this session's public CA certificates, read-only.
         extra_mounts.append(egress_mount)
@@ -3962,6 +3997,11 @@ def _build_session_command(
                         "Hidden VCS access requires session-owned mask sources"
                     )
                 vcs_mask_dir = Path("/tmp/project-sandbox-vcs-preview")
+            implicit_mounts.validate_sources(
+                project,
+                workspace=workspace,
+                sources=[m.source for m in vcs_layout.mounts],
+            )
             extra_mounts.extend(
                 container_cli._mount_arg(m)
                 for m in vcs_access.mounts(vcs_layout, vcs_mode, vcs_mask_dir)
@@ -3998,6 +4038,9 @@ def _build_session_command(
             metadata_mounts = [f"type=bind,source={vcs_dir},target={vcs_dir}"]
         if any(_mount_touches_path(m, vcs_dir) for m in extra_mounts):
             raise SystemExit(conflict_msg)
+        implicit_mounts.validate_sources(
+            project, workspace=workspace, extra_mounts=metadata_mounts
+        )
         extra_mounts.extend(metadata_mounts)
     extra_env: list[str] = []
     if vcs_mode == "read-only":
@@ -4128,12 +4171,6 @@ def _build_session_command(
                 f"PROJECT_SANDBOX_PROMPT_FILE={PROMPT_MOUNT_TARGET}/prompt.txt"
             )
 
-    implicit_mounts.validate_sources(
-        project,
-        workspace=workspace,
-        extra_mounts=extra_mounts,
-        owned_session=inputs_dir,
-    )
     if not unsupervised:
         shell_dir, claude_projects = ensure_history_paths(
             project, create=create_prompt_files
@@ -4204,6 +4241,7 @@ def _build_session_command(
             memory=args.memory,
             cpus=args.cpus,
             extra_mounts=extra_mounts,
+            resolve_extra_mount_sources=False,
             agent=run_mode_agent,
             firewall_enabled=not args.no_firewall,
             # A Colima sidecar sandbox without its firewall gets no network
@@ -4235,6 +4273,7 @@ def _build_session_command(
             pi_credentials_dir=runtime_credential_dirs.get("pi"),
             pi_cfg=pi_cfg,
             extra_mounts=extra_mounts,
+            resolve_extra_mount_sources=False,
             forward_credentials=forward_credentials,
             agent=run_mode_agent,
         )

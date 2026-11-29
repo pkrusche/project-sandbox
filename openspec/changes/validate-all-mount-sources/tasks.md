@@ -1,3 +1,3 @@
-- [ ] 1. Extend CLI validation to protect the launcher state root and `egress.toml` across egress modes. Check protected targets and reject workspace sources that resolve outside the workspace.
-- [ ] 2. Render the checked paths for binds with runtime-specific options, preserving supported options. Reject control characters and comma paths on runtimes without verified support.
-- [ ] 3. Test ancestors, descendants, symlink escapes, protected targets, valid ordinary workspace submounts, dry-run rejection, and CSV/fail-closed encoding. Document rejected forms.
+- [x] 1. Extend CLI validation to protect the launcher state root and `egress.toml` across egress modes. Check protected targets and reject workspace sources that resolve outside the workspace.
+- [x] 2. Render the checked paths for binds with runtime-specific options, preserving supported options. Reject control characters and comma paths on runtimes without verified support.
+- [x] 3. Test ancestors, descendants, symlink escapes, protected targets, valid ordinary workspace submounts, dry-run rejection, and CSV/fail-closed encoding. Document rejected forms.

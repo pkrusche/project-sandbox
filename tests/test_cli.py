@@ -1234,7 +1234,8 @@ class CliTests(TestCase):
             return 0
 
         with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp)
+            project = Path(tmp) / "project"
+            project.mkdir()
             (project / "README.md").write_text("# demo\n", encoding="utf-8")
             paths = _agent_paths(project / "home")
             paths["pi"].mkdir(parents=True)
@@ -1259,7 +1260,7 @@ class CliTests(TestCase):
                 ),
                 patch.object(cli.container_cli, "image_exists", return_value=True),
                 patch.object(cli.session, "run", side_effect=fake_run) as run_session,
-                patch.dict(os.environ, {"XDG_STATE_HOME": str(project / "state")}),
+                patch.dict(os.environ, {"XDG_STATE_HOME": str(Path(tmp) / "state")}),
                 contextlib.redirect_stdout(out),
             ):
                 rc = cli.main(
@@ -1579,18 +1580,12 @@ class CliTests(TestCase):
         self.assertIn("target=/project-sandbox-prompt,readonly", out)
         self.assertNotIn("PROJECT_SANDBOX_PROMPT=echo ok", out)
 
-    def test_dry_run_masks_workspace_project_sandbox_after_user_mounts(self) -> None:
-        out = self._headless_dry_run(
-            "--mount",
-            "type=bind,source=/tmp/custom,target=/workspace/.project-sandbox",
-        )
-
-        custom = f"type=bind,source={Path('/tmp/custom').resolve()},target=/workspace/.project-sandbox"
-        mask = "target=/workspace/.project-sandbox,readonly"
-        self.assertIn("Would mask workspace sandbox files with:", out)
-        self.assertIn(custom, out)
-        self.assertIn(mask, out)
-        self.assertLess(out.index(custom), out.index(mask))
+    def test_dry_run_rejects_a_user_mount_covering_the_workspace_mask(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "protected container target"):
+            self._headless_dry_run(
+                "--mount",
+                "type=bind,source=/tmp/custom,target=/workspace/.project-sandbox",
+            )
 
     def test_dry_run_omits_devcontainer_mount_when_present(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

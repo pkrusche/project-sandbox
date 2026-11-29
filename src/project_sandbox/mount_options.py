@@ -9,6 +9,7 @@ must call bind_source() and fail closed when their exposure is not understood.
 import csv
 import io
 import re
+import unicodedata
 from pathlib import Path
 
 _ALIASES = {"src": "source", "dst": "target", "destination": "target", "ro": "readonly"}
@@ -26,6 +27,8 @@ _CSV_RECORD = re.compile(rf"{_CSV_FIELD}(?:,{_CSV_FIELD})*")
 
 
 def parse(value: str) -> dict[str, str]:
+    if any(unicodedata.category(c) == "Cc" for c in value):
+        raise ValueError("Control characters are unsupported in --mount")
     value = value.strip()
     if not value or "\0" in value or not _CSV_RECORD.fullmatch(value):
         raise ValueError("Invalid CSV quoting in --mount")
@@ -70,13 +73,17 @@ def simple_bind(fields: dict[str, str]) -> bool:
 
 
 def validate_target(target: str) -> None:
-    path = Path(target)
-    if not path.is_absolute() or ".." in path.parts:
+    path = Path("/" + target.lstrip("/"))
+    if not target.startswith("/") or ".." in path.parts:
         raise ValueError(f"Bind mount target must be an absolute jail path: {target}")
 
 
 def bind_source(value: str) -> Path:
     """Return the lexical source, rejecting indirect or ambiguous host exposure."""
+    return Path(bind_fields(value)["source"]).absolute()
+
+
+def bind_fields(value: str) -> dict[str, str]:
     fields = parse(value)
     if not simple_bind(fields):
         if fields.get("type") != "bind":
@@ -93,7 +100,7 @@ def bind_source(value: str) -> Path:
     if not fields.get("source") or not fields.get("target"):
         raise ValueError("Isolation requires both --mount source and target")
     validate_target(fields["target"])
-    return Path(fields["source"]).absolute()
+    return fields
 
 
 def encode(fields: list[str]) -> str:

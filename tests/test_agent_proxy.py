@@ -503,7 +503,8 @@ class AgentProxyTests(unittest.TestCase):
     ) -> None:
         for headless in (False, True):
             with self.subTest(headless=headless), TemporaryDirectory() as tmp:
-                project = Path(tmp)
+                project = Path(tmp) / "project"
+                project.mkdir()
                 captured: dict[str, object] = {}
                 output = io.StringIO()
 

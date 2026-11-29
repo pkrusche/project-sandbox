@@ -291,25 +291,26 @@ def require_rootless_podman() -> None:
     )
 
 
-def parse_mount(value: str) -> MountSpec:
+def parse_mount(value: str, *, resolve_source: bool = True) -> MountSpec:
     try:
         fields = mount_options.parse(value)
         source, target = fields.get("source"), fields.get("target")
         if target is not None:
             mount_options.validate_target(target)
+        path = Path(source) if source else Path(".")
+        if source and resolve_source:
+            path = path.resolve(strict=False)
         if not mount_options.simple_bind(fields):
             # Runtime-specific options are retained verbatim. Security checks
             # independently require a bounded bind source, even for raw mounts.
             return MountSpec(
-                Path(source).resolve(strict=False) if source else Path("."),
+                path,
                 target or "",
                 readonly=fields.get("readonly") == "true",
                 raw=value,
             )
         assert source is not None and target is not None
-        return MountSpec(
-            Path(source).resolve(strict=False), target, fields.get("readonly") == "true"
-        )
+        return MountSpec(path, target, fields.get("readonly") == "true")
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -327,6 +328,7 @@ def build_mount_specs(
     copilot_credentials_dir: Path | None = None,
     copilot_cfg: Path | None = None,
     extra_mounts: Sequence[str] = (),
+    resolve_extra_mount_sources: bool = True,
     forward_credentials: bool = True,
     agent: str,
 ) -> list[MountSpec]:
@@ -403,7 +405,10 @@ def build_mount_specs(
                     True,
                 )
             )
-    mounts.extend(parse_mount(item) for item in extra_mounts)
+    mounts.extend(
+        parse_mount(item, resolve_source=resolve_extra_mount_sources)
+        for item in extra_mounts
+    )
     return mounts
 
 
@@ -514,6 +519,7 @@ def build_run_argv(
     shm_size: str | None = None,
     node_modules_tmpfs: bool = False,
     firewall_capabilities: bool = True,
+    resolve_extra_mount_sources: bool = True,
 ) -> list[str]:
     """``docker run`` (or equivalent) argv for a sandbox.
 
@@ -573,6 +579,7 @@ def build_run_argv(
         copilot_credentials_dir=copilot_credentials_dir,
         copilot_cfg=copilot_cfg,
         extra_mounts=extra_mounts,
+        resolve_extra_mount_sources=resolve_extra_mount_sources,
         forward_credentials=forward_credentials,
         agent=agent,
     )

@@ -282,6 +282,12 @@ class ImplicitMountTests(TestCase):
 
             def run(command, *, created=created, failure=failure, **kwargs):
                 if command[:2] == ["docker", "run"]:
+                    self.assertFalse(
+                        any(
+                            "target=/project-sandbox-firewall" in part
+                            for part in command
+                        )
+                    )
                     mask = next(
                         container_cli.parse_mount(command[i + 1]).source
                         for i, arg in enumerate(command)
@@ -325,3 +331,88 @@ class ImplicitMountTests(TestCase):
                     self.assertEqual(cli.main(argv), 0)
             self.assertEqual(len(created), 1)
             self.assertFalse(created[0].exists())
+
+    def test_user_binds_use_the_validated_paths_and_preserve_options(self):
+        directory = self.project / "safe,logs"
+        directory.mkdir()
+        (self.project / "alias").symlink_to(directory)
+        value = (
+            f"type=bind,src={self.project / 'alias'},destination=/workspace/data,"
+            "readonly,bind-propagation=rprivate"
+        )
+        for runtime in (container_cli.DOCKER, container_cli.PODMAN):
+            with self.subTest(runtime=runtime.name):
+                argv = self.command(runtime=runtime, create=False, extra_mounts=[value])
+                self.assertIn(
+                    f'type=bind,"source={directory}",target=/workspace/data,readonly,bind-propagation=rprivate',
+                    argv,
+                )
+        with self.assertRaisesRegex(SystemExit, "cannot safely encode commas"):
+            self.command(
+                runtime=container_cli.APPLE_CONTAINER,
+                create=False,
+                extra_mounts=[value],
+            )
+
+    def test_user_binds_cannot_cover_startup_or_follow_workspace_symlinks(self):
+        (self.project / "external").symlink_to(self.outside)
+        with self.assertRaisesRegex(SystemExit, "escapes the workspace"):
+            self.command(
+                create=False,
+                extra_mounts=[f"source={self.project / 'external'},target=/data"],
+            )
+        for target in (
+            "/",
+            "//workspace",
+            "/workspace/.project-sandbox/cfg",
+            "/usr/local",
+            "/usr/local/bin/project-sandbox-entrypoint",
+            "/usr/bin/ipset",
+            "/project-sandbox-firewall/policy.json",
+            "/project-sandbox-config/claude",
+        ):
+            with (
+                self.subTest(target=target),
+                self.assertRaisesRegex(SystemExit, "protected container target"),
+            ):
+                self.command(
+                    create=False,
+                    extra_mounts=[f"source={self.outside},target={target}"],
+                )
+        with self.assertRaisesRegex(SystemExit, "Control characters"):
+            self.command(
+                create=False,
+                extra_mounts=[f"source={self.outside},target=/work\tspace"],
+            )
+
+    def test_firewall_dry_run_refuses_state_and_policy_exposure(self):
+        state = self.project.parent / "state"
+        config = self.project.parent / "config"
+        policy = config / "project-sandbox/egress.toml"
+        (self.project.parent / "alias").symlink_to(policy)
+        for source in (
+            state,
+            state / "project-sandbox/egress/docker",
+            policy,
+            self.project.parent / "alias",
+        ):
+            with (
+                self.subTest(source=source),
+                patch.dict(
+                    os.environ,
+                    {"XDG_STATE_HOME": str(state), "XDG_CONFIG_HOME": str(config)},
+                ),
+                self.assertRaises(SystemExit),
+            ):
+                cli.main(
+                    [
+                        "--dry-run",
+                        "--no-firewall",
+                        "--mount",
+                        f"source={source},target=/data,readonly",
+                        str(self.project),
+                        "debian",
+                    ]
+                )
+        self.assertFalse(state.exists())
+        self.assertFalse(config.exists())

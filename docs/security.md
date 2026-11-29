@@ -275,6 +275,23 @@ The current `full` default and host-side capture workflow remain in place;
 stronger capture isolation is discussed in the
 [VCS roadmap](../ROADMAP.md#vcs-defaults-and-isolated-host-capture).
 
+## Explicit bind mounts
+
+The launcher rejects binds that expose the private launcher state directory or
+`egress.toml` in either egress mode. That includes aliases, ancestors, and
+individual files in the private state tree. A bind whose source is inside
+the workspace must resolve inside the workspace.
+
+User targets cannot cover `/workspace` itself, the managed
+`/workspace/.project-sandbox` mask, or privileged startup paths such as
+`/project-sandbox-firewall`, the initializer, and the system tools it runs.
+Ordinary submounts in the workspace are supported in full VCS mode.
+[Restricted VCS access](vcs-access.md) has additional workspace and metadata
+checks. Docker and Podman accept comma-containing paths using quoted CSV
+fields. Apple `container` rejects comma and quote characters in bind paths.
+Control characters are rejected on every runtime. Dry-run applies the same
+checks before sidecar inspection or generation.
+
 ## Network Firewall
 
 Firewall initialization is a one-time operation per container. The root-owned
