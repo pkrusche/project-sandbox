@@ -70,23 +70,23 @@ RUN set -euxo pipefail; \
 # Global npm tooling is pinned to exact versions (never a floating tag) so a
 # compromised or broken upstream release cannot silently land in an image that
 # later receives workspace and agent credentials. Bump these deliberately.
-RUN npm install -g @fission-ai/openspec@2.0.0
+RUN npm install -g @fission-ai/openspec@2.2.0
 
 {% if install_claude %}
-RUN npm install -g @anthropic-ai/claude-code@2.1.326
+RUN npm install -g @anthropic-ai/claude-code@2.1.332
 {% endif %}
 {% if install_codex %}
-RUN npm install -g @openai/codex@0.169.0
+RUN npm install -g @openai/codex@0.172.0
 {% endif %}
 {% if install_opencode %}
-RUN npm install -g opencode-ai@1.19.5
-RUN npm install -g @ai-sdk/openai@4.0.118
+RUN npm install -g opencode-ai@1.19.6
+RUN npm install -g @ai-sdk/openai@4.0.125
 {% endif %}
 {% if install_pi %}
-RUN npm install -g @earendil-works/pi-coding-agent@1.5.2
+RUN npm install -g @earendil-works/pi-coding-agent@1.7.0
 {% endif %}
 {% if install_copilot %}
-RUN npm install -g @github/copilot@1.0.112
+RUN npm install -g @github/copilot@1.0.117
 {% endif %}
 
 {% if source_after_dependencies -%}

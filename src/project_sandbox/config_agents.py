@@ -88,7 +88,7 @@ DEFAULT_OLLAMA_MODELS: tuple[str, ...] = (
 )
 
 # Keep in sync with the pi-coding-agent npm pin in templates/Dockerfile.j2.
-_PI_NPM_VERSION_PIN = "1.5.2"
+_PI_NPM_VERSION_PIN = "1.7.0"
 
 # Gateway model IDs are client-facing aliases, so limits are matched by model
 # family. Values follow pi's built-in catalog (models.dev) for the native

@@ -12,14 +12,14 @@ requires-python = ">=3.11"
 dependencies = [
     "cryptography==50.0.2",
     "jinja2==3.1.6",
-    "tomlkit==0.15.2",
+    "tomlkit==0.15.3",
 ]
 
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
-    "ruff==0.17.5",
-    "ty==0.0.104",
+    "ruff==0.17.6",
+    "ty==0.0.112",
     "pytest-xdist>=3.8.0",
 ]
 
