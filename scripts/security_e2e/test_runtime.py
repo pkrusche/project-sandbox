@@ -350,3 +350,72 @@ def test_installed_tool_dependency_inventory(sandbox):
     pytest.xfail(
         "TODO: generated global npm tool installs have no reviewed transitive lock; inventories retained, cache repeat is not reproducibility proof"
     )
+
+
+# Shared by both ignore files; the negation makes staging copy everything, so
+# the builder must apply the scoped patterns itself.
+IGNORE_RULES = "secret.txt\n**/*.key\n!keep.key\n**.log\nbuild/\n"
+
+
+def test_flavor_build_applies_project_ignore_rules(sandbox):
+    project = sandbox.project()
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "ignore-probe"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.10"\ndependencies = []\n'
+    )
+    # Keep the repository's relative uv cache-dir out of the build context.
+    cache = sandbox.directory / "uv-cache"
+    run(
+        [
+            "uv",
+            "lock",
+            "--offline",
+            "--no-config",
+            "--cache-dir",
+            str(cache),
+            "--directory",
+            str(project),
+        ]
+    )
+    for name in (
+        "keep.txt",
+        "secret.txt",
+        "nested/secret.txt",
+        "nested/a.key",
+        "keep.key",
+        "deep/er/run.log",
+        "build/out.bin",
+        "docker-only.txt",
+        "podman-only.txt",
+    ):
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name)
+    (project / ".dockerignore").write_text(IGNORE_RULES + "docker-only.txt\n")
+    (project / ".containerignore").write_text(IGNORE_RULES + "podman-only.txt\n")
+    sandbox.session(project, build=True, extra=["--python-uv"], base=None)
+    listing = run(
+        [
+            sandbox.runtime.binary,
+            "run",
+            "--rm",
+            "--entrypoint",
+            "find",
+            sandbox.image,
+            "/workspace",
+            "-type",
+            "f",
+        ]
+    ).stdout
+    present = {
+        line.removeprefix("/workspace/") for line in listing.split() if line.strip()
+    }
+    (sandbox.directory / "image-workspace.txt").write_text(listing)
+    # Podman reads .containerignore first; Docker only reads .dockerignore.
+    podman = sandbox.runtime.name == "podman"
+    expected = {"keep.txt", "keep.key", "nested/secret.txt"}
+    expected.add("docker-only.txt" if podman else "podman-only.txt")
+    excluded = {"secret.txt", "nested/a.key", "deep/er/run.log", "build/out.bin"}
+    excluded.add("podman-only.txt" if podman else "docker-only.txt")
+    assert expected <= present, (expected - present, present)
+    assert not excluded & present, (excluded & present, present)
