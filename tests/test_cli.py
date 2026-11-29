@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import ClassVar, cast
 from unittest import TestCase
 from unittest.mock import MagicMock, Mock, patch
 
@@ -4488,9 +4488,9 @@ class BuildCacheReuseTests(TestCase):
             self._run(
                 project, image_exists=False, extra_args=["--python-uv"], base_image=None
             )
-            built_labels = cli.container_cli.image_identity.call_args.kwargs[
-                "required_labels"
-            ]
+            # conftest replaces image_identity with a Mock for this module.
+            identity = cast(Mock, cli.container_cli.image_identity)
+            built_labels = identity.call_args.kwargs["required_labels"]
             with patch.object(cli.flavor_context, "stage") as stage:
                 rc, _, build = self._run(
                     project,
@@ -4502,7 +4502,7 @@ class BuildCacheReuseTests(TestCase):
             build.assert_not_called()
             stage.assert_not_called()
             self.assertEqual(
-                cli.container_cli.image_identity.call_args.kwargs["required_labels"],
+                identity.call_args.kwargs["required_labels"],
                 built_labels,
             )
 
