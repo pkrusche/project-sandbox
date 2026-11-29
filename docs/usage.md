@@ -593,19 +593,19 @@ The usual image source, runtime, cache, `--force-build`, and resource options
 apply. `--dry-run --build-only` previews the build without writing files.
 
 For a later Pi session using host Ollama, add `--pi-ollama` to the build-only
-command. This installs Pi even without host Pi configuration and includes its
-Ollama configuration and port-scoped firewall rules. Building does not contact
-Ollama or start session forwarders. For example:
+command. This installs Pi even without host Pi configuration and prepares its
+Ollama configuration. The session sets up its firewall rules and forwarding
+when it starts. For example:
 
 ```bash
 project-sandbox --build-only --pi-ollama --no-forward-credentials /path/to/project python:3.12-slim
 project-sandbox --agent pi --pi-ollama --no-build --no-forward-credentials /path/to/project python:3.12-slim
 ```
 
-Use matching runtime and firewall/proxy options for both commands. Rebuild an
-image previously created without Ollama support: `--no-build` cannot change the
-firewall baked into that image. `--ollama-model` can select the models used by
-the later session.
+Use matching image inputs for both commands. You can change runtime firewall
+rules, destination ports, and `--ollama-model` when launching with
+`--no-build`. A proxy change that requires a different baked CA requires a
+rebuild.
 
 ## VCS access
 

@@ -1,9 +1,11 @@
+import ipaddress
+import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import generated_files, templating
+from . import firewall_init, generated_files, mount_options, templating
 from .proxy_endpoint import ProxyEndpoint
 
 # Strict hostname: dot-separated labels of letters/digits/hyphens (no leading or
@@ -145,3 +147,88 @@ def render(
         mode=0o755,
     )
     return out
+
+
+ANTHROPIC_HOSTS = (
+    "api.anthropic.com",
+    "claude.ai",
+    "code.claude.com",
+    "platform.claude.com",
+)
+
+OPENAI_HOSTS = (
+    "api.openai.com",
+    "auth.openai.com",
+    "chatgpt.com",
+)
+
+GITHUB_HOSTS = (
+    "github.com",
+    "api.github.com",
+    "uploads.github.com",
+    "codeload.github.com",
+    "lfs.github.com",
+    "ghcr.io",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "github-cloud.githubusercontent.com",
+    "api.githubcopilot.com",
+    "api.individual.githubcopilot.com",
+    "api.business.githubcopilot.com",
+    "api.enterprise.githubcopilot.com",
+    "copilot-proxy.githubusercontent.com",
+    "origin-tracker.githubusercontent.com",
+    "copilot-telemetry.githubusercontent.com",
+    "collector.github.com",
+    "default.exp-tas.com",
+)
+
+
+POLICY_LABEL = "org.project-sandbox.firewall-policy"
+POLICY_TARGET = str(firewall_init.POLICY_PATH.parent)
+
+
+def parse_public_destination(value: str) -> firewall_init.Destination:
+    host, separator, port = value.rpartition(":")
+    if not separator or not port.isascii() or not port.isdecimal() or len(port) > 5:
+        raise ValueError(f"Invalid --allow-destination {value!r}: expected HOST:PORT")
+    if host.startswith("[") and host.endswith("]") and ":" in host:
+        host = host[1:-1]
+    elif ":" in host:
+        raise ValueError("IPv6 addresses in --allow-destination must be bracketed")
+    destination = firewall_init.Destination(host, int(port))
+    try:
+        address = ipaddress.ip_address(destination.hostname)
+    except ValueError:
+        return destination
+    if firewall_init.public_address(address) is None:
+        raise ValueError("--allow-destination requires a public address")
+    return destination
+
+
+def render_helper(context_dir: Path) -> Path:
+    path = context_dir / "init-firewall.sh"
+    generated_files.write_bytes(
+        path, Path(firewall_init.__file__).read_bytes(), mode=0o755
+    )
+    return path
+
+
+def session_mount(inputs_dir: Path, policy: firewall_init.Policy | None = None) -> str:
+    directory = inputs_dir / "firewall"
+    if policy is not None:
+        directory.mkdir(mode=0o700)
+        generated_files.write_text(
+            directory / firewall_init.POLICY_PATH.name,
+            json.dumps(asdict(policy)) + "\n",
+            mode=0o600,
+        )
+    # Apple container supports only directory bind mounts.
+    return mount_options.encode(
+        [
+            "type=bind",
+            f"source={directory}",
+            f"target={POLICY_TARGET}",
+            "readonly",
+        ]
+    )

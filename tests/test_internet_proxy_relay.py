@@ -3,14 +3,15 @@
 import contextlib
 import errno
 import io
+import json
 import socket
 import tempfile
 import threading
-from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
 from proxy_test_support import FakeProxy, exchange, mock_container_runtime
+from runtime_inputs import mounted_source
 
 from project_sandbox import (
     build_proxy_forwarder,
@@ -144,6 +145,10 @@ class CliRelayTests(TestCase):
         self.addCleanup(upstream.close)
 
         def run(cmd, env=None, **_kwargs):
+            if cmd[1] != "run":
+                return 0
+            path = mounted_source(cmd, "/project-sandbox-firewall") / "policy.json"
+            observed["firewall"] = json.loads(path.read_text())["endpoints"]
             observed["env"] = dict(env or {})
             url = observed["env"].get("HTTP_PROXY", "")
             observed["url"] = url
@@ -190,10 +195,6 @@ class CliRelayTests(TestCase):
                             "debian:bookworm",
                         ]
                     )
-            root = Path(tmp)
-            observed["firewall"] = (
-                root / ".project-sandbox/init-firewall.sh"
-            ).read_text()
         if failure is None:
             self.assertEqual(rc, 0)
         observed["output"] = out.getvalue()
@@ -218,8 +219,10 @@ class CliRelayTests(TestCase):
         observed = self.run_session(container_cli.APPLE_CONTAINER)
         self.assertEqual(observed["url"], f"http://host.docker.internal:{port}")
         self.assertTrue(observed["listening"])
-        self.assertIn(f"--dport {port} ", observed["firewall"])
-        self.assertNotIn("corp.proxy.example", observed["firewall"])
+        (endpoint,) = observed["firewall"]
+        self.assertEqual(
+            (endpoint["hostname"], endpoint["port"]), ("host.docker.internal", port)
+        )
         self.assertIn("container system dns create", observed["output"])
         # The relay stops with the session.
         with self.assertRaises(OSError):
@@ -231,5 +234,8 @@ class CliRelayTests(TestCase):
         observed = self.run_session(container_cli.DOCKER)
         self.assertEqual(observed["url"], "http://corp.proxy.example:3128")
         self.assertNotIn("port", observed)
-        self.assertIn("corp.proxy.example", observed["firewall"])
+        (endpoint,) = observed["firewall"]
+        self.assertEqual(
+            (endpoint["hostname"], endpoint["port"]), ("corp.proxy.example", 3128)
+        )
         self.assertNotIn("container system dns create", observed["output"])

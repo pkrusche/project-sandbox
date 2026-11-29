@@ -34,21 +34,26 @@ fi
 # rule either way before the session command starts.
 if true; then
 {%- else -%}
-if [ "${PROJECT_SANDBOX_NO_FIREWALL:-0}" != "1" ]; then
+if [ "${PROJECT_SANDBOX_NO_FIREWALL:-0}" != "1" ]{% if mounted_firewall %} || [ -e /project-sandbox-firewall ]{% endif %}; then
 {%- endif %}
   if [ "${PROJECT_SANDBOX_QUIET:-0}" = "1" ]; then
+{% if mounted_firewall -%}
+    # Keep DNS exclusions and errors in the session log.
+    sudo -n /usr/local/bin/project-sandbox-init-firewall --quiet
+{% else -%}
     # Suppress the firewall banner, but capture output so a failure is still
     # visible (then abort, since the firewall is the sandbox boundary).
     if ! fw_out="$(sudo -n /usr/local/bin/project-sandbox-init-firewall 2>&1)"; then
       printf '%s\n' "$fw_out" >&2
       exit 1
     fi
+{% endif -%}
   else
     sudo -n /usr/local/bin/project-sandbox-init-firewall
   fi
   export UV_OFFLINE=1
 fi
-{%- if egress_sidecar %}
+{% if egress_sidecar or mounted_firewall %}
 
 # --egress sidecar: when the sidecar intercepts TLS or an upstream CA is
 # configured, the firewall step added it to the system store; point clients

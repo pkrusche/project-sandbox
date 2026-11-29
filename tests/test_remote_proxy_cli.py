@@ -163,9 +163,7 @@ class RemoteProxyCliTests(unittest.TestCase):
         config = internet_proxy.parse("https://proxy.example")
         services = cli._local_services(config, proxy_port=None, pi_ollama_enabled=True)
         self.assertEqual([(s.label, s.port) for s in services], [("Ollama", 11434)])
-        destinations = cli._local_firewall_destinations(
-            config, proxy_port=None, pi_ollama_enabled=True
-        )
+        destinations = cli._local_firewall_destinations(config, pi_ollama_enabled=True)
         self.assertEqual(
             [(d.hostname, d.port) for d in destinations],
             [("proxy.example", 443), ("host.docker.internal", 11434)],

@@ -36,6 +36,7 @@ from . import (
     egress_policy,
     egress_sidecar,
     firewall,
+    firewall_init,
     generated_files,
     implicit_mounts,
     internet_proxy,
@@ -241,10 +242,27 @@ def build_parser() -> ArgumentParser:
         "--allow-github",
         action="store_true",
         help=(
-            "Allow GitHub and GitHub Copilot hosts at runtime. This includes "
-            "GitHub's published web/API/git IP ranges and DNS-pinned GitHub "
-            "Copilot endpoints. Implied by --agent copilot."
+            "Allow GitHub and GitHub Copilot hosts on public TCP 443. "
+            "Implied by --agent copilot."
         ),
+    )
+    p.add_argument(
+        "--allow-anthropic",
+        action="store_true",
+        help="Allow Anthropic hosts on public TCP 443. Implied by --agent claude.",
+    )
+    p.add_argument(
+        "--allow-openai",
+        action="store_true",
+        help="Allow OpenAI hosts on public TCP 443. Implied by --agent codex.",
+    )
+    p.add_argument(
+        "--allow-destination",
+        metavar="HOST:PORT",
+        action="append",
+        type=_parse_public_destination,
+        default=[],
+        help="Allow a public destination at the specified TCP port (repeatable).",
     )
     p.add_argument("--no-firewall", action="store_true")
     p.add_argument(
@@ -648,6 +666,10 @@ def _main_scoped(
     args = build_parser().parse_args(raw_argv)
 
     _validate_egress_args(args)
+    try:
+        firewall._validate_domains(args.extra_domain)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     sandbox_firewall = _sandbox_firewall(args)
     sidecar = args.egress == EGRESS_SIDECAR
     internet_proxy_config = _validate_internet_proxy_args(args)
@@ -994,7 +1016,6 @@ def _main_scoped(
     # Resolve the Copilot token after every other input is validated but before
     # any worktree, rendering, or image work, so a missing token fails cleanly.
     copilot_token = _resolve_copilot_token(args, run_agent, copilot_host)
-    allow_github = _allow_github(args, run_agent)
     _warn_byok_provider_allowlist(args, run_agent)
     _warn_pi_ollama_no_firewall(args, pi_ollama_enabled)
 
@@ -1109,6 +1130,7 @@ def _main_scoped(
             generated_files.remove(context_dir / name)
         for name in ("claude-devcontainer", "codex-devcontainer"):
             generated_files.remove(context_dir / name, recursive=True)
+        labels = {firewall.POLICY_LABEL: str(firewall_init.VERSION)}
         if not is_chroot:
             dockerfile.render(
                 context_dir,
@@ -1118,6 +1140,7 @@ def _main_scoped(
                 install_agents=available_agents,
                 ca_certificates=ca_certificates,
                 build_ca_certificates=build_ca_certificates,
+                labels=labels,
                 warn=print,
             )
         # Trim the whole-project build context only for the generated
@@ -1127,45 +1150,8 @@ def _main_scoped(
         if not is_chroot and _synthesises_dockerfile(args):
             dockerfile.render_dockerignore(context_dir, build_context=build_context)
         if not is_chroot:
-            dockerfile.render_entrypoint(
-                context_dir,
-                egress_sidecar=sidecar,
-                sandbox_firewall_switch=service_host is not None,
-            )
-            firewall.render(
-                context_dir,
-                extra_domains=args.extra_domain,
-                allow_github=allow_github,
-                pi_ollama=pi_ollama_enabled,
-                ollama_hostname=ollama_hostname,
-                # A remote gateway on Colima is reached through the forward
-                # proxy, never directly, so the firewall neither admits nor
-                # probes it.
-                agent_proxy_port=(
-                    None
-                    if service_host is not None
-                    and proxy_endpoint is not None
-                    and not proxy_endpoint.local
-                    else proxy_port
-                ),
-                agent_proxy_hostname=proxy_hostname,
-                agent_proxy_url=proxy_base_url,
-                policy=(
-                    firewall.INTERNET_PROXY
-                    if internet_proxy_config is not None
-                    else firewall.NORMAL
-                ),
-                local_destinations=_local_firewall_destinations(
-                    sandbox_proxy_config,
-                    proxy_port=proxy_port,
-                    proxy_url=args.agent_proxy,
-                    pi_ollama_enabled=pi_ollama_enabled,
-                    service_host=service_host,
-                ),
-                copilot_tenant_hosts=_copilot_tenant_hosts(run_agent, copilot_host),
-                egress_sidecar=sidecar,
-                sandbox_firewall_switch=service_host is not None,
-            )
+            dockerfile.render_entrypoint(context_dir, mounted_firewall=True)
+            firewall.render_helper(context_dir)
         else:
             chroot.render(context_dir)
 
@@ -1255,11 +1241,15 @@ def _main_scoped(
                 context_is_sandbox = build_context.resolve(
                     strict=False
                 ) == context_dir.resolve(strict=False)
-                current_image_id = (
-                    container_cli.image_identity(runtime, args.image_tag)
-                    if container_cli.image_exists(runtime, args.image_tag)
-                    else None
-                )
+                # A legacy or mismatched image is a cache miss for an ordinary build.
+                current_image_id = None
+                if container_cli.image_exists(runtime, args.image_tag):
+                    try:
+                        current_image_id = container_cli.image_identity(
+                            runtime, args.image_tag, required_labels=labels
+                        )
+                    except container_cli.IncompatibleImage:
+                        pass
                 cache_hit = (
                     current_image_id is not None
                     and not args.force_build
@@ -1304,7 +1294,7 @@ def _main_scoped(
                         invocation.result(rc)
                         return rc
                     current_image_id = container_cli.image_identity(
-                        runtime, args.image_tag
+                        runtime, args.image_tag, required_labels=labels
                     )
                     build_cache.write_state(
                         context_dir,
@@ -1322,7 +1312,9 @@ def _main_scoped(
                         f"--no-build was given but image {args.image_tag!r} does not exist; "
                         "drop --no-build so the image can be built."
                     )
-                current_image_id = container_cli.image_identity(runtime, args.image_tag)
+                current_image_id = container_cli.image_identity(
+                    runtime, args.image_tag, required_labels=labels
+                )
             if runtime.is_container and not args.build_only:
                 assert current_image_id is not None
                 image_reference = resources.enter_context(
@@ -1489,14 +1481,6 @@ def _main_scoped(
                 egress_state,
                 session_id=session_id,
                 on_cleanup_error=invocation.cleanup_failed,
-                firewall=(
-                    egress_sidecar.SandboxFirewall(
-                        enabled=bool(sandbox_firewall),
-                        ports=tuple(s.port for s in egress.services),
-                    )
-                    if private_sidecar
-                    else None
-                ),
             )
             egress_started_at = egress_sidecar.sidecar_clock(
                 runtime, egress_sidecar.default_runner
@@ -1519,6 +1503,36 @@ def _main_scoped(
         )
         stop_endpoint = session_stop.launch_endpoint(runtime)
         invocation.update(runtime_endpoint=stop_endpoint)
+        firewall_mount = None
+        if runtime.is_container and not args.no_firewall:
+            destinations = _local_firewall_destinations(
+                sandbox_proxy_config,
+                proxy_url=args.agent_proxy,
+                pi_ollama_enabled=pi_ollama_enabled,
+                service_host=service_host,
+                ollama_hostname=ollama_hostname,
+            )
+            firewall_mount = firewall.session_mount(
+                inputs_dir,
+                firewall_init.Policy(
+                    version=firewall_init.VERSION,
+                    mode="off" if sandbox_firewall is False else "on",
+                    sidecar=sidecar,
+                    public=()
+                    if sandbox_proxy_config
+                    else _public_firewall_destinations(args, run_agent, copilot_host),
+                    endpoints=tuple(
+                        firewall_init.Endpoint(
+                            d.hostname, d.port, d.label, d.scheme, d.path, d.local
+                        )
+                        for d in destinations
+                    ),
+                    service_ports=tuple(s.port for s in egress.services)
+                    if private_sidecar and egress is not None
+                    else (),
+                ),
+            )
+
         cmd, log_path, unsupervised, container_stop_argv = _build_session_command(
             args,
             project=project,
@@ -1554,6 +1568,7 @@ def _main_scoped(
             native_log=log_path,
             stop_endpoint=stop_endpoint,
             egress_mount=egress_mount,
+            firewall_mount=firewall_mount,
             sandbox_firewall=sandbox_firewall,
         )
         if runtime.context is not None:
@@ -2109,6 +2124,11 @@ def _validate_egress_args(args) -> None:
             "--egress sidecar does not support --runtime chroot; use a container "
             "runtime (apple-container, docker, or podman)"
         )
+    if args.allow_anthropic or args.allow_openai or args.allow_destination:
+        raise SystemExit(
+            "--egress sidecar does not take --allow-anthropic, --allow-openai, or "
+            "--allow-destination; configure the shared policy in egress.toml."
+        )
     if args.extra_domain:
         raise SystemExit(
             "--egress sidecar does not take --extra-domain: every sidecar sandbox "
@@ -2250,13 +2270,9 @@ def _egress_session_inputs(
     sidecar: egress_sidecar.Sidecar,
     *,
     session_id: str,
-    firewall: egress_sidecar.SandboxFirewall | None = None,
     on_cleanup_error: Callable[[str], None] | None = None,
 ) -> str:
-    """Write ``sessions/<sid>/sandbox/`` (removed when the stack closes).
-
-    ``firewall`` is the Colima sandbox firewall decision (design.md D5).
-    """
+    """Write ``sessions/<sid>/sandbox/`` (removed when the stack closes)."""
     sessions = sidecar.layout.sessions
     session_ca_module.remove_stale(sessions)
     directory = stack.enter_context(
@@ -2267,7 +2283,7 @@ def _egress_session_inputs(
         )
     )
     sandbox = egress_sidecar.write_sandbox_inputs(
-        directory, ca=sidecar.ca, upstream_ca=sidecar.upstream_ca, firewall=firewall
+        directory, ca=sidecar.ca, upstream_ca=sidecar.upstream_ca
     )
     return egress_sidecar.sandbox_mount(sandbox)
 
@@ -2325,6 +2341,11 @@ def _validate_internet_proxy_args(args) -> internet_proxy.InternetProxy | None:
         raise SystemExit(
             "--internet-proxy cannot be combined with --no-firewall: proxy "
             "environment variables are bypassable without firewall enforcement"
+        )
+    if args.allow_anthropic or args.allow_openai or args.allow_destination:
+        raise SystemExit(
+            "--internet-proxy does not take --allow-anthropic, --allow-openai, or "
+            "--allow-destination; configure destination policy in the proxy."
         )
     if args.extra_domain or args.allow_github:
         # Sidecar mode rejects --internet-proxy earlier; there the proxy is the
@@ -2402,37 +2423,38 @@ def _local_services(
 def _local_firewall_destinations(
     config: internet_proxy.InternetProxy | None,
     *,
-    proxy_port: int | None,
     pi_ollama_enabled: bool,
     proxy_url: str | None = None,
     service_host: str | None = None,
+    ollama_hostname: str = local_service_network.HOSTNAME,
 ) -> list[firewall.TcpDestination]:
-    """``service_host``: Colima sidecar mode. Only the sidecar's proxy is baked
-    in: the firewall admits the declared service ports from the session input
-    (design.md D5), and a remote gateway is reached through the forward proxy."""
+    """Select dedicated endpoints independently from public DNS pins."""
+
     destinations = []
     if config:
         destinations.append(
             firewall.TcpDestination.from_endpoint("Internet proxy", config.endpoint)
         )
-    if service_host is not None:
-        return destinations
     if proxy_url:
-        destinations.append(
-            firewall.TcpDestination.from_endpoint(
-                "Agent proxy", agent_proxy.parse(proxy_url)
+        endpoint = agent_proxy.parse(proxy_url)
+        if service_host is None:
+            destinations.append(
+                firewall.TcpDestination.from_endpoint("Agent proxy", endpoint)
             )
-        )
-    elif proxy_port:
+        elif endpoint.local:
+            destinations.append(
+                firewall.TcpDestination(
+                    "Agent proxy",
+                    service_host,
+                    endpoint.port,
+                    endpoint.scheme,
+                    endpoint.path,
+                )
+            )
+    if pi_ollama_enabled:
         destinations.append(
             firewall.TcpDestination(
-                "Agent proxy", local_service_network.HOSTNAME, proxy_port
-            )
-        )
-    if pi_ollama_enabled and config:
-        destinations.append(
-            firewall.TcpDestination(
-                "Ollama", local_service_network.HOSTNAME, local_service_network.PORT
+                "Ollama", ollama_hostname, local_service_network.PORT, path="/api/tags"
             )
         )
     return destinations
@@ -2630,9 +2652,7 @@ def _dry_run(
         )
     if args.build_only:
         if pi_ollama_enabled:
-            print(
-                "Would include Pi and the host Ollama firewall rules and configuration."
-            )
+            print("Would include Pi and prepare its host Ollama configuration.")
         print(f"Would build image only: {args.image_tag}")
         return 0
     assert run_agent is not None
@@ -2774,6 +2794,11 @@ def _dry_run(
             else local_service_network.network_argument(forwarding_plans)
         ),
         egress_mount=egress_mount,
+        firewall_mount=(
+            firewall.session_mount(inputs_dir)
+            if runtime.is_container and not args.no_firewall
+            else None
+        ),
         sandbox_firewall=sandbox_firewall,
     )
     if unsupervised:
@@ -3621,28 +3646,65 @@ def _validate_session_inputs(args) -> None:
 def _allow_github(args, run_agent: str | None) -> bool:
     """GitHub network access is an explicit choice: the flag or the agent.
 
-    Prompt text never widens the firewall. Proxy mode is gateway-only unless
-    --allow-github is given (and --agent copilot rejects --agent-proxy).
+    Prompt text never widens the firewall. With an agent proxy GitHub still
+    requires an explicit opt-in.
     """
     if getattr(args, "agent_proxy", None):
         return bool(args.allow_github)
     return bool(args.allow_github or run_agent == "copilot")
 
 
+def _parse_public_destination(value: str) -> firewall_init.Destination:
+    try:
+        return firewall.parse_public_destination(value)
+    except ValueError as exc:
+        raise ArgumentTypeError(str(exc)) from None
+
+
+def _provider_hosts(args, run_agent: str | None) -> tuple[str, ...]:
+    hosts = ()
+    if getattr(args, "allow_anthropic", False) or run_agent == "claude":
+        hosts += firewall.ANTHROPIC_HOSTS
+    if getattr(args, "allow_openai", False) or run_agent == "codex":
+        hosts += firewall.OPENAI_HOSTS
+    if _allow_github(args, run_agent):
+        hosts += firewall.GITHUB_HOSTS
+    return hosts
+
+
+def _public_firewall_destinations(
+    args, run_agent: str | None, copilot_host: str | None
+) -> tuple[firewall_init.Destination, ...]:
+    hosts = (
+        *_provider_hosts(args, run_agent),
+        *_copilot_tenant_hosts(run_agent, copilot_host),
+        *args.extra_domain,
+    )
+    return tuple(
+        dict.fromkeys(
+            (
+                *(firewall_init.Destination(host, 443) for host in hosts),
+                *args.allow_destination,
+            )
+        )
+    )
+
+
 def _warn_byok_provider_allowlist(args, run_agent: str | None) -> None:
     if (
-        run_agent not in ("opencode", "pi")
-        or args.no_firewall
-        or args.agent_proxy
-        or (run_agent == "pi" and args.pi_ollama)
+        run_agent is not None
+        and not args.no_firewall
+        and not args.agent_proxy
+        and args.egress == EGRESS_FIREWALL
+        and not args.internet_proxy
+        and args.runtime != container_cli.CHROOT.name
+        and not _provider_hosts(args, run_agent)
     ):
-        return
-    agent_label = "OpenCode" if run_agent == "opencode" else "Pi"
-    print(
-        f"[W] {agent_label} provider network access depends on the selected provider. "
-        "OpenAI and Anthropic endpoints are allowed by default; use --allow-github "
-        "for GitHub Copilot or --extra-domain DOMAIN for another provider."
-    )
+        print(
+            "[W] No provider hosts selected for firewall egress. Use "
+            "--allow-anthropic, --allow-openai, --allow-github, or "
+            "--extra-domain DOMAIN for the provider you need."
+        )
 
 
 def _warn_pi_ollama_no_firewall(args, pi_ollama_enabled: bool) -> None:
@@ -3955,6 +4017,7 @@ def _build_session_command(
     native_log: Path | None = None,
     stop_endpoint: dict | None = None,
     egress_mount: str | None = None,
+    firewall_mount: str | None = None,
     vcs_layout: vcs_access.Layout | None = None,
     vcs_mask_dir: Path | None = None,
     sandbox_firewall: bool | None = None,
@@ -3975,6 +4038,8 @@ def _build_session_command(
             )
         ],
     )
+    if firewall_mount is not None:
+        extra_mounts.append(firewall_mount)
     if egress_mount is not None:
         # --egress sidecar: this session's public CA certificates, read-only.
         extra_mounts.append(egress_mount)

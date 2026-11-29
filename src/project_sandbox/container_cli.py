@@ -710,7 +710,29 @@ def image_exists(runtime: Runtime, image_tag: str, *, dry_run: bool = False) -> 
     return proc.returncode == 0
 
 
-def image_identity(runtime: Runtime, reference: str) -> str:
+class IncompatibleImage(SystemExit):
+    """The image has a valid identity but lacks the required build metadata."""
+
+
+def _image_label_sets(runtime: Runtime, record: dict) -> list[dict]:
+    if runtime.name == APPLE_CONTAINER.name:
+        # Apple inspect decodes the OCI image config for each platform variant.
+        try:
+            return [
+                (variant["config"].get("config") or {}).get("Labels") or {}
+                for variant in record.get("variants", [])
+            ]
+        except (AttributeError, KeyError, TypeError):
+            return []
+    labels = (record.get("Config") or {}).get("Labels")
+    if labels is None and runtime.name == PODMAN.name:
+        labels = record.get("Labels")
+    return [labels or {}]
+
+
+def image_identity(
+    runtime: Runtime, reference: str, *, required_labels: dict[str, str] | None = None
+) -> str:
     """Resolve a local image to its full content identity, failing closed.
 
     The caller holds the runtime image lock while resolving mutable tags.
@@ -736,6 +758,19 @@ def image_identity(runtime: Runtime, reference: str) -> str:
             r"sha256:[0-9a-f]{64}", identity
         ):
             raise ValueError("expected a full SHA256 image identity")
+        if required_labels:
+            label_sets = _image_label_sets(runtime, images[0])
+            if not label_sets or any(
+                not isinstance(labels, dict)
+                or any(
+                    labels.get(key) != value for key, value in required_labels.items()
+                )
+                for labels in label_sets
+            ):
+                raise IncompatibleImage(
+                    f"Image {reference!r} has missing or incompatible build metadata; "
+                    "rebuild it without --no-build (use --force-build if needed)."
+                )
         return identity
     except (
         OSError,

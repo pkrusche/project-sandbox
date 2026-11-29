@@ -64,7 +64,7 @@ Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
     |-- Dockerfile.node-npm            # only with --node-npm
     |-- Dockerfile.dockerignore        # generated build flows without root .dockerignore
     |-- entrypoint.sh                  # container PID 1
-    |-- init-firewall.sh               # CLI firewall variant
+    |-- init-firewall.sh               # static firewall helper
     |-- claude/settings.json
     |-- codex/config.toml
     |-- copilot/config.json
@@ -73,6 +73,9 @@ Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
     |-- .dockerfile-checksums.json     # trusted project Dockerfile hashes
     `-- sessions/                      # unsupervised-mode logs
 ```
+
+The launcher keeps per-run firewall policy under `session-inputs/` in the
+private state tree and removes it during session cleanup.
 
 ### Upgrading from generated devcontainers
 

@@ -34,6 +34,55 @@ class ImageIdentityTests(TestCase):
                     [runtime.binary, "image", "inspect", "shared"],
                 )
 
+    def test_explicit_compatibility_check_reads_oci_labels_with_identity(self):
+        required = {
+            "org.project-sandbox.firewall-policy": "1",
+            "org.project-sandbox.build-inputs": "expected",
+        }
+        for runtime in (
+            runtime_cli.DOCKER,
+            runtime_cli.PODMAN,
+            runtime_cli.APPLE_CONTAINER,
+        ):
+            for labels in (
+                {},
+                {**required, "org.project-sandbox.build-inputs": "different-ca"},
+                required,
+            ):
+                if runtime == runtime_cli.APPLE_CONTAINER:
+                    payload = {
+                        "configuration": {"descriptor": {"digest": IDENTITY}},
+                        "variants": [{"config": {"config": {"Labels": labels}}}],
+                    }
+                elif runtime == runtime_cli.PODMAN:
+                    payload = {"Id": IDENTITY, "Labels": labels}
+                else:
+                    payload = {"Id": IDENTITY, "Config": {"Labels": labels}}
+                with (
+                    self.subTest(runtime=runtime.name, labels=labels),
+                    patch.object(
+                        runtime_cli.subprocess,
+                        "run",
+                        return_value=Mock(stdout=json.dumps([payload])),
+                    ) as inspect,
+                ):
+                    if labels == required:
+                        self.assertEqual(
+                            runtime_cli.image_identity(
+                                runtime, "shared", required_labels=required
+                            ),
+                            IDENTITY,
+                        )
+                    else:
+                        with self.assertRaisesRegex(
+                            runtime_cli.IncompatibleImage,
+                            "rebuild it without --no-build",
+                        ):
+                            runtime_cli.image_identity(
+                                runtime, "shared", required_labels=required
+                            )
+                    inspect.assert_called_once()
+
     def test_missing_malformed_or_ambiguous_identity_fails_closed(self):
         for payload in (
             "invalid",

@@ -2,9 +2,7 @@
 
 ### Requirement: Ordinary firewall pins are scoped to the requested service
 
-For a named agent, the firewall SHALL limit implicit provider pins to its selected provider families. Ordinary provider and extra-domain pins SHALL admit only public addresses on TCP 443 by default. A repeatable `--allow-destination HOST:PORT` option SHALL permit public addresses on the specified TCP port. Ordinary destination options SHALL NOT authorize non-public addresses; existing dedicated Ollama, agent proxy, Internet proxy and egress sidecar endpoint paths remain available.
-
-In firewall mode Claude, Codex and Copilot SHALL automatically select Anthropic, OpenAI and GitHub respectively. OpenCode, Pi and Bash SHALL NOT automatically select a provider. The CLI SHALL offer combinable `--allow-anthropic`, `--allow-openai` and `--allow-github` flags uniformly across agents. When firewall mode has neither automatic nor explicit provider selection and no agent proxy, the CLI SHALL warn without preventing launch.
+Claude, Codex, and Copilot SHALL select Anthropic, OpenAI, and GitHub respectively. OpenCode, Pi, and Bash SHALL select no provider by default. The CLI SHALL offer combinable `--allow-anthropic`, `--allow-openai`, and `--allow-github` flags uniformly across agents. When no provider is selected and there is no agent proxy, the CLI SHALL warn and proceed.
 
 #### Scenario: A named agent uses one provider
 
@@ -20,6 +18,10 @@ In firewall mode Claude, Codex and Copilot SHALL automatically select Anthropic,
 
 - **WHEN** a Bash session in firewall mode has no provider opt-in and no agent proxy
 - **THEN** the launcher warns and allows the session to proceed without implicit provider pins
+
+### Requirement: Ordinary egress accepts public TCP endpoints
+
+Provider and `--extra-domain` pins SHALL admit only public addresses on TCP 443. A repeatable `--allow-destination HOST:PORT` option SHALL admit public addresses on the specified TCP port. Dedicated Ollama, agent proxy, Internet proxy, and sidecar endpoints SHALL continue to use their own rules.
 
 #### Scenario: A hostname has mixed public and private answers
 

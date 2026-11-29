@@ -306,34 +306,32 @@ failed initialization, create a fresh container from the image. The one-shot
 guard prevents agent-triggered reinitialization. Rule installation still runs
 in sequence, and existing connections retain their established treatment.
 
-When the firewall is enabled by default, `init-firewall.sh` runs as root inside
-the container and:
+The image contains a static firewall helper. At launch, the CLI mounts a
+private directory read-only at `/project-sandbox-firewall`, containing one
+`policy.json`. A missing or invalid policy stops firewall-enabled startup.
+Colima sidecar sessions use the same file to declare local service ports and
+whether to install the sandbox firewall. The helper revokes its sudo entry
+even when Colima relies on its isolated network alone.
 
-- Sets `iptables` and `ip6tables` policies to DROP.
-- Pre-resolves allowlisted domains using the resolvers in `/etc/resolv.conf`,
-  pins the resulting addresses into `/etc/hosts` and `ipset`, then blocks
-  general outbound DNS to close DNS-tunnel exfiltration.
-- Allows Claude/Anthropic endpoints (`api.anthropic.com`, `claude.ai`,
-  `code.claude.com`, `platform.claude.com`), `api.openai.com`,
-  `auth.openai.com`, and `chatgpt.com`.
-- When `--allow-github` is set, also allows GitHub's published web/API/git IP
-  ranges and DNS-pinned GitHub/Copilot hosts, including `github.com`,
-  `api.github.com`, `uploads.github.com`, `codeload.github.com`,
-  `lfs.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`,
-  `github-cloud.githubusercontent.com`, `api.githubcopilot.com`,
-  `api.individual.githubcopilot.com`, `api.business.githubcopilot.com`,
-  `api.enterprise.githubcopilot.com`, `copilot-proxy.githubusercontent.com`,
-  `origin-tracker.githubusercontent.com`, `copilot-telemetry.githubusercontent.com`,
-  `collector.github.com`, and `default.exp-tas.com`.
-- `--agent copilot` implies `--allow-github`. GitHub network access is enabled
-  only by that flag or by selecting Copilot, never by prompt text: earlier
-  releases opened it for `--agent bash` prompts whose first word was `copilot`.
-- With `--agent copilot --copilot-host <tenant>.ghe.com`, the sandbox script
-  also DNS-pins the tenant's hosts: `<tenant>.ghe.com`, `api.<tenant>.ghe.com`,
-  `copilot-api.<tenant>.ghe.com`, and `copilot-telemetry-service.<tenant>.ghe.com`.
-  GitHub's allowlist reference lists `*.<tenant>.ghe.com`, which a per-IP
-  firewall cannot express, so these are the concrete names Copilot CLI uses; add
-  any missing one with `--extra-domain`.
+- The helper sets IPv4 and IPv6 policies to DROP. It resolves ordinary names
+  before general outbound DNS is blocked, filters out non-public addresses,
+  and reports excluded DNS answers. It checks embedded IPv4 addresses in IPv6
+  answers and pins the remaining addresses in `/etc/hosts`.
+- Claude selects Anthropic, Codex selects OpenAI, and Copilot selects GitHub
+  and Copilot. Bash, OpenCode, and Pi start without implicit provider hosts.
+  Add providers with `--allow-anthropic`, `--allow-openai`, and
+  `--allow-github`. These flags can be combined. Prompt text never grants
+  provider access.
+- Provider hosts and `--extra-domain` use public TCP 443.
+  `--allow-destination HOST:PORT` permits exactly the specified public TCP
+  port, including for an explicit public IP address. Enclose IPv6 literals in
+  brackets. Access to private endpoints goes through the dedicated Ollama,
+  agent proxy, Internet proxy, and sidecar options.
+- GitHub access uses DNS pins for GitHub and Copilot hosts on TCP 443.
+  Copilot with `--copilot-host <tenant>.ghe.com` also pins the tenant host and
+  its `api`, `copilot-api`, and `copilot-telemetry-service` subdomains.
+  GitHub's published IP ranges and Git-over-SSH access are no longer enabled
+  automatically.
 - When `--pi-ollama` is set, the firewall additionally allows outbound
   TCP to the runtime-adapter-selected host endpoint restricted to port `11434`
   (Ollama's default port). The endpoint is exposed only through the runtime-private native
@@ -373,18 +371,13 @@ the container and:
   IPv6 via `sysctl` when `ip6_tables` is unavailable. The script exits with an
   error if both `ip6tables` and `sysctl` are unavailable.
 
-Domain allowlists are resolved once when the container starts, then pinned as IP
-addresses in `ipset`. CDN-backed services can rotate IPs during long sessions; if
-an allowlisted service starts failing after it initially worked, create a fresh
-container so the firewall resolves fresh addresses.
+The firewall matches IP addresses and TCP ports. Hosts sharing a CDN address
+and port can be reached through the same rule. A CDN can also rotate answers
+during a session. A fresh session resolves and pins new addresses.
 
-Customize:
+Use `--extra-domain DOMAIN` to add a public service such as
+`registry.npmjs.org` on TCP 443. The option is repeatable.
 
-- `--extra-domain DOMAIN` appends entries to the allowlist, such as
-  `registry.npmjs.org`, private registries, or internal APIs. Repeatable.
-- `--allow-github` allows GitHub and GitHub Copilot endpoints. This is useful for
-  GitHub-backed workflows, but it also creates a viable exfiltration path through
-  GitHub.
 - `--no-firewall` skips the firewall entirely. Use it only for trusted-network
   debugging.
 - `--pi-ollama` (with `--agent pi`) allows the host's Ollama port through the
@@ -475,9 +468,8 @@ The tool does not protect against:
   `host.docker.internal` localhost DNS domain resolves but no longer redirects.
   Delete the domain, re-create it, and restart the container system; see
   [Apple container host alias](apple-container-dns.md).
-- **GitHub meta API timeout.** The firewall script falls back to an empty
-  `{web,api,git,ipv6}` set and starts with a partial allowlist. Re-running the
-  agent later will retry.
+- **GitHub host fails to resolve.** A host without public DNS answers receives
+  no outbound rule. A fresh session resolves the hostname again.
 - **`ip6tables` unavailable.** The script attempts
   `sysctl net.ipv6.conf.all.disable_ipv6=1` first. If that also fails, the script
   aborts with an error.

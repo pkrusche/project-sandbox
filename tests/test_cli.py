@@ -1331,7 +1331,7 @@ class CliTests(TestCase):
             "target=/project-sandbox-secrets/opencode,readonly",
             output,
         )
-        self.assertIn("OpenCode provider network access depends", output)
+        self.assertIn("No provider hosts selected for firewall egress", output)
         self.assertIn("--allow-github", output)
 
     def test_unsupervised_pi_uses_headless_dispatch_when_available(self) -> None:
@@ -1370,7 +1370,7 @@ class CliTests(TestCase):
         self.assertEqual(rc, 0)
         output = out.getvalue()
         self.assertIn("pi-headless", output)
-        self.assertIn("Pi provider network access depends", output)
+        self.assertIn("No provider hosts selected for firewall egress", output)
         self.assertIn("--allow-github", output)
 
     def test_unsupervised_bash_uses_headless_dispatch_without_host_config(self) -> None:
@@ -3121,22 +3121,23 @@ class PiOllamaTests(TestCase):
             cli._warn_pi_ollama_no_firewall(args, False)
         self.assertEqual(out.getvalue(), "")
 
-    def test_pi_ollama_suppresses_provider_allowlist_warning(self) -> None:
+    def test_pi_ollama_without_public_provider_warns(self) -> None:
         args = cli.build_parser().parse_args(
             ["--pi-ollama", "--agent", "pi", "project"]
         )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             cli._warn_byok_provider_allowlist(args, "pi")
-        self.assertEqual(out.getvalue(), "")
+        self.assertIn("No provider hosts selected", out.getvalue())
 
     def test_pi_ollama_uses_apple_native_hostname_in_config_and_firewall(self) -> None:
-        # Regression: dry-run tests above all pass --no-firewall, which never
-        # reaches firewall.render at all — so the one-line
-        # `pi_ollama=pi_ollama_enabled` wiring in cli.main's real (non-dry-run)
-        # call to firewall.render was untested end-to-end. Exercise the real
-        # path (firewall.render itself is not mocked) and inspect the rendered
-        # script it actually wrote.
+        policies = []
+
+        def run(argv, **kwargs):
+            if argv[1] == "run":
+                policies.append(_mounted_firewall_policy(argv))
+            return 0
+
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             (project / "README.md").write_text("# demo\n", encoding="utf-8")
@@ -3164,7 +3165,7 @@ class PiOllamaTests(TestCase):
                     cli.container_cli, "ensure_system_started", return_value=0
                 ),
                 patch.object(cli.container_cli, "build_image", return_value=0),
-                patch.object(cli.container_cli, "run", return_value=0),
+                patch.object(cli.container_cli, "run", side_effect=run),
                 patch.object(
                     cli.local_service_network,
                     "prepare_services",
@@ -3186,12 +3187,10 @@ class PiOllamaTests(TestCase):
                     ]
                 )
             self.assertEqual(rc, 0)
-            rendered = (project / ".project-sandbox" / "init-firewall.sh").read_text(
-                encoding="utf-8"
-            )
-            self.assertIn("--dport 11434", rendered)
-            self.assertIn("host.docker.internal", rendered)
-            self.assertNotIn("ollama.project-sandbox.internal", rendered)
+            endpoints = policies[0]["endpoints"]
+            self.assertEqual(len(endpoints), 1)
+            self.assertEqual(endpoints[0]["hostname"], "host.docker.internal")
+            self.assertEqual(endpoints[0]["port"], 11434)
             models = json.loads(
                 (project / ".project-sandbox" / "pi" / "models.json").read_text(
                     encoding="utf-8"
@@ -3948,18 +3947,15 @@ class BuildOnlyTests(TestCase):
                 ):
                     project = Path(tmp)
                     context = project / ".project-sandbox"
-                    built_firewalls = []
 
-                    def build_image(
-                        context=context, built_firewalls=built_firewalls, **_kwargs
-                    ):
-                        script = (context / "init-firewall.sh").read_text()
-                        self.assertIn("--dport 11434", script)
-                        self.assertIn("host.docker.internal", script)
-                        self.assertIn("curl", script)
+                    def build_image(*, context_dir, context=context, **_kwargs):
+                        script = (context_dir / "init-firewall.sh").read_text()
+                        self.assertTrue(script.startswith("#!/usr/bin/python3 -I"))
+                        self.assertEqual(context_dir, context)
                         self.assertIn(
-                            "pi-coding-agent@", (context / "Dockerfile").read_text()
+                            "pi-coding-agent@", (context_dir / "Dockerfile").read_text()
                         )
+                        self.assertFalse(list(context_dir.glob("**/policy.json")))
                         models = json.loads((context / "pi/models.json").read_text())
                         self.assertEqual(
                             models["providers"]["ollama"]["baseUrl"],
@@ -3969,7 +3965,6 @@ class BuildOnlyTests(TestCase):
                             models["providers"]["ollama"]["models"][0]["id"],
                             "custom-model",
                         )
-                        built_firewalls.append(script)
                         return 0
 
                     options = [
@@ -4050,10 +4045,7 @@ class BuildOnlyTests(TestCase):
                         )
                         build.assert_called_once()
                         run.assert_called_once()
-                        self.assertEqual(
-                            (context / "init-firewall.sh").read_text(),
-                            built_firewalls[0],
-                        )
+                        self.assertTrue((context / "init-firewall.sh").exists())
                         services = prepare.call_args.args[1]
                         self.assertIn(
                             ("Ollama", 11434),
@@ -4061,6 +4053,13 @@ class BuildOnlyTests(TestCase):
                         )
 
     def test_plain_build_does_not_enable_ollama(self) -> None:
+        def build(*, context_dir, **kwargs):
+            self.assertNotIn(
+                "pi-coding-agent@", (context_dir / "Dockerfile").read_text()
+            )
+            self.assertFalse(list(context_dir.glob("**/policy.json")))
+            return 0
+
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             with (
@@ -4073,7 +4072,7 @@ class BuildOnlyTests(TestCase):
                 ),
                 patch.object(container_cli, "ensure_system_started", return_value=0),
                 patch.object(container_cli, "image_exists", return_value=False),
-                patch.object(container_cli, "build_image", return_value=0),
+                patch.object(container_cli, "build_image", side_effect=build),
                 patch.object(container_cli, "run") as run,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -4089,9 +4088,7 @@ class BuildOnlyTests(TestCase):
                     0,
                 )
             context = project / ".project-sandbox"
-            self.assertNotIn("11434", (context / "init-firewall.sh").read_text())
             self.assertFalse((context / "pi/models.json").exists())
-            self.assertNotIn("pi-coding-agent@", (context / "Dockerfile").read_text())
             run.assert_not_called()
 
     def test_rejects_conflicting_flags(self) -> None:
@@ -4133,7 +4130,10 @@ class BuildOnlyTests(TestCase):
 
             self.assertEqual(rc, 0)
             self.assertIn("Would build image only:", out.getvalue())
-            self.assertIn("Would include Pi and the host Ollama", out.getvalue())
+            self.assertIn(
+                "Would include Pi and prepare its host Ollama configuration",
+                out.getvalue(),
+            )
             self.assertFalse((project / ".project-sandbox").exists())
 
 
@@ -6926,6 +6926,8 @@ class CopilotAgentTests(TestCase):
             kwargs["on_started"]()
             captured["cmd"] = cmd
             captured["kwargs"] = kwargs
+            if "/project-sandbox-firewall" in " ".join(cmd):
+                captured["policy"] = _mounted_firewall_policy(cmd)
             token_dir = mounted_source(cmd, "/project-sandbox-secrets/copilot")
             token_file = token_dir / "token"
             captured["token_mode"] = token_file.stat().st_mode & 0o777
@@ -7190,10 +7192,10 @@ class CopilotAgentTests(TestCase):
             runner.calls, [["pass", "show", "copilot-github-token/acme.ghe.com"]]
         )
         self.assertIn("COPILOT_GH_HOST=acme.ghe.com", run["cmd"])
-        context = self.project / ".project-sandbox"
-        sandbox = (context / "init-firewall.sh").read_text(encoding="utf-8")
-        self.assertIn("copilot-api.acme.ghe.com", sandbox)
-        self.assertIn('"api.individual.githubcopilot.com"', sandbox)
+        allowed = {row["hostname"]: row["port"] for row in run["policy"]["public"]}
+        self.assertEqual(allowed["copilot-api.acme.ghe.com"], 443)
+        self.assertEqual(allowed["api.individual.githubcopilot.com"], 443)
+        self.assertNotIn("api.openai.com", allowed)
 
     def test_launch_installs_copilot_in_image(self) -> None:
         runner = _copilot_runner(pass_result=(0, COPILOT_PAT))
@@ -7576,10 +7578,17 @@ def _fake_sidecar(runtime, *, copilot=False, port=3129, upstream_ca=None, now=No
     return egress_sidecar.Sidecar(runtime, lay, state, ca, started=False)
 
 
+def _mounted_firewall_policy(argv):
+    directory = mounted_source(argv, "/project-sandbox-firewall")
+    return json.loads((directory / "policy.json").read_text())
+
+
 class EgressSidecarLaunchTests(TestCase):
     """--egress sidecar launches through the published sidecar (tasks 6.2-6.7)."""
 
     DESKTOP: ClassVar[dict[str, str]] = {"OperatingSystem": "Docker Desktop"}
+
+    firewall_input: dict
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -8071,6 +8080,7 @@ class EgressSidecarLaunchTests(TestCase):
                 kwargs["on_started"]()
             mount = next(a for a in argv if "target=/project-sandbox-egress" in a)
             source = _mount_source(mount)
+            self.firewall_input = _mounted_firewall_policy(argv)
             events.append(("run", argv, kwargs.get("env"), source, source.exists()))
             if fail:
                 raise RuntimeError("boom")
@@ -8391,18 +8401,20 @@ class EgressSidecarLaunchTests(TestCase):
         )
         self.assertIn("denied 1 request during this session", out)
         context = self.project / ".project-sandbox"
-        script = (context / "init-firewall.sh").read_text()
-        self.assertIn("Policy: egress sidecar only", script)
-        # Only the sidecar endpoint is admitted; no DNS, no IP pinning of hosts.
-        self.assertIn("-p tcp --dport 3129 -j ACCEPT", script)
-        self.assertIn('endpoints = ["host.docker.internal"]', script)
-        self.assertIn("iptables -A OUTPUT -p udp --dport 53 -j DROP", script)
-        self.assertIn("Internet proxy mode requires enforceable IPv6", script)
-        self.assertNotIn("ipset create", script)
-        self.assertIn("/project-sandbox-egress/upstream-ca.pem", script)
-        self.assertIn(
-            "/project-sandbox-egress/upstream-ca.pem",
-            (context / "entrypoint.sh").read_text(),
+        self.assertTrue(self.firewall_input["sidecar"])
+        self.assertEqual(self.firewall_input["public"], [])
+        self.assertEqual(
+            self.firewall_input["endpoints"],
+            [
+                {
+                    "hostname": "host.docker.internal",
+                    "port": 3129,
+                    "label": "Internet proxy",
+                    "scheme": "http",
+                    "path": "",
+                    "local": True,
+                }
+            ],
         )
         self.assertFalse((context / "init-firewall-devcontainer.sh").exists())
         self.assertFalse((self.project / ".devcontainer").exists())
@@ -8450,11 +8462,10 @@ class EgressSidecarLaunchTests(TestCase):
             self.ensure_kwargs["strategy"],
             cli.egress_sidecar.Strategy("docker-gateway", "172.17.0.1"),
         )
-        script = (self.project / ".project-sandbox" / "init-firewall.sh").read_text()
-        # host.docker.internal resolves to the gateway: <gateway>:3129 only.
-        self.assertIn("-p tcp --dport 3129 -j ACCEPT", script)
-        self.assertIn('endpoints = ["host.docker.internal"]', script)
-        self.assertIn("ufw", script)
+        (endpoint,) = self.firewall_input["endpoints"]
+        self.assertEqual(
+            (endpoint["hostname"], endpoint["port"]), ("host.docker.internal", 3129)
+        )
 
     def test_docker_engine_forwards_other_local_services(self) -> None:
         started: list = []
@@ -8526,7 +8537,6 @@ class EgressSidecarLaunchTests(TestCase):
         )
         destinations = cli._local_firewall_destinations(
             cli.internet_proxy.for_sidecar(3129),
-            proxy_port=443,
             proxy_url="https://gateway.corp.example:8443",
             pi_ollama_enabled=False,
         )
@@ -8543,18 +8553,23 @@ class EgressSidecarLaunchTests(TestCase):
     def test_image_does_not_depend_on_the_ca(self) -> None:
         # The sidecar CA and the upstream CA are installed at start, never baked.
         snapshots = []
+
+        def capture(*, context_dir, image_tag, **kwargs):
+            if not image_tag.startswith("project-sandbox-egress-sidecar:"):
+                snapshots.append(
+                    {
+                        name: (context_dir / name).read_bytes()
+                        for name in ("Dockerfile", "init-firewall.sh", "entrypoint.sh")
+                    }
+                )
+            return 0
+
         for copilot, pem in ((False, b"CA ONE\n"), (True, b"CA TWO\n")):
             sidecar = _fake_sidecar(
                 cli.container_cli.DOCKER, copilot=copilot, upstream_ca=pem
             )
-            self._launch(sidecar=sidecar)
-            context = self.project / ".project-sandbox"
-            snapshots.append(
-                {
-                    name: (context / name).read_bytes()
-                    for name in ("Dockerfile", "init-firewall.sh", "entrypoint.sh")
-                }
-            )
+            self._launch("--force-build", sidecar=sidecar, sidecar_build=capture)
+        self.assertEqual(len(snapshots), 2)
         self.assertEqual(snapshots[0], snapshots[1])
         self.assertNotIn(b"CA ONE", snapshots[0]["Dockerfile"])
 
@@ -8655,17 +8670,14 @@ class DefaultCpusTests(TestCase):
         probe.assert_not_called()
 
 
-from project_sandbox import egress_sidecar as _egress_sidecar_module
-
-_ORIGINAL_WRITE_SANDBOX_INPUTS = _egress_sidecar_module.write_sandbox_inputs
-
-
 class ColimaSidecarServiceLaunchTests(TestCase):
     """isolated-sidecar-network task 5.1: a real Colima sidecar-mode launch.
 
     Reuses the published-sidecar launch harness with the Colima runtime, a
     pinned sidecar address and services declared in egress.toml.
     """
+
+    firewall_input: dict
 
     # Set by the borrowed setUp.
     root: Path
@@ -8707,28 +8719,12 @@ class ColimaSidecarServiceLaunchTests(TestCase):
             patch.object(
                 cli.egress_sidecar, "VERIFIED_CONTAINMENT", frozenset(verified)
             ),
-            patch.object(
-                cli.egress_sidecar,
-                "write_sandbox_inputs",
-                side_effect=self._capture_inputs,
-            ),
         )
         rc, events, out = self._launch(*extra, runtime=runtime, extra_patches=patches)
         self.assertEqual(rc, 0, out)
         self.out = out
         (_, argv, env, _source, _exists) = next(e for e in events if e[0] == "run")
         return argv, env or {}
-
-    def _capture_inputs(self, directory, **kwargs):
-        """Write the inputs for real, keeping the firewall decision to assert on."""
-        written = _ORIGINAL_WRITE_SANDBOX_INPUTS(directory, **kwargs)
-        path = written / _egress_sidecar_module.SANDBOX_FIREWALL_NAME
-        self.firewall_input = path.read_text() if path.exists() else None
-        return written
-
-    def firewall_script(self) -> list[str]:
-        script = (self.project / ".project-sandbox" / "init-firewall.sh").read_text()
-        return [line for line in script.splitlines() if not line.startswith("#")]
 
     def test_a_loopback_gateway_is_reached_at_egress_only(self) -> None:
         self._policy(self.SERVICES)
@@ -8745,14 +8741,15 @@ class ColimaSidecarServiceLaunchTests(TestCase):
         self.assertEqual(env["HTTP_PROXY"], "http://egress:3128")
         self.assertIn("egress", env["NO_PROXY"].split(","))
         self.assertEqual(env["NO_PROXY"], env["no_proxy"])
-        code = self.firewall_script()
-        self.assertFalse([line for line in code if "host.docker.internal" in line])
-        # Only the sidecar is baked in; service ports come from the session input.
-        self.assertIn('endpoints = ["egress"]', code)
-        self.assertFalse([line for line in code if "--dport 4000" in line])
-        self.assertIn('for service_port in "${SERVICE_PORTS[@]}"; do', code)
-        self.assertIn("  http://egress:4000/v1; then", code)
-        self.assertEqual(self.firewall_input, "mode=on\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "on")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
+        self.assertEqual(
+            [
+                (e["hostname"], e["port"], e["path"])
+                for e in self.firewall_input["endpoints"]
+            ],
+            [("egress", 3128, ""), ("egress", 4000, "/v1")],
+        )
 
     def test_a_remote_gateway_is_neither_admitted_nor_bypassed(self) -> None:
         self._policy('[egress]\nallow = ["gateway.corp.example"]\n')
@@ -8761,10 +8758,10 @@ class ColimaSidecarServiceLaunchTests(TestCase):
         )
         self.assertEqual(env["OPENAI_BASE_URL"], "https://gateway.corp.example:443/v1")
         self.assertNotIn("gateway.corp.example", env["NO_PROXY"])
-        script = "\n".join(self.firewall_script())
-        self.assertNotIn("gateway.corp.example", script)
-        self.assertNotIn("Agent proxy is unreachable", script)
-        self.assertEqual(self.firewall_input, "mode=on\nports=\n")
+        self.assertEqual(self.firewall_input["mode"], "on")
+        self.assertEqual(self.firewall_input["service_ports"], [])
+        (endpoint,) = self.firewall_input["endpoints"]
+        self.assertEqual(endpoint["label"], "Internet proxy")
 
     def test_pi_reaches_ollama_at_egress(self) -> None:
         self._policy("[egress.services]\nollama = { port = 11434 }\n")
@@ -8781,9 +8778,14 @@ class ColimaSidecarServiceLaunchTests(TestCase):
         self.assertNotIn("host.docker.internal", env["NO_PROXY"])
         hosts = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-host"]
         self.assertEqual(hosts, ["egress:172.19.0.2"])
-        code = self.firewall_script()
-        self.assertIn('    "http://egress:11434/api/tags" >/dev/null; then', code)
-        self.assertEqual(self.firewall_input, "mode=on\nports=11434\n")
+        self.assertEqual(self.firewall_input["service_ports"], [11434])
+        ollama = next(
+            e for e in self.firewall_input["endpoints"] if e["label"] == "Ollama"
+        )
+        self.assertEqual(
+            (ollama["hostname"], ollama["port"], ollama["path"]),
+            ("egress", 11434, "/api/tags"),
+        )
 
     # --- 6.1/6.2 the sandbox firewall switch ------------------------------------
 
@@ -8794,57 +8796,49 @@ class ColimaSidecarServiceLaunchTests(TestCase):
         self._policy(self.SERVICES)
         argv, _env = self.launch_colima()
         self.assertEqual(self.caps(argv), ["NET_ADMIN", "NET_RAW"])
-        self.assertEqual(self.firewall_input, "mode=on\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "on")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
         self.assertIn("Sandbox firewall: on (Colima's network containment", self.out)
 
     def test_verified_default_is_off_without_capabilities(self) -> None:
         self._policy(self.SERVICES)
         argv, _env = self.launch_colima(verified=("colima",))
         self.assertEqual(self.caps(argv), [])
-        self.assertEqual(self.firewall_input, "mode=off\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "off")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
         # The firewall step still runs (and revokes sudo): no skip variable.
         self.assertNotIn("PROJECT_SANDBOX_NO_FIREWALL=1", argv)
         self.assertNotIn("Sandbox firewall: on", self.out)
-        entrypoint = (self.project / ".project-sandbox" / "entrypoint.sh").read_text()
-        self.assertIn("if true; then", entrypoint)
-        self.assertNotIn("PROJECT_SANDBOX_NO_FIREWALL", entrypoint)
 
     def test_opt_in_on_a_verified_runtime(self) -> None:
         self._policy(self.SERVICES)
         argv, _env = self.launch_colima("--sandbox-firewall", verified=("colima",))
         self.assertEqual(self.caps(argv), ["NET_ADMIN", "NET_RAW"])
-        self.assertEqual(self.firewall_input, "mode=on\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "on")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
 
     def test_opt_out_on_a_verified_runtime(self) -> None:
         self._policy(self.SERVICES)
         argv, _env = self.launch_colima("--no-sandbox-firewall", verified=("colima",))
         self.assertEqual(self.caps(argv), [])
-        self.assertEqual(self.firewall_input, "mode=off\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "off")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
 
     def test_one_image_serves_both_modes(self) -> None:
         self._policy(self.SERVICES)
         self.launch_colima(verified=("colima",))
-        off = (self.project / ".project-sandbox" / "init-firewall.sh").read_text()
-        self.launch_colima("--sandbox-firewall", verified=("colima",))
-        on = (self.project / ".project-sandbox" / "init-firewall.sh").read_text()
-        self.assertEqual(off, on)
+        self.assertEqual(self.firewall_input["mode"], "off")
+        self.launch_colima("--no-build", "--sandbox-firewall", verified=("colima",))
+        self.assertEqual(self.firewall_input["mode"], "on")
 
     # --- 6.4 services never rebuild the image -----------------------------------
 
     def test_adding_a_service_needs_no_rebuild_and_the_firewall_admits_it(self) -> None:
-        from project_sandbox import build_cache
-
-        context = self.project / ".project-sandbox"
         self._policy(self.SERVICES)
         self.launch_colima("--sandbox-firewall")
-        before = build_cache.compute_fingerprint(context, extra={})
-        self.assertEqual(self.firewall_input, "mode=on\nports=4000\n")
+        self.assertEqual(self.firewall_input["mode"], "on")
+        self.assertEqual(self.firewall_input["service_ports"], [4000])
         self._policy(self.SERVICES + "ollama = { port = 11434 }\n")
         argv, _env = self.launch_colima("--no-build", "--sandbox-firewall")
-        self.assertEqual(build_cache.compute_fingerprint(context, extra={}), before)
-        # The new port reaches the baked firewall through the session input.
-        self.assertEqual(self.firewall_input, "mode=on\nports=4000 11434\n")
-        self.assertIn(
-            'for service_port in "${SERVICE_PORTS[@]}"; do', self.firewall_script()
-        )
+        self.assertEqual(self.firewall_input["service_ports"], [4000, 11434])
         self.assertEqual(argv.count("NET_ADMIN"), 1)

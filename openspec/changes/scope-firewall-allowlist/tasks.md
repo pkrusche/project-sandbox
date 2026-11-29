@@ -1,2 +1,2 @@
-- [ ] 1. Implement the decided provider selection and warning, public destination option, TCP-443 default matching, per-pair non-443 rules and Python `ipaddress` public/embedded-IPv4 filtering.
-- [ ] 2. Verify IPv4, IPv6, mixed public/private answers, embedded IPv4 addresses, rejection of non-public ordinary destinations, unrelated ports, GitHub and Copilot tenant defaults, and dedicated endpoint rules. Document changed provider and port defaults and shared-CDN limits.
+- [x] 1. Implement the decided provider selection and warning, public destination option, TCP-443 default matching, per-pair non-443 rules and Python `ipaddress` public/embedded-IPv4 filtering.
+- [x] 2. Verify IPv4, IPv6, mixed public/private answers, embedded IPv4 addresses, rejection of non-public ordinary destinations, unrelated ports, GitHub and Copilot tenant defaults, and dedicated endpoint rules. Document changed provider and port defaults and shared-CDN limits.

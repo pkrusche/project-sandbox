@@ -142,6 +142,9 @@ RUN chmod 0644 /usr/local/share/ca-certificates/project-sandbox-ca-*.crt
 RUN update-ca-certificates
 ENV NODE_USE_SYSTEM_CA=1
 {% endif %}
+{% for key, value in labels.items() %}
+LABEL {{ key }}={{ value | tojson }}
+{% endfor %}
 USER agent
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/project-sandbox-entrypoint"]

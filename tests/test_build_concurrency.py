@@ -46,7 +46,7 @@ class BuildConcurrencyTests(TestCase):
             (
                 container_cli,
                 "image_identity",
-                {"side_effect": lambda _rt, tag: self.store[tag]},
+                {"side_effect": lambda _rt, tag, **_kwargs: self.store[tag]},
             ),
         )
         for target, name, kwargs in patches:
@@ -103,7 +103,10 @@ class BuildConcurrencyTests(TestCase):
     def build_image(self, **kwargs):
         context = kwargs["context_dir"]
         policy = (context / "init-firewall.sh").read_bytes()
-        identity = "sha256:" + hashlib.sha256(policy).hexdigest()
+        # Model distinct image IDs for distinct builds, even when their generated
+        # inputs match (real builders can also resolve different mutable bases).
+        stamp = str(len(self.built)).encode()
+        identity = "sha256:" + hashlib.sha256(policy + stamp).hexdigest()
         self.assertFalse((context / "api-keys.env").exists())
         self.assertFalse((context / "pi/models.json").exists())
         self.assertFalse((context / "opencode/opencode.json").exists())
@@ -158,13 +161,21 @@ class BuildConcurrencyTests(TestCase):
 
         def build(**kwargs):
             if threading.current_thread().name == "first":
-                before = (context / "init-firewall.sh").read_bytes()
+                helper = kwargs["context_dir"] / "init-firewall.sh"
+                before = helper.read_bytes()
                 building.set()
                 self.assertTrue(finish_build.wait(10))
-                self.assertEqual((context / "init-firewall.sh").read_bytes(), before)
+                self.assertEqual(helper.read_bytes(), before)
             return self.build_image(**kwargs)
 
+        policies = {}
+
         def run(argv, **kwargs):
+            if argv[1] == "run":
+                policy_dir = mounted_source(argv, "/project-sandbox-firewall")
+                policies[threading.current_thread().name] = (
+                    policy_dir / "policy.json"
+                ).read_bytes()
             if threading.current_thread().name == "first" and argv[1] == "run":
                 inputs = mounted_source(argv, "/project-sandbox-config/claude").parent
                 (inputs / "api-keys.env").write_text("SESSION_KEY=private")
@@ -182,7 +193,9 @@ class BuildConcurrencyTests(TestCase):
             self.build.side_effect, self.run_mock.side_effect = build, run
             self.start("first", None, "--extra-domain", "strict.example")
             self.assertTrue(building.wait(10))
-            second = self.start("second", None, "--extra-domain", "permissive.example")
+            second = self.start(
+                "second", None, "--no-build", "--extra-domain", "permissive.example"
+            )
             self.assertTrue(attempted.wait(10))
             self.assertFalse(rendered.wait(0.1))
             finish_build.set()
@@ -192,12 +205,14 @@ class BuildConcurrencyTests(TestCase):
             self.assertFalse(second.is_alive())
             finish_session.set()
             self.assert_finished()
-        self.assertEqual(len(self.built), 2)
-        self.assertIn(b"strict.example", self.built[0][1])
-        self.assertNotIn(b"permissive.example", self.built[0][1])
-        self.assertIn(b"permissive.example", self.built[1][1])
+        self.assertEqual(len(self.built), 1)
+        self.assertNotIn(b"strict.example", self.built[0][1])
+        self.assertIn(b"strict.example", policies["first"])
+        self.assertNotIn(b"permissive.example", policies["first"])
+        self.assertIn(b"permissive.example", policies["second"])
+        self.assertNotIn(b"strict.example", policies["second"])
         self.assertEqual(
-            dict(self.launched), {"first": self.built[0][2], "second": self.built[1][2]}
+            dict(self.launched), {"first": self.built[0][2], "second": self.built[0][2]}
         )
 
     def test_shared_tag_builds_are_locked_and_launches_keep_selected_identity(self):

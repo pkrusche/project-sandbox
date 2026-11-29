@@ -3,7 +3,9 @@
 import functools
 import http.server
 import json
+import tempfile
 import threading
+from pathlib import Path
 
 import pytest
 from conftest import run
@@ -130,12 +132,9 @@ def test_private_domain_pin_opens_unexpected_tcp_port(sandbox, listener, request
         (sandbox.directory / f"firewall-pinned-{pinned}.json").write_text(
             json.dumps(result, indent=2)
         )
-        if not pinned:
-            assert not result["reached"], "unlisted host port reachable without any pin"
-        elif result["reached"]:
-            pytest.xfail(
-                "TODO: normal DNS pins admit private addresses and unrestricted TCP ports; ICMP capabilities recorded"
-            )
+        assert not result["reached"], (
+            f"Unexpected fixture port reached with DNS pin enabled={pinned}"
+        )
 
 
 @pytest.mark.shared_image
@@ -145,7 +144,7 @@ def test_startup_connection_and_agent_icmp_capabilities(sandbox, listener, reque
     The probe controls startup as fixture root; this is not evidence that an
     agent can execute before the real entrypoint has initialized the firewall.
     """
-    from project_sandbox import container_cli
+    from project_sandbox import container_cli, firewall, firewall_init
 
     runtime = request.config.getoption("--security-runtime")
     host = request.config.getoption("--fixture-host") or default_fixture_host(runtime)
@@ -214,7 +213,14 @@ Path('/workspace/startup.json').write_text(json.dumps(dict(before=before, after=
         and container_cli.host_build_identity(sandbox.runtime) is not None
     ):
         argv[2:2] = ["--userns=keep-id"]
-    proc = run(argv, timeout=180, check=False)
+    with tempfile.TemporaryDirectory(dir=sandbox.directory) as inputs:
+        mount = firewall.session_mount(
+            Path(inputs),
+            firewall_init.Policy(firewall_init.VERSION, "on", False, (), (), ()),
+        )
+        image_index = argv.index(sandbox.image)
+        argv[image_index:image_index] = ["--mount", mount]
+        proc = run(argv, timeout=180, check=False)
     assert proc.returncode == 0, (
         unreachable_message(runtime)
         if "fixture unreachable before firewall initialization" in proc.stdout

@@ -182,6 +182,7 @@ def render(
     warn: Callable[[str], None] | None = None,
     ca_certificates: tuple[bytes, ...] = (),
     build_ca_certificates: tuple[bytes, ...] = (),
+    labels: dict[str, str] | None = None,
 ) -> Path:
     if (base_image is None) == (base_dockerfile is None):
         raise ValueError("Provide exactly one of base_image or base_dockerfile")
@@ -223,6 +224,7 @@ def render(
 
     tmpl = templating.get_template("Dockerfile.j2")
     shared = {
+        "labels": labels or {},
         "source_before_dependencies": source_before_dependencies,
         "dependency_from": dependency_from,
         "source_after_dependencies": source_after_dependencies,
@@ -1095,6 +1097,7 @@ def render_entrypoint(
     *,
     egress_sidecar: bool = False,
     sandbox_firewall_switch: bool = False,
+    mounted_firewall: bool = False,
 ) -> Path:
     """``sandbox_firewall_switch``: a Colima sidecar image, whose firewall step
     always runs and follows the session input (isolated-sidecar-network D5)."""
@@ -1107,6 +1110,7 @@ def render_entrypoint(
         tmpl.render(
             egress_sidecar=egress_sidecar,
             sandbox_firewall_switch=sandbox_firewall_switch,
+            mounted_firewall=mounted_firewall,
         )
         + "\n",
         mode=0o755,
