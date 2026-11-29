@@ -32,3 +32,4 @@ dist/
 /.claude/skills/sbx-tui-safety/
 /.agents/skills/sbx-run-feedback/
 /.claude/skills/sbx-run-feedback/
+.devcontainer
