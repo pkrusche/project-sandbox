@@ -108,7 +108,12 @@ firewall and entrypoint after the source content.
 
 The build context defaults to the project root so existing `COPY` instructions
 keep working; use `--docker-context` if that Dockerfile expects a different
-context. If the source Dockerfile defines its own non-root user or
+context. Custom Dockerfile builds write the generated Dockerfile, entrypoint,
+firewall helper, and any configured build assets under the project's
+`.project-sandbox` directory. The chosen context must contain that directory
+and allow the builder to read the generated assets under its ignore rules.
+
+If the source Dockerfile defines its own non-root user or
 standalone UID/GID setup, project-sandbox removes those instructions and prints a
 warning. It creates its own `agent` user, matching the host UID/GID for direct
 Docker/Podman runs on Linux and defaulting to UID/GID 1000 elsewhere. If a
@@ -254,9 +259,8 @@ receives a Copilot token. Use `--agent copilot --prompt-text '…'` instead.
 
 ## Python + uv Projects
 
-For a Python project managed with uv, `--python-uv` synthesizes a base
-Dockerfile (`.project-sandbox/Dockerfile.python-uv`) instead of requiring you to
-write one or pass a positional base image:
+Use `--python-uv` to generate a base Dockerfile for a Python project managed
+with uv.
 
 ```bash
 uv run project-sandbox --python-uv --agent claude /absolute/path/to/repo
@@ -357,9 +361,8 @@ uv run project-sandbox /absolute/path/to/repo --dockerfile /absolute/path/to/rep
 
 ## Rust + Cargo Projects
 
-For a Rust project managed with Cargo, `--rust-cargo` synthesizes a base
-Dockerfile (`.project-sandbox/Dockerfile.rust-cargo`) instead of requiring a
-custom `Dockerfile` or positional base image:
+Use `--rust-cargo` to generate a base Dockerfile for a Rust project managed
+with Cargo.
 
 ```bash
 uv run project-sandbox --rust-cargo --agent claude /absolute/path/to/repo
@@ -377,8 +380,7 @@ details.
 
 ## Node.js + npm Projects
 
-For npm-based web projects, `--node-npm` synthesises the base Dockerfile
-(`.project-sandbox/Dockerfile.node-npm`) instead of you writing one:
+Use `--node-npm` to generate a base Dockerfile for an npm-based web project.
 
 ```bash
 uv run project-sandbox --node-npm --agent claude /absolute/path/to/repo
@@ -627,22 +629,28 @@ matches and the runtime confirms the image exists, the build is skipped and
 `Reusing cached image (inputs unchanged)` is printed; otherwise the image is
 rebuilt and the build duration is reported (`Built image in 12.3s`).
 
-- Auto-skip applies to the default base-image flow. `--python-uv`,
-  `--rust-cargo`, `--node-npm`, and `--dockerfile` builds use the whole project
-  as the build context, so they always invoke the build and rely on the
-  runtime's layer cache instead.
-- For the generated `--python-uv`, `--rust-cargo`, and `--node-npm` flows only,
-  the generated `.project-sandbox/Dockerfile.dockerignore` trims virtualenvs,
-  `node_modules`, and tool caches from the context (it does not exclude `.git`
-  — git version backends read it during the in-image install — nor
-  `.project-sandbox/`, whose scripts are copied into the image). User-supplied
-  `--dockerfile` builds may copy those paths and use their own ignore rules.
-  If the project already has a root `.dockerignore`, it is left
-  authoritative and no per-Dockerfile ignore files are generated.
+- Default and built-in flavor builds generate their Dockerfile, entrypoint,
+  firewall helper, and CA files in a temporary private context outside the
+  checkout. `--python-uv` and `--rust-cargo` stage the source they use for
+  offline setup. `--node-npm` stages its root and workspace manifests and lockfiles.
+- Flavor builds apply the project's ignore rules to the staged project files.
+  Podman prefers `.containerignore` when present. Without a project ignore file,
+  the launcher ignores virtualenvs, `node_modules`, and tool caches. Stale root
+  `.project-sandbox` assets and symlinks outside the project are excluded from
+  flavor staging.
+- Flavor and project-context builds invoke the builder and use its layer cache.
+  If `--no-build` rejects a flavor image created before private staging,
+  rebuild it once to refresh the label.
 - `--image-tag TAG` overrides the generated per-project image tag (see
   [Image tags](runtime.md#image-tags-and-openspec)).
 - `--force-build` rebuilds even when the cache is valid.
-- `--no-build` skips the build entirely, assuming the image already exists.
+- `--no-build` requires an existing image whose build metadata matches the
+  requested generated assets, base image reference, installed agents, build
+  UID/GID, and CA contents. Rebuild once when upgrading from older images.
+  The OCI label is a compatibility check. Rebuild when the user Dockerfile,
+  project build inputs, or the image behind a mutable base tag changes. The
+  label is unauthenticated and offers no image integrity or provenance
+  guarantee.
 - `--no-verify-dockerfile` skips the `--dockerfile` tamper-detection prompt when
   you have intentionally edited a project Dockerfile (see
   [Project Dockerfile tamper detection](runtime.md#project-dockerfile-tamper-detection));

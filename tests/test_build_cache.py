@@ -15,6 +15,35 @@ def _seed_context(context_dir: Path) -> None:
 
 
 class BuildCacheTests(TestCase):
+    def test_compatibility_fingerprint_tracks_image_inputs(self):
+        def fingerprint(
+            *,
+            base_image="debian:bookworm",
+            install_agents=("bash", "codex", "claude"),
+            host_identity=(1000, 1000),
+            ca_certificates=(b"runtime CA",),
+            build_ca_certificates=(b"build CA",),
+        ):
+            return build_cache.compatibility_fingerprint(
+                base_image=base_image,
+                generated_dockerfile=None,
+                install_agents=install_agents,
+                host_identity=host_identity,
+                ca_certificates=ca_certificates,
+                build_ca_certificates=build_ca_certificates,
+            )
+
+        expected = fingerprint()
+        for actual in (
+            fingerprint(base_image="debian:trixie"),
+            fingerprint(install_agents=("codex",)),
+            fingerprint(host_identity=(1000, 1001)),
+            fingerprint(ca_certificates=(b"new runtime CA",)),
+            fingerprint(build_ca_certificates=(b"new build CA",)),
+        ):
+            self.assertNotEqual(expected, actual)
+        self.assertEqual(expected, fingerprint(install_agents=("claude", "codex")))
+
     def test_fingerprint_is_stable_for_unchanged_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)

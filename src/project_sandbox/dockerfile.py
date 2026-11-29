@@ -365,7 +365,7 @@ def _build_setup_index(blocks: list[list[str]], stage: _DockerfileStage) -> int:
 # `uv sync` / project install — and source/artifact dirs like dist/build that a
 # project might legitimately ship. Must NOT list .project-sandbox/, whose
 # generated scripts are COPY'd into the image.
-_DOCKERIGNORE_PATTERNS = (
+DEFAULT_IGNORE_PATTERNS = (
     ".venv",
     "venv",
     "node_modules",
@@ -404,7 +404,7 @@ def render_dockerignore(
         return ()
     if (root / ".dockerignore").exists():
         return ()
-    body = "\n".join(_DOCKERIGNORE_PATTERNS) + "\n"
+    body = "\n".join(DEFAULT_IGNORE_PATTERNS) + "\n"
     out = context_dir / "Dockerfile.dockerignore"
     generated_files.write_text(out, body, encoding="utf-8")
     return (out,)
@@ -870,6 +870,8 @@ def render_python_uv_dockerfile(
     python_version: str,
     has_pyproject: bool,
     has_uvlock: bool,
+    *,
+    project_prefix: str = "",
 ) -> Path:
     """Generate a uv+Python base Dockerfile and write it to context_dir.
 
@@ -926,11 +928,11 @@ def render_python_uv_dockerfile(
             "    rm -rf /var/lib/apt/lists/*",
             "",
             "# layer 1: install deps only (rebuilds only when pyproject.toml/uv.lock change)",
-            "COPY pyproject.toml uv.lock ./",
+            f"COPY {project_prefix}pyproject.toml {project_prefix}uv.lock ./",
             "RUN uv sync --frozen --no-install-project",
             "",
             "# layer 2: install the project so 'uv run' works offline inside the sandbox",
-            "COPY . .",
+            f"COPY {project_prefix or '.'} .",
             'RUN uv sync --frozen && chown -R "${AGENT_UID}:${AGENT_GID}" /opt/uv-cache /opt/venv /opt/uv-python',
         ]
     out = context_dir / "Dockerfile.python-uv"
@@ -946,6 +948,7 @@ def render_rust_cargo_dockerfile(
     *,
     workspace_members: list[str] | None = None,
     workspace_root_is_package: bool = False,
+    project_prefix: str = "",
 ) -> Path:
     """Generate a Rust/cargo base Dockerfile and write it to context_dir.
 
@@ -988,7 +991,13 @@ def render_rust_cargo_dockerfile(
     ).render(
         base_image=base_image,
         warm_cache=has_cargo_toml and has_cargo_lock,
-        member_copies=[_literal_copy(f"{m}/Cargo.toml", f"{m}/") for m in members],
+        manifest_copy=json.dumps(
+            [f"{project_prefix}Cargo.toml", f"{project_prefix}Cargo.lock", "./"]
+        ),
+        member_copies=[
+            _literal_copy(f"{project_prefix}{m}/Cargo.toml", f"{m}/") for m in members
+        ],
+        project_copy=json.dumps([project_prefix or ".", "."]),
         stub_dirs=stub_dirs,
     )
     out = context_dir / "Dockerfile.rust-cargo"
@@ -1024,6 +1033,7 @@ def render_node_npm_dockerfile(
     lockfiles: list[str],
     workspace_members: list[str] | None = None,
     has_playwright: bool = False,
+    project_prefix: str = "",
 ) -> Path:
     """Generate a Node.js/npm base Dockerfile with headless Chromium.
 
@@ -1064,10 +1074,15 @@ def render_node_npm_dockerfile(
         "",
         "# dependency layer: manifests and lockfile only (rebuilds only when they change)",
         f"WORKDIR {NODE_NPM_PROJECT_DIR}",
-        "COPY " + " ".join(["package.json", *lockfiles]) + " ./",
+        "COPY "
+        + " ".join(f"{project_prefix}{name}" for name in ("package.json", *lockfiles))
+        + " ./",
     ]
     for member in workspace_members or []:
-        lines.append("COPY " + json.dumps([f"{member}/package.json", f"{member}/"]))
+        lines.append(
+            "COPY "
+            + json.dumps([f"{project_prefix}{member}/package.json", f"{member}/"])
+        )
     # npm leaves node_modules absent when the project has no dependencies.
     lines.append(
         "RUN npm ci --no-audit --no-fund && mkdir -p node_modules && du -sh node_modules"

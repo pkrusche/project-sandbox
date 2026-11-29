@@ -37,6 +37,7 @@ from . import (
     egress_sidecar,
     firewall,
     firewall_init,
+    flavor_context,
     generated_files,
     implicit_mounts,
     internet_proxy,
@@ -985,13 +986,11 @@ def _main_scoped(
             args.agent_proxy, hostname=proxy_hostname
         )
 
-    # Validate fatal inputs BEFORE creating a worktree, so a bad build source,
-    # missing prompt, or unwritable log path fails without first orphaning a
-    # branch/worktree. _resolve_build_source also writes the synthesised
-    # python-uv/rust-cargo Dockerfile, but only into .project-sandbox
-    # (project-level, not the worktree).
-    # Acquire before even synthesized Dockerfiles are written; release after
-    # image selection, before staging the session's independent private inputs.
+    # Validate the build source before creating a worktree. Hold the build
+    # lock through image selection, before allocating private session inputs.
+    private_flavor = (
+        runtime is not None and runtime.is_container and _synthesises_dockerfile(args)
+    )
     context_resources = resources.enter_context(
         invocation.resource("release build context", contextlib.ExitStack())
     )
@@ -1000,13 +999,19 @@ def _main_scoped(
             "release build lock", build_cache.build_lock(project / ".project-sandbox")
         )
     )
-    _validate_generated_dirs(project)
-    context_dir = ensure_dir(project / ".project-sandbox")
+    context_dir = project / ".project-sandbox"
+    if not private_flavor:
+        _validate_generated_dirs(project)
+        ensure_dir(context_dir)
     if is_chroot:
         base_image, base_dockerfile, build_context = None, None, context_dir
     else:
         base_image, base_dockerfile, build_context = _resolve_build_source(
-            args, project=project, context_dir=context_dir
+            args,
+            project=project,
+            context_dir=context_dir,
+            write_generated=not private_flavor,
+            warn_missing=not private_flavor,
         )
     # Resolve the injected API key values once, before any worktree or image
     # work: a missing env var or env file fails fast here, and the argv
@@ -1051,7 +1056,8 @@ def _main_scoped(
                     project, wt.bookmark
                 )
         invocation.check_stop()
-        _validate_generated_dirs(workspace)
+        if not private_flavor:
+            _validate_generated_dirs(workspace)
         if run_agent and args.vcs_access != "full":
             try:
                 vcs_layout = vcs_access.inspect(workspace)
@@ -1087,9 +1093,7 @@ def _main_scoped(
                 ca_option="--ca-cert",
             )
         if not is_chroot and (args.python_uv or args.node_npm) and args.branch:
-            # The venv / npm workspace manifests must match the tree mounted at
-            # /workspace. Keep generated
-            # assets inside that build context so COPY paths remain valid.
+            # The venv and npm manifests must match the mounted workspace.
             if workspace.resolve() != project.resolve():
                 # The preliminary source is discarded below. Release its
                 # context before taking another lock, avoiding lock inversion
@@ -1103,10 +1107,7 @@ def _main_scoped(
                     )
                 )
                 context_owned = True
-            context_dir = ensure_dir(workspace / ".project-sandbox")
-            base_image, base_dockerfile, build_context = _resolve_build_source(
-                args, project=workspace, context_dir=context_dir
-            )
+            build_context = workspace
         implicit_mounts.validate_sources(
             project,
             workspace=workspace,
@@ -1118,22 +1119,54 @@ def _main_scoped(
             # Generation used to refresh credentials and remove legacy copies
             # from the checkout. Only the build-context cleanup is needed now.
             config_agents.clear_legacy_build_credentials(context_dir, available_agents)
-        generated_files.remove(context_dir / "api-keys.env")
-        # Retire assets from older releases inside the managed build context.
-        # The project's editor configuration has no ownership marker.
-        for name in (
-            "Dockerfile.devcontainer",
-            "Dockerfile.devcontainer.dockerignore",
-            "init-firewall-devcontainer.sh",
-            "project-sandbox-devcontainer-init",
-        ):
-            generated_files.remove(context_dir / name)
-        for name in ("claude-devcontainer", "codex-devcontainer"):
-            generated_files.remove(context_dir / name, recursive=True)
+        if not private_flavor:
+            generated_files.remove(context_dir / "api-keys.env")
+            # Retire assets from older releases inside the managed context.
+            for name in (
+                "Dockerfile.devcontainer",
+                "Dockerfile.devcontainer.dockerignore",
+                "init-firewall-devcontainer.sh",
+                "project-sandbox-devcontainer-init",
+            ):
+                generated_files.remove(context_dir / name)
+            for name in ("claude-devcontainer", "codex-devcontainer"):
+                generated_files.remove(context_dir / name, recursive=True)
+        image_context = context_dir
         labels = {firewall.POLICY_LABEL: str(firewall_init.VERSION)}
         if not is_chroot:
+            if runtime is not None and (base_dockerfile is None or private_flavor):
+                image_context = context_resources.enter_context(
+                    build_cache.private_context()
+                )
+                if private_flavor:
+                    try:
+                        _, base_dockerfile, _ = _resolve_build_source(
+                            args,
+                            project=build_context,
+                            context_dir=image_context,
+                            staging_runtime=runtime,
+                        )
+                    except (OSError, ValueError) as exc:
+                        raise SystemExit(
+                            f"Could not stage flavor build inputs: {exc}"
+                        ) from exc
+                build_context = image_context
+            labels[build_cache.COMPATIBILITY_LABEL] = (
+                build_cache.compatibility_fingerprint(
+                    base_image=base_image,
+                    generated_dockerfile=base_dockerfile
+                    if _synthesises_dockerfile(args)
+                    else None,
+                    install_agents=available_agents,
+                    host_identity=container_cli.host_build_identity(runtime)
+                    if runtime
+                    else None,
+                    ca_certificates=ca_certificates,
+                    build_ca_certificates=build_ca_certificates,
+                )
+            )
             dockerfile.render(
-                context_dir,
+                image_context,
                 base_image=base_image,
                 base_dockerfile=base_dockerfile,
                 build_context=build_context,
@@ -1143,31 +1176,26 @@ def _main_scoped(
                 labels=labels,
                 warn=print,
             )
-        # Trim the whole-project build context only for the generated
-        # python-uv/rust-cargo/node-npm flows, whose excluded paths we know are
-        # not build inputs. User-supplied --dockerfile builds are left
-        # untouched so an injected ignore file can't break a COPY they rely on.
-        if not is_chroot and _synthesises_dockerfile(args):
+        # The explicit asset-generation command still emits inspectable files.
+        if not private_flavor and not is_chroot and _synthesises_dockerfile(args):
             dockerfile.render_dockerignore(context_dir, build_context=build_context)
         if not is_chroot:
-            dockerfile.render_entrypoint(context_dir, mounted_firewall=True)
-            firewall.render_helper(context_dir)
+            dockerfile.render_entrypoint(image_context, mounted_firewall=True)
+            firewall.render_helper(image_context)
         else:
             chroot.render(context_dir)
 
-        # Render only secret-free agent configuration before the image build.
-        # The build context may be the whole project and synthesized Dockerfiles
-        # use ``COPY . .``, so a proxy provider file rendered here could leak the
-        # gateway key into the build context or an image layer.  This call also
-        # removes secret-bearing proxy files left by an interrupted prior run.
-        config_agents.render(
-            context_dir,
-            pi_ollama=pi_ollama_enabled,
-            ollama_models=args.ollama_model,
-            ollama_base_url=ollama_base_url,
-        )
-        _write_project_sandbox_gitignore(context_dir)
-        _update_project_gitignore(context_dir.parent)
+        if not private_flavor:
+            # Custom Dockerfiles may copy the project. Keep session credentials
+            # in the private configuration rendered after the build.
+            config_agents.render(
+                context_dir,
+                pi_ollama=pi_ollama_enabled,
+                ollama_models=args.ollama_model,
+                ollama_base_url=ollama_base_url,
+            )
+            _write_project_sandbox_gitignore(context_dir)
+            _update_project_gitignore(context_dir.parent)
 
         if run_agent is None and not args.build_only:
             _print_next_steps(
@@ -1184,8 +1212,12 @@ def _main_scoped(
                 "[W] Apple container system is unavailable. Check that it is installed and running."
             )
 
-        tracked_dockerfiles = _tracked_project_dockerfiles(base_dockerfile, context_dir)
-        if runtime.is_container and not args.no_verify_dockerfile:
+        tracked_dockerfiles = (
+            []
+            if private_flavor
+            else _tracked_project_dockerfiles(base_dockerfile, context_dir)
+        )
+        if tracked_dockerfiles and not args.no_verify_dockerfile:
             warnings = dockerfile_checksum.changed_warnings(
                 context_dir, tracked_dockerfiles
             )
@@ -1226,7 +1258,7 @@ def _main_scoped(
             if runtime.is_container and not args.no_build:
                 host_identity = container_cli.host_build_identity(runtime)
                 fingerprint = build_cache.compute_fingerprint(
-                    context_dir,
+                    image_context,
                     extra={
                         "image_tag": args.image_tag,
                         "runtime": runtime.key,
@@ -1238,9 +1270,11 @@ def _main_scoped(
                         ),
                     },
                 )
-                context_is_sandbox = build_context.resolve(
+                # Project-backed inputs can change independently of the runtime
+                # compatibility label. Let the builder cache their layers.
+                cacheable = not private_flavor and build_context.resolve(
                     strict=False
-                ) == context_dir.resolve(strict=False)
+                ) == image_context.resolve(strict=False)
                 # A legacy or mismatched image is a cache miss for an ordinary build.
                 current_image_id = None
                 if container_cli.image_exists(runtime, args.image_tag):
@@ -1253,7 +1287,7 @@ def _main_scoped(
                 cache_hit = (
                     current_image_id is not None
                     and not args.force_build
-                    and context_is_sandbox
+                    and cacheable
                     and build_cache.is_cache_valid(
                         context_dir,
                         image_tag=args.image_tag,
@@ -1278,10 +1312,10 @@ def _main_scoped(
                     ) as build_proxy_environment:
                         rc = container_cli.build_image(
                             runtime=runtime,
-                            context_dir=context_dir,
+                            context_dir=image_context,
                             image_tag=args.image_tag,
                             build_context=build_context,
-                            dockerfile_path=context_dir / "Dockerfile",
+                            dockerfile_path=image_context / "Dockerfile",
                             build_args=build_network.build_args(
                                 build_proxy_environment or {}
                             ),
@@ -1296,15 +1330,15 @@ def _main_scoped(
                     current_image_id = container_cli.image_identity(
                         runtime, args.image_tag, required_labels=labels
                     )
-                    build_cache.write_state(
-                        context_dir,
-                        image_tag=args.image_tag,
-                        fingerprint=fingerprint,
-                        image_id=current_image_id,
-                    )
-                    # Record the trusted baseline after a real build into the masked
-                    # .project-sandbox dir the sandbox cannot reach.
-                    dockerfile_checksum.record(context_dir, tracked_dockerfiles)
+                    if not private_flavor:
+                        build_cache.write_state(
+                            context_dir,
+                            image_tag=args.image_tag,
+                            fingerprint=fingerprint,
+                            image_id=current_image_id,
+                        )
+                        # Record the trusted baseline in the masked directory.
+                        dockerfile_checksum.record(context_dir, tracked_dockerfiles)
                     print(f"Built image in {time.monotonic() - start:.1f}s")
             elif runtime.is_container:
                 if not container_cli.image_exists(runtime, args.image_tag):
@@ -1734,13 +1768,13 @@ def _main_scoped(
             cleanup("release service forwarding", plan.close)
         if internet_proxy_relay is not None:
             cleanup("close Internet proxy relay", internet_proxy_relay.close)
-        if context_owned:
+        if context_owned and not private_flavor:
             cleanup(
                 "remove staged environment",
                 generated_files.remove,
                 context_dir / "api-keys.env",
             )
-        if context_owned and args.agent_proxy:
+        if context_owned and not private_flavor and args.agent_proxy:
             for secret_file in (
                 context_dir / "pi" / "models.json",
                 context_dir / "opencode" / "opencode.json",
@@ -2583,7 +2617,6 @@ def _dry_run(
         print(f"Would install build CA before downloads in {images}: {certificate}")
     for certificate in args.ca_cert:
         print(f"Would bake CA certificate into sandbox image: {certificate}")
-    print(f"Would render sandbox assets under: {context_dir}")
     preview_runtime = (
         container_cli.select_runtime(
             args.runtime, dry_run=True, colima_profile=args.colima_profile
@@ -2591,6 +2624,13 @@ def _dry_run(
         if run_agent or args.build_only
         else None
     )
+    private_flavor = (
+        preview_runtime is not None
+        and preview_runtime.is_container
+        and _synthesises_dockerfile(args)
+    )
+    if not private_flavor:
+        print(f"Would render sandbox assets under: {context_dir}")
     if (
         args.build_proxy
         and preview_runtime == container_cli.APPLE_CONTAINER
@@ -2610,6 +2650,20 @@ def _dry_run(
         _, base_dockerfile, build_context = _resolve_build_source(
             args, project=asset_project, context_dir=context_dir, write_generated=False
         )
+    image_context = context_dir
+    if (
+        preview_runtime is not None
+        and preview_runtime.is_container
+        and (base_dockerfile is None or private_flavor)
+    ):
+        image_context = build_cache.private_context_root() / "preview"
+        if private_flavor and base_dockerfile is not None:
+            base_dockerfile = image_context / base_dockerfile.name
+            if not args.no_build:
+                print(f"Would stage flavor build inputs from: {build_context}")
+        build_context = image_context
+        if not args.no_build:
+            print(f"Would use private build context: {build_context}")
     if base_dockerfile is not None:
         if _synthesises_dockerfile(args):
             print(f"Would write synthesised Dockerfile: {base_dockerfile}")
@@ -2619,10 +2673,11 @@ def _dry_run(
                 print(warning)
         print(f"Would use build context: {build_context}")
 
-    for warning in dockerfile_checksum.changed_warnings(
-        context_dir, _tracked_project_dockerfiles(base_dockerfile, context_dir)
-    ):
-        print(warning)
+    if not private_flavor:
+        for warning in dockerfile_checksum.changed_warnings(
+            context_dir, _tracked_project_dockerfiles(base_dockerfile, context_dir)
+        ):
+            print(warning)
 
     if run_agent is None and not args.build_only:
         print(
@@ -2638,10 +2693,10 @@ def _dry_run(
     if runtime.is_container and not args.no_build:
         container_cli.build_image(
             runtime=runtime,
-            context_dir=context_dir,
+            context_dir=image_context,
             image_tag=args.image_tag,
             build_context=build_context,
-            dockerfile_path=context_dir / "Dockerfile",
+            dockerfile_path=image_context / "Dockerfile",
             preview_build_args=(
                 build_network.redacted_build_args(build_network.environment(""))
                 if args.build_proxy
@@ -3218,6 +3273,8 @@ def _resolve_build_source(
     project: Path,
     context_dir: Path,
     write_generated: bool = True,
+    warn_missing: bool = True,
+    staging_runtime: container_cli.Runtime | None = None,
 ) -> tuple[str | None, Path | None, Path]:
     if args.docker_context and not args.dockerfile:
         raise SystemExit("--docker-context requires --dockerfile")
@@ -3234,6 +3291,11 @@ def _resolve_build_source(
     if python_uv and rust_cargo:
         raise SystemExit("--python-uv and --rust-cargo are mutually exclusive")
     node_npm = getattr(args, "node_npm", False)
+    project_prefix = f"{flavor_context.PROJECT_DIR}/" if staging_runtime else ""
+    stage_project = (
+        staging_runtime is not None and write_generated and not args.no_build
+    )
+    prefer_containerignore = staging_runtime == container_cli.PODMAN
     if node_npm and python_uv:
         raise SystemExit("--node-npm and --python-uv are mutually exclusive")
     if node_npm and rust_cargo:
@@ -3262,24 +3324,29 @@ def _resolve_build_source(
         has_pyproject = (project / "pyproject.toml").exists()
         has_uvlock = (project / "uv.lock").exists()
 
-        if not has_pyproject:
+        if warn_missing and not has_pyproject:
             print(
                 "[W] --python-uv: pyproject.toml not found — "
                 "cache-warming step will be skipped."
             )
-        if not has_uvlock:
+        if warn_missing and not has_uvlock:
             print(
                 "[W] --python-uv: uv.lock not found — "
                 "cache-warming step will be skipped."
             )
 
         generated = context_dir / "Dockerfile.python-uv"
+        if stage_project and has_pyproject and has_uvlock:
+            flavor_context.stage(
+                project, context_dir, prefer_containerignore=prefer_containerignore
+            )
         if write_generated:
             generated = dockerfile.render_python_uv_dockerfile(
                 context_dir,
                 python_version=effective_version,
                 has_pyproject=has_pyproject,
                 has_uvlock=has_uvlock,
+                project_prefix=project_prefix,
             )
         return None, generated, project
 
@@ -3292,12 +3359,12 @@ def _resolve_build_source(
         has_cargo_toml = (project / "Cargo.toml").exists()
         has_cargo_lock = (project / "Cargo.lock").exists()
 
-        if not has_cargo_toml:
+        if warn_missing and not has_cargo_toml:
             print(
                 "[W] --rust-cargo: Cargo.toml not found — "
                 "cache-warming step will be skipped."
             )
-        if not has_cargo_lock:
+        if warn_missing and not has_cargo_lock:
             print(
                 "[W] --rust-cargo: Cargo.lock not found — "
                 "cache-warming step will be skipped."
@@ -3308,6 +3375,10 @@ def _resolve_build_source(
         )
 
         generated = context_dir / "Dockerfile.rust-cargo"
+        if stage_project and has_cargo_toml and has_cargo_lock:
+            flavor_context.stage(
+                project, context_dir, prefer_containerignore=prefer_containerignore
+            )
         if write_generated:
             generated = dockerfile.render_rust_cargo_dockerfile(
                 context_dir,
@@ -3316,6 +3387,7 @@ def _resolve_build_source(
                 has_cargo_lock=has_cargo_lock,
                 workspace_members=ws_members if is_workspace else None,
                 workspace_root_is_package=ws_root_is_pkg,
+                project_prefix=project_prefix,
             )
         return None, generated, project
 
@@ -3343,12 +3415,25 @@ def _resolve_build_source(
 
         workspace_members = _detect_npm_workspaces(project, project / lockfiles[0])
         generated = context_dir / "Dockerfile.node-npm"
+        if stage_project:
+            files = [Path(name) for name in ("package.json", *lockfiles)]
+            files.extend(Path(member) / "package.json" for member in workspace_members)
+            flavor_context.stage(
+                project,
+                context_dir,
+                files=files,
+                prefer_containerignore=prefer_containerignore,
+            )
         if write_generated:
+            lock_root = (
+                context_dir / flavor_context.PROJECT_DIR if stage_project else project
+            )
             generated = dockerfile.render_node_npm_dockerfile(
                 context_dir,
                 lockfiles=lockfiles,
                 workspace_members=workspace_members,
-                has_playwright=_lockfile_has_playwright(project / lockfiles[0]),
+                has_playwright=_lockfile_has_playwright(lock_root / lockfiles[0]),
+                project_prefix=project_prefix,
             )
         return None, generated, project
 

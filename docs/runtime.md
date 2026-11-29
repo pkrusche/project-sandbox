@@ -58,11 +58,11 @@ Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
 `-- .project-sandbox/
     |-- .gitignore                     # local safeguard
     |-- .build-state.json              # cached build fingerprint (default flow)
-    |-- Dockerfile                     # generated for direct CLI runs
-    |-- Dockerfile.python-uv           # only with --python-uv
-    |-- Dockerfile.rust-cargo          # only with --rust-cargo
-    |-- Dockerfile.node-npm            # only with --node-npm
-    |-- Dockerfile.dockerignore        # generated build flows without root .dockerignore
+    |-- Dockerfile                     # asset generation and custom Dockerfile builds
+    |-- Dockerfile.python-uv           # explicit asset generation with --python-uv
+    |-- Dockerfile.rust-cargo          # explicit asset generation with --rust-cargo
+    |-- Dockerfile.node-npm            # explicit asset generation with --node-npm
+    |-- Dockerfile.dockerignore        # flavor asset generation without root .dockerignore
     |-- entrypoint.sh                  # container PID 1
     |-- init-firewall.sh               # static firewall helper
     |-- claude/settings.json
@@ -74,8 +74,11 @@ Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
     `-- sessions/                      # unsupervised-mode logs
 ```
 
-The launcher keeps per-run firewall policy under `session-inputs/` in the
-private state tree and removes it during session cleanup.
+Default and built-in flavor builds use a temporary private build context under
+`$XDG_STATE_HOME/project-sandbox/build-contexts/`. Flavor builds place project
+inputs under `project/` inside that context and generate launcher assets beside
+it. The launcher keeps per-run firewall policy under `session-inputs/` in the
+same private state tree and removes it during session cleanup.
 
 ### Upgrading from generated devcontainers
 

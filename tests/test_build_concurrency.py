@@ -206,6 +206,7 @@ class BuildConcurrencyTests(TestCase):
             finish_session.set()
             self.assert_finished()
         self.assertEqual(len(self.built), 1)
+        self.assertTrue(all(not path.exists() for path, _, _ in self.built))
         self.assertNotIn(b"strict.example", self.built[0][1])
         self.assertIn(b"strict.example", policies["first"])
         self.assertNotIn(b"permissive.example", policies["first"])

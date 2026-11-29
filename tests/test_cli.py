@@ -3948,10 +3948,12 @@ class BuildOnlyTests(TestCase):
                     project = Path(tmp)
                     context = project / ".project-sandbox"
 
-                    def build_image(*, context_dir, context=context, **_kwargs):
+                    def build_image(
+                        *, context_dir, project=project, context=context, **_kwargs
+                    ):
                         script = (context_dir / "init-firewall.sh").read_text()
                         self.assertTrue(script.startswith("#!/usr/bin/python3 -I"))
-                        self.assertEqual(context_dir, context)
+                        self.assertFalse(context_dir.is_relative_to(project))
                         self.assertIn(
                             "pi-coding-agent@", (context_dir / "Dockerfile").read_text()
                         )
@@ -4045,7 +4047,7 @@ class BuildOnlyTests(TestCase):
                         )
                         build.assert_called_once()
                         run.assert_called_once()
-                        self.assertTrue((context / "init-firewall.sh").exists())
+                        self.assertFalse((context / "init-firewall.sh").exists())
                         services = prepare.call_args.args[1]
                         self.assertIn(
                             ("Ollama", 11434),
@@ -4248,6 +4250,9 @@ class BuildCacheReuseTests(TestCase):
         image_exists: bool,
         extra_args: list[str] | None = None,
         base_image: str | None = "python:3.12-slim",
+        inspect_build=None,
+        runtime: cli.container_cli.Runtime = cli.container_cli.DOCKER,
+        build_only: bool = False,
     ) -> tuple[int, str, Mock]:
         host_home = project / "home"
         paths = _agent_paths(host_home)
@@ -4263,20 +4268,25 @@ class BuildCacheReuseTests(TestCase):
             patch.object(
                 cli.container_cli,
                 "select_runtime",
-                return_value=cli.container_cli.DOCKER,
+                return_value=runtime,
             ),
             patch.object(cli.container_cli, "ensure_system_started", return_value=0),
             patch.object(cli.container_cli, "image_exists", return_value=image_exists),
             patch.object(
-                cli.container_cli, "build_image", return_value=0
+                cli.local_service_network, "uses_local_pasta", return_value=False
+            ),
+            patch.object(
+                cli.container_cli,
+                "build_image",
+                return_value=0,
+                side_effect=inspect_build,
             ) as build_image,
             patch.object(cli.container_cli, "run", return_value=0),
             contextlib.redirect_stdout(out),
         ):
             rc = cli.main(
                 [
-                    "--agent",
-                    "claude",
+                    *(["--build-only"] if build_only else ["--agent", "claude"]),
                     *(extra_args or []),
                     *positional,
                 ]
@@ -4292,7 +4302,7 @@ class BuildCacheReuseTests(TestCase):
         for has_lock in (True, False):
             with self.subTest(has_lock=has_lock), tempfile.TemporaryDirectory() as tmp:
                 project = Path(tmp) / "main"
-                workspace = Path(tmp) / "branch"
+                workspace = Path(tmp).resolve() / "branch"
                 project.mkdir()
                 workspace.mkdir()
                 _make_git_repo(project)
@@ -4302,6 +4312,26 @@ class BuildCacheReuseTests(TestCase):
                 )
                 if has_lock:
                     (workspace / "uv.lock").write_text("version = 1\n")
+                (workspace / "branch.py").write_text("# branch only\n")
+
+                def inspect_build(*, has_lock=has_lock, **kwargs):
+                    context = kwargs["context_dir"]
+                    self.assertEqual(kwargs["build_context"], context)
+                    self.assertEqual(
+                        context.parent, cli.build_cache.private_context_root()
+                    )
+                    generated = (context / "Dockerfile.python-uv").read_text()
+                    self.assertEqual("RUN uv sync --frozen" in generated, has_lock)
+                    if has_lock:
+                        self.assertIn("COPY project/ .", generated)
+                        self.assertTrue((context / "project" / "branch.py").is_file())
+                        self.assertFalse(
+                            (context / "project" / ".project-sandbox").exists()
+                        )
+                    else:
+                        self.assertFalse((context / "project").exists())
+                    return 0
+
                 with patch.object(
                     cli, "_setup_worktree", return_value=(None, workspace)
                 ):
@@ -4310,16 +4340,12 @@ class BuildCacheReuseTests(TestCase):
                         image_exists=True,
                         extra_args=["--python-uv", "--branch", "feature"],
                         base_image=None,
+                        inspect_build=inspect_build,
                     )
                 self.assertEqual(rc, 0)
                 build.assert_called_once()
-                self.assertEqual(build.call_args.kwargs["build_context"], workspace)
-                context = workspace / ".project-sandbox"
-                self.assertEqual(build.call_args.kwargs["context_dir"], context)
-                generated = (context / "Dockerfile.python-uv").read_text()
-                self.assertEqual("RUN uv sync --frozen" in generated, has_lock)
-                self.assertTrue((context / "Dockerfile.dockerignore").is_file())
-                self.assertFalse((workspace / ".devcontainer").exists())
+                self.assertFalse(build.call_args.kwargs["build_context"].exists())
+                self.assertFalse((workspace / ".project-sandbox").exists())
 
     def test_first_run_builds_and_records_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4404,26 +4430,164 @@ class BuildCacheReuseTests(TestCase):
             self.assertEqual(rc, 0)
             build_image.assert_called_once()
 
-    def test_python_uv_run_generates_dockerignore_but_base_image_does_not(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            project = self._make_project(tmp)
-            self._run(project, image_exists=False)  # base-image flow
-            self.assertFalse(
-                (project / ".project-sandbox" / "Dockerfile.dockerignore").exists()
-            )
-
+    def test_python_uv_stages_sources_and_scopes_project_ignore_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             project = self._make_project(tmp)
             (project / "pyproject.toml").write_text(
                 "[project]\nname='d'\n", encoding="utf-8"
             )
             (project / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            (project / ".dockerignore").write_text(
+                "/cache/\n**/*.md\n!README.md\n**.token\n!**example.token\n"
+            )
+            (project / ".project-sandbox").mkdir()
+            stale = project / ".project-sandbox" / "entrypoint.sh"
+            stale.write_text("stale launcher asset\n")
+            (project / "README-link.md").symlink_to("README.md")
+            (project / "stale-link").symlink_to(".project-sandbox/entrypoint.sh")
+            (project / "outside-link").symlink_to("../outside.txt")
+
+            def inspect_build(**kwargs):
+                context = kwargs["build_context"]
+                self.assertEqual(
+                    (context / ".dockerignore").read_text().splitlines(),
+                    [
+                        "project/cache",
+                        "project/**/*.md",
+                        "!project/README.md",
+                        "project/**/*.token",
+                        "!project/**/*example.token",
+                    ],
+                )
+                self.assertTrue((context / "entrypoint.sh").is_file())
+                source = context / "project"
+                self.assertTrue((source / "README-link.md").is_symlink())
+                self.assertEqual((source / "README-link.md").read_text(), "# demo\n")
+                self.assertFalse((source / "outside-link").is_symlink())
+                self.assertFalse((source / "stale-link").is_symlink())
+                self.assertFalse((source / ".project-sandbox").exists())
+                return 0
+
+            self._run(
+                project,
+                image_exists=False,
+                extra_args=["--python-uv"],
+                base_image=None,
+                inspect_build=inspect_build,
+            )
+            self.assertEqual(list(stale.parent.iterdir()), [stale])
+            self.assertEqual(stale.read_text(), "stale launcher asset\n")
+
+    def test_flavor_no_build_checks_the_same_label_without_staging_sources(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._make_project(tmp)
+            (project / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+            (project / "uv.lock").write_text("version = 1\n")
             self._run(
                 project, image_exists=False, extra_args=["--python-uv"], base_image=None
             )
-            self.assertTrue(
-                (project / ".project-sandbox" / "Dockerfile.dockerignore").exists()
+            built_labels = cli.container_cli.image_identity.call_args.kwargs[
+                "required_labels"
+            ]
+            with patch.object(cli.flavor_context, "stage") as stage:
+                rc, _, build = self._run(
+                    project,
+                    image_exists=True,
+                    extra_args=["--python-uv", "--no-build"],
+                    base_image=None,
+                )
+            self.assertEqual(rc, 0)
+            build.assert_not_called()
+            stage.assert_not_called()
+            self.assertEqual(
+                cli.container_cli.image_identity.call_args.kwargs["required_labels"],
+                built_labels,
             )
+
+    def test_cargo_stages_workspace_and_respects_podman_ignore_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._make_project(tmp)
+            (project / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
+            (project / "Cargo.lock").write_text("version = 4\n")
+            member = project / "crates" / "demo"
+            (member / "src").mkdir(parents=True)
+            (member / "Cargo.toml").write_text('[package]\nname = "demo"\n')
+            (member / "src" / "lib.rs").write_text("// project code\n")
+            (project / ".dockerignore").write_text("crates\n")
+            (project / ".containerignore").write_text("/cache/\n**/target\n")
+            (member / "target").mkdir()
+
+            def inspect_build(**kwargs):
+                context = kwargs["build_context"]
+                self.assertEqual(
+                    (context / ".dockerignore").read_text(),
+                    "project/cache\nproject/**/target\n",
+                )
+                generated = (context / "Dockerfile.rust-cargo").read_text()
+                self.assertIn(
+                    'COPY ["project/crates/demo/Cargo.toml", "crates/demo/"]', generated
+                )
+                self.assertIn('COPY ["project/", "."]', generated)
+                staged = context / "project" / "crates" / "demo"
+                self.assertTrue((staged / "Cargo.toml").is_file())
+                self.assertTrue((staged / "src" / "lib.rs").is_file())
+                self.assertFalse((staged / "target").exists())
+                return 0
+
+            rc, _, build = self._run(
+                project,
+                image_exists=False,
+                extra_args=["--rust-cargo"],
+                base_image=None,
+                inspect_build=inspect_build,
+                runtime=cli.container_cli.PODMAN,
+            )
+            self.assertEqual(rc, 0)
+            build.assert_called_once()
+
+    def test_npm_stages_only_the_manifests_and_lockfiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _make_npm_project(
+                Path(tmp),
+                package_json={"workspaces": ["packages/*"]},
+                workspace_members=("packages/ui",),
+            )
+            (project / "packages" / "ui" / "main.js").write_text("// project code\n")
+
+            def inspect_build(**kwargs):
+                context = kwargs["build_context"]
+                staged = context / "project"
+                self.assertEqual(
+                    {
+                        path.relative_to(staged).as_posix()
+                        for path in staged.rglob("*")
+                        if path.is_file()
+                    },
+                    {"package.json", "package-lock.json", "packages/ui/package.json"},
+                )
+                generated = (context / "Dockerfile.node-npm").read_text()
+                self.assertIn(
+                    "COPY project/package.json project/package-lock.json ./", generated
+                )
+                self.assertIn(
+                    'COPY ["project/packages/ui/package.json", "packages/ui/"]',
+                    generated,
+                )
+                return 0
+
+            rc, _, build = self._run(
+                project,
+                image_exists=False,
+                extra_args=["--node-npm"],
+                base_image=None,
+                inspect_build=inspect_build,
+                build_only=True,
+            )
+            self.assertEqual(rc, 0)
+            build.assert_called_once()
+            self.assertFalse((project / ".project-sandbox").exists())
 
     def test_python_uv_whole_project_context_never_skips(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4513,11 +4677,8 @@ class PythonUvFlagTests(TestCase):
                     ],
                 )
             self.assertEqual(rc, 0)
-            self.assertIn(f"Would use build context: {workspace}", output)
-            self.assertIn(
-                f"Would render sandbox assets under: {workspace / '.project-sandbox'}",
-                output,
-            )
+            self.assertIn(f"Would stage flavor build inputs from: {workspace}", output)
+            self.assertIn("Would use private build context:", output)
             self.assertFalse(workspace.exists())
             self.assertFalse((project / ".project-sandbox").exists())
 
@@ -6786,11 +6947,9 @@ class NodeNpmFlagTests(TestCase):
                     project,
                 )
             self.assertEqual(rc, 0)
-        self.assertIn(
-            f"Would write synthesised Dockerfile: "
-            f"{workspace / '.project-sandbox' / 'Dockerfile.node-npm'}",
-            output,
-        )
+        self.assertIn(f"Would stage flavor build inputs from: {workspace}", output)
+        self.assertIn("Would use private build context:", output)
+        self.assertIn("Dockerfile.node-npm", output)
 
 
 class TerminationSignalTests(TestCase):
@@ -7197,11 +7356,15 @@ class CopilotAgentTests(TestCase):
         self.assertEqual(allowed["api.individual.githubcopilot.com"], 443)
         self.assertNotIn("api.openai.com", allowed)
 
-    def test_launch_installs_copilot_in_image(self) -> None:
+    def test_launch_requires_image_compatible_with_copilot(self) -> None:
         runner = _copilot_runner(pass_result=(0, COPILOT_PAT))
-        self._launch(runner=runner)
-        dockerfile_text = (self.project / ".project-sandbox" / "Dockerfile").read_text()
-        self.assertIn("npm install -g @github/copilot@", dockerfile_text)
+        with patch.object(
+            container_cli,
+            "image_identity",
+            side_effect=container_cli.IncompatibleImage("rebuild"),
+        ):
+            with self.assertRaisesRegex(container_cli.IncompatibleImage, "rebuild"):
+                self._launch(runner=runner)
 
     def test_no_forward_credentials_launch_skips_lookup_and_mount(self) -> None:
         out = io.StringIO()

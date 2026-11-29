@@ -47,14 +47,11 @@ dry-run must not write files or start containers.
 `build_cache.py` fingerprints the generated build inputs and records the
 fingerprint plus image tag in `.project-sandbox/.build-state.json`. `cli.py`
 skips the build when the fingerprint matches and `container_cli.image_exists()`
-confirms the image is present; auto-skip is limited to the default flow where the
-build context equals the generated `.project-sandbox` dir. `dockerfile.render_dockerignore()` writes a scoped `Dockerfile.dockerignore` file
-(BuildKit's per-Dockerfile ignore convention) for the synthesized whole-project flows
-(`--python-uv`, `--rust-cargo`, and `--node-npm`) so they don't tar
-virtualenvs/caches to the daemon. It is skipped for user-supplied `--dockerfile`
-builds (which may copy those paths) and when the project has its own root
-`.dockerignore` (left authoritative). All of this degrades safely: any mismatch
-or inconclusive check falls through to a normal build.
+confirms the image is present. Flavor and project-context builds rely on the
+builder's layer cache. `flavor_context.py` stages flavor inputs in a private
+context and scopes the project's ordered ignore patterns to the staged project
+subdirectory. A mismatch or inconclusive cache check falls through to a normal
+build.
 
 ## Tests
 

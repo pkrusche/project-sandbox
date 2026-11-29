@@ -14,15 +14,14 @@ and any read/parse problem degrades to "not cached" so the build runs.
 
 import hashlib
 import json
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import generated_files, host_locks
+from . import firewall_init, generated_files, host_locks, mount_storage
 
-# Top-level files in the generated context that fully determine the CLI image.
-# The CLI builds context_dir/"Dockerfile"; entrypoint.sh and init-firewall.sh
-# are copied into it.
+# Top-level generated files tracked for default-flow image reuse.
 _BUILD_INPUT_FILES = (
     "Dockerfile",
     "entrypoint.sh",
@@ -32,6 +31,64 @@ _BUILD_INPUT_FILES = (
 )
 
 _STATE_FILENAME = ".build-state.json"
+
+COMPATIBILITY_LABEL = "org.project-sandbox.build-inputs"
+
+
+def private_context_root() -> Path:
+    return mount_storage.storage_root().parent / "build-contexts"
+
+
+@contextmanager
+def private_context() -> Generator[Path, None, None]:
+    """Create a fresh build context outside the checkout."""
+    root = private_context_root()
+    with (
+        mount_storage.directory(root, root=root, create=True),
+        tempfile.TemporaryDirectory(prefix="build-", dir=root) as directory,
+    ):
+        yield Path(directory)
+
+
+def compatibility_fingerprint(
+    *,
+    base_image: str | None,
+    generated_dockerfile: Path | None,
+    install_agents: tuple[str, ...],
+    host_identity: tuple[int, int] | None,
+    ca_certificates: tuple[bytes, ...],
+    build_ca_certificates: tuple[bytes, ...],
+) -> str:
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    templates = Path(__file__).with_name("templates")
+    generated_assets = {
+        name: digest((templates / name).read_bytes())
+        for name in (
+            "Dockerfile.j2",
+            "entrypoint.sh.j2",
+            "_provision.sh.j2",
+            "_build-network.Dockerfile.j2",
+            "_build-proxy-args.Dockerfile.j2",
+        )
+    }
+    generated_assets["init-firewall.sh"] = digest(
+        Path(firewall_init.__file__).read_bytes()
+    )
+    if generated_dockerfile is not None:
+        generated_assets["language flavor"] = digest(generated_dockerfile.read_bytes())
+    inputs = {
+        "assets": generated_assets,
+        "base_image": base_image,
+        "agents": sorted(
+            set(install_agents) & {"claude", "codex", "opencode", "pi", "copilot"}
+        ),
+        "uid_gid": host_identity,
+        "runtime_ca": [digest(data) for data in ca_certificates],
+        "build_ca": [digest(data) for data in build_ca_certificates],
+    }
+    return digest(json.dumps(inputs, sort_keys=True).encode())
 
 
 @contextmanager

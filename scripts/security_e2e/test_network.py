@@ -471,15 +471,16 @@ def test_launch_waiting_for_image_lock_cannot_restore_revoked_policy(
     assert reached(sidecar.probe([{}])[0])
     (sidecar.project / "probe-config.json").write_text(json.dumps([{}]))
     (sidecar.project / "probes.json").unlink()
-    generated = sidecar.project / ".project-sandbox/Dockerfile"
-    before = generated.stat().st_mtime_ns
+    build_contexts = build_cache.private_context_root()
     argv = sidecar.sandbox.argv(
         sidecar.project, "python3 -I probe.py", extra=["--egress", "sidecar"]
     )
     argv.remove("--no-firewall")
     with build_cache.image_lock(sidecar.sandbox.runtime.name):
         delayed = sidecar.sandbox.start(argv)
-        wait_for(lambda: generated.stat().st_mtime_ns != before, processes=(delayed,))
+        wait_for(
+            lambda: any(build_contexts.glob("build-*/Dockerfile")), processes=(delayed,)
+        )
         sidecar.cli("allow", "remove", "allowed.example.test")
         assert delayed.poll() is None
     sidecar.sandbox.finish(delayed)
