@@ -13,11 +13,12 @@
 **Goals:**
 - An agent in a full-access session can't leave behind Git hooks, Git config or jj config pointers that the user's host tools will honor.
 - Where the platform allows, it can't even change them while the session runs.
-- The user learns about every change to config their host tools may run automatically, as it happens in `full` mode and at the end in every mode.
+- The user learns at the end of every session, in every mode, about each change to config their host tools may run automatically.
 
 **Non-Goals:**
 - Preventing agents from editing project files, including the watched ones.
 - Inspecting committed content (`Makefile`, build scripts).
+- Reporting changes while a session runs. An earlier draft polled the files every two seconds; dropped by user decision (2026-11-30), because choosing full access means trusting what happens during the run.
 
 ## Decisions
 
@@ -27,9 +28,9 @@
 |---|---|---|
 | `.git/`, `.jj/`, `.jj/repo/` | read-write bind of the same host directory over itself, before the protections below | A mount point can't be renamed. Without it, the agent renames the parent away and recreates it with its own config, which defeats every protection below (spike, Decision 2). |
 | `.git/hooks/`, `.git/info/` | read-only bind of the same host directory over itself | Directories work on every runtime. Existing hooks still run in the sandbox. |
-| `.git/config`, `.git/worktrees/*/config.worktree`, `.jj/repo/config-id`, `.jj/workspace-config-id` | hard read-only during the session (Decision 2), plus snapshot and restore afterwards (Decision 3) | These are single files that host tools read on every command. |
-| `.jj/repo/config.toml` | moved aside after the session if it appeared or changed | Only older jj releases read it. `doctor` warns about those (`harden-host-command-execution`). |
-| Watched agent/IDE paths | manifests, the watcher and a report | These are legitimately edited and committed, so blocking or reverting would break normal work. |
+| `.git/config`, `.git/worktrees/*/config.worktree`, `.jj/repo/config-id`, `.jj/workspace-config-id`, an existing `.jj/repo/config.toml` | hard read-only during the session (Decision 2), plus snapshot and restore afterwards (Decision 3) | These are single files that host tools read on every command. |
+| `.jj/repo/config.toml`, absent at launch | moved aside after the session if it appeared | Only older jj releases read it. `doctor` warns about those (`harden-host-command-execution`). |
+| Watched agent/IDE paths | manifests and an end-of-session report | These are legitimately edited and committed, so blocking or reverting would break normal work. |
 
 A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mkdir` under `.git`, because Apple rejects a bind onto a missing target.
 
@@ -51,7 +52,7 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
 | `uchg` plus `.git` self-bind | holds | holds | holds |
 
 - `.git` self-bind plus read-only `hooks/` and `info/` binds plus `uchg` on `config` blocks writing a hook, writing `info/attributes`, renaming or removing `hooks/`, renaming `.git`, and appending to `config`, on all three runtimes.
-- Neither runtime grants `CAP_LINUX_IMMUTABLE`, and the host enforces `uchg` regardless of the container's uid.
+- None of the three runtimes grants `CAP_LINUX_IMMUTABLE`, and the host enforces `uchg` regardless of the container's uid.
 - **Consequences:**
   - The self-binds of Decision 1 are required on every runtime. Renaming `.jj` or `.jj/repo` was not tested, but it is the same `rename(2)` case.
   - Use `uchg` on all three macOS runtimes. Apple has no working file bind next to a `.git` self-bind.
@@ -70,15 +71,7 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
   3. Write the snapshot through a no-follow temporary file and `renameat` it into place.
 - The restore runs first in the last session's `finally` block, after clearing the immutable flags. It also runs on interrupts and timeouts. A crashed session's reference is dropped by the next launch when its lease is free.
 
-### 4. The watcher
-
-- A daemon thread in the CLI process, started after the snapshot and stopped before the restore.
-- Every two seconds it builds the manifest of Decision 5 for the protected files, `hooks/`, `info/` and the watched paths, and compares it with the previous one.
-- Each difference is appended to the session log as one line, and to the session record's `config_changes` list, with a timestamp.
-- It never follows links, never reads outside the listed paths, and never acts on what it finds.
-- A change made and reverted between two polls is missed. The end-of-session comparison against the launch manifest still catches anything that persists.
-
-### 5. Manifests and report
+### 4. Manifests and report
 
 - **Manifest:** `{relative path: (type, size, sha256)}`, built with `os.scandir(follow_symlinks=False)`. Symlinks are recorded as links with the hash of their target string. Recursion is capped at 2,000 entries per watched directory. Beyond that, the report says "changed (not enumerated)".
 - **`core.hooksPath` directory:** read from the snapshot config. It is watched only when it resolves inside the project.
@@ -99,7 +92,7 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
 
 ## Risks / Trade-offs
 
-- [The immutable flag or a file bind doesn't hold on some runtime] → Task 1.1 tests each. The fallback is restore plus the watcher, announced at launch.
+- [The immutable flag or a file bind doesn't hold on some runtime] → Task 1.1 tests each. The fallback is restore only, announced at launch.
 - [On macOS the user's own `git config`, `git remote add` or `git push -u` fails while a full-access session runs] → The error is immediate, and the docs explain it. This replaces the earlier draft's silent revert.
 - [A crash leaves files immutable] → Flags are recorded per session and cleared by the next launch and by `doctor`. The docs give the manual `chflags nouchg` command.
 - [Agents can't install hooks or change remotes] → Intended. The error comes from Git inside the sandbox.

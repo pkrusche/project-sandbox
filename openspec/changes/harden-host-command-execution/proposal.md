@@ -13,8 +13,9 @@ sandboxed agent, can influence:
   relative entry makes the project a lookup location.
 - **Host Git capture.** After a Git `--branch` session the host runs
   `git add -A` and `git commit` (`worktree.py`) against the main repository's
-  `.git`, which `full` sessions can write. A planted `pre-commit` hook,
-  `core.hooksPath` or `core.fsmonitor` program runs on the host.
+  `.git`, which `full` sessions can write. A planted `pre-commit` hook or
+  `core.hooksPath` program runs on the host. Only `core.fsmonitor` is already
+  disabled per call (`worktree._git`).
 - **Host jj calls.** `jj_workspace._jj` passes no overrides for exec-capable
   settings (signing, fsmonitor, paging, the Git executable).
 
@@ -59,8 +60,8 @@ None.
   `git_identity.py`, `doctor.py`, `cli.py`, and the Colima modules on main
   (`colima_mounts.py`, `colima_profile.py`).
 - Behaviour: repository hooks no longer run on the snapshot commits
-  project-sandbox makes at the end of `--branch` sessions; signing configured
-  only in jj repository config is skipped for host jj calls. Neither changes
+  project-sandbox makes at the end of `--branch` sessions; host jj calls don't
+  sign, wherever signing is configured. Neither changes
   the user's own later `git`/`jj` use.
 - Interplay: `protect-host-executed-project-config` builds on this change and
   covers config-defined filters, which overrides can't enumerate.

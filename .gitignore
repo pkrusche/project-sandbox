@@ -33,5 +33,3 @@ dist/
 /.agents/skills/sbx-run-feedback/
 /.claude/skills/sbx-run-feedback/
 .devcontainer
-# project-sandbox — do not commit agent secrets
-.devcontainer/

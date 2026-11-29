@@ -4,10 +4,11 @@
 
 - [ ] 1.1 Pin the writer formats (design Context) with fixture tests: create a colocated jj repository with a non-colocated workspace and a Git worktree, and assert the pointer, `git_target`, gitfile, `commondir` and back-reference contents. Verify the tests pass on the host jj and Git.
 - [ ] 1.2 Rewrite `repo_store_mount` and `git_backend_mount` to compute sources and targets (design Decision 1) and compare the pointer files, refusing mismatches with the file, expected value and recovery command. Verify with tests that the planted `/usr/local/bin` pointer and a planted absolute `git_target` are refused, that relative and absolute spellings of the correct values are accepted, and with argv tests that an unchanged layout yields the same mounts as before.
+- [ ] 1.3 Build the `read-only --branch` layout from the same computed values and the worktree entry `worktree.py` created, instead of `vcs_access.inspect(workspace)`, comparing the workspace's gitfile and pointers with the expected values. Verify with tests that a planted gitfile and a planted jj pointer in a kept worktree or workspace refuse the next `read-only --branch` launch, and that an unchanged layout yields the same mounts as before.
 
 ## 2. In-place sessions
 
-- [ ] 2.1 Add the structure, back-reference, protected-location and target checks to `vcs_access.inspect` (design Decision 2). Verify with tests for a gitfile naming `~/.ssh`, a `commondir` leaving the repository, a jj pointer to a non-store directory, a target under `/usr`, and a legitimate linked worktree of another repository.
+- [ ] 2.1 Add the structure, back-reference, protected-location and target checks to `vcs_access.inspect` for in-place `read-only` sessions (design Decision 2). Verify with tests for a gitfile naming `~/.ssh`, a `commondir` leaving the repository, a jj pointer to a non-store directory, a target under `/usr`, and a legitimate linked worktree of another repository.
 
 ## 3. Docs and integration
 

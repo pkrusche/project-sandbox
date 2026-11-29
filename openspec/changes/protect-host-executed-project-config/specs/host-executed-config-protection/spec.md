@@ -30,7 +30,7 @@ Every full-access session SHALL mount the repository's `.git/`, `.jj/` and `.jj/
 - **THEN** no mount exposes the main repository's `.git/hooks/` or `.git/info/` contents
 
 ### Requirement: Repository config files cannot be changed during a full-access session
-On platforms where the mechanism is available, a full-access session SHALL NOT be able to modify, replace or delete `.git/config`, any `.git/worktrees/*/config.worktree`, `.jj/repo/config-id` or `.jj/workspace-config-id`. On other platforms, the launch SHALL state that these files are only restored afterwards. Any host-side lock the system places on these files SHALL be removed when the session ends, and by the next launch if the session was killed.
+On platforms where the mechanism is available, a full-access session SHALL NOT be able to modify, replace or delete `.git/config`, any `.git/worktrees/*/config.worktree`, `.jj/repo/config-id`, `.jj/workspace-config-id` or a `.jj/repo/config.toml` that exists at launch. On other platforms, the launch SHALL state that these files are only restored afterwards.
 
 #### Scenario: Agent sets core.sshCommand
 - **WHEN** a process in a full-access session runs `git config core.sshCommand evil` on a supported platform
@@ -40,16 +40,19 @@ On platforms where the mechanism is available, a full-access session SHALL NOT b
 - **WHEN** a process in a full-access session tries to rename another file over `.git/config` or `.jj/repo/config-id` on a supported platform
 - **THEN** the rename fails
 
-#### Scenario: Killed session
-- **WHEN** the CLI of a full-access session was killed, and a later launch for the repository runs
-- **THEN** the files are writable on the host again
-
 #### Scenario: Unsupported platform
 - **WHEN** a full-access session starts on a platform without the mechanism
 - **THEN** the launch prints that repository config is restored after the session, not locked during it
 
-### Requirement: Repository config files are restored after each full-access session
-Before a full-access session's container starts, the system SHALL snapshot the files named in the previous requirement. After the container exits, before any other teardown step, a file that differs from its snapshot SHALL be moved aside without following links, to a name containing the session ID, and the snapshot SHALL be written back. A file that had no snapshot, including a new `.jj/repo/config.toml`, SHALL be moved aside.
+### Requirement: Host-side locks on config files are removed
+Any host-side lock the system places on the protected config files SHALL be removed when the session ends, and by the next launch for the repository if the session was killed.
+
+#### Scenario: Killed session
+- **WHEN** the CLI of a full-access session was killed, and a later launch for the repository runs
+- **THEN** the files are writable on the host again
+
+### Requirement: Repository config files are restored after full-access sessions
+Before a full-access session's container starts, the system SHALL snapshot the config files that the session cannot change (listed above). After the container exits, before any other teardown step, a file that differs from its snapshot SHALL be moved aside without following links, to a name containing the session ID, and the snapshot SHALL be written back. A file that had no snapshot, including a new `.jj/repo/config.toml`, SHALL be moved aside.
 
 #### Scenario: Agent's change survives to the end
 - **WHEN** a full-access session on a restore-only platform runs `git config core.hooksPath .evil`
@@ -63,6 +66,10 @@ Before a full-access session's container starts, the system SHALL snapshot the f
 - **WHEN** a session rewrites `.jj/repo/config-id`
 - **THEN** after the session, the file has its pre-session contents, and the report names it
 
+#### Scenario: Existing legacy jj config changed
+- **WHEN** `.jj/repo/config.toml` exists at launch and a session on a restore-only platform rewrites it
+- **THEN** after the session, the file has its pre-session contents, the agent's version has been moved aside, and the report names it
+
 #### Scenario: Legacy jj config planted
 - **WHEN** a session creates `.jj/repo/config.toml`
 - **THEN** after the session, the file has been moved aside, and the report names it
@@ -71,8 +78,15 @@ Before a full-access session's container starts, the system SHALL snapshot the f
 - **WHEN** the session is interrupted with `Ctrl-C` or `--timeout`
 - **THEN** the restore still runs before the CLI exits
 
+### Requirement: Overlapping full-access sessions share one snapshot
+Full-access sessions that overlap on one repository SHALL share the snapshot the first one took, and the restore SHALL run when the last of them ends. Sessions that end earlier SHALL only report.
+
+#### Scenario: Overlapping sessions
+- **WHEN** two full-access sessions overlap on one repository on a restore-only platform, and the first changes `.git/config` before the second starts
+- **THEN** the second session does not snapshot the changed file, and after the last of the two ends `.git/config` equals its contents from before the first session
+
 ### Requirement: Host-executed project config paths are watched
-The system SHALL watch these paths:
+The system SHALL compare these paths, the watched paths, before and after each session:
 - `.claude/settings.json` and `.claude/settings.local.json`;
 - `.mcp.json`;
 - `.codex/`, `.pi/` and `.opencode/`;
@@ -90,17 +104,6 @@ The system SHALL watch these paths:
 - **WHEN** `core.hooksPath` points outside the project
 - **THEN** that directory is not watched
 
-### Requirement: Changes are reported while a full-access session runs
-During a full-access session, the system SHALL check the protected files and the watched paths at a fixed short interval, without following links. It SHALL record each change it sees in the session log and in the session record, with the path, the kind of change and the time. It SHALL NOT revert or block anything on the watched paths.
-
-#### Scenario: Launcher sees a change before the session ends
-- **WHEN** a full-access session's agent modifies `.claude/settings.json` and keeps running
-- **THEN** within a few seconds the session record lists that path as modified
-
-#### Scenario: Symlink planted at a watched path
-- **WHEN** an agent replaces `.vscode/tasks.json` with a symlink
-- **THEN** the record names it as changed type, and its target is not read
-
 ### Requirement: Changes to watched paths are reported after every session
 Before and after each session, in every mode, the system SHALL record a manifest of the watched paths, without following links. After the session it SHALL print a report listing each watched path that was added, removed, modified or changed type. With `--branch` the comparison SHALL cover the session's worktree or workspace. The report SHALL NOT revert or block anything.
 
@@ -111,6 +114,10 @@ Before and after each session, in every mode, the system SHALL record a manifest
 #### Scenario: Agent adds an OpenCode plugin in a branch session
 - **WHEN** a `--branch` session creates `.opencode/plugin/x.js`
 - **THEN** the report names `.opencode/plugin/x.js` as added
+
+#### Scenario: Symlink planted at a watched path
+- **WHEN** a session replaces `.vscode/tasks.json` with a symlink
+- **THEN** the report names it as changed type, and its target is not read
 
 #### Scenario: No changes
 - **WHEN** a session changes none of the watched paths and no protected file

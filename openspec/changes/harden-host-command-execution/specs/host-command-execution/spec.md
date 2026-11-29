@@ -51,7 +51,7 @@ Every host `jj` invocation SHALL pass configuration overrides that disable commi
 - **THEN** `workspace forget` at the end of a session runs the resolved host `git` and creates no marker
 
 ### Requirement: doctor reports adoptable jj repository config
-`project-sandbox doctor`, run inside a jj repository, SHALL warn when `.jj/repo/config.toml` exists and `.jj/repo/config-id` does not, and SHALL report the host jj version.
+`project-sandbox doctor`, run inside a jj repository, SHALL warn when `.jj/repo/config.toml` exists and `.jj/repo/config-id` does not.
 
 #### Scenario: Planted repository config
 - **WHEN** a jj repository has `.jj/repo/config.toml` and no `.jj/repo/config-id`

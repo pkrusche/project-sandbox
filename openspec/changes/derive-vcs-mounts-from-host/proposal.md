@@ -14,9 +14,10 @@ files an agent can write:
   store's `git_target`, which the session can write. Any host directory (for
   example `~/.ssh`, or the egress state holding the sidecar CA key) would be
   bind-mounted read-write into the next session.
-- `read-only`/`hidden`: `vcs_access.inspect` resolves `.git` gitfiles,
-  `commondir`, `.jj/repo` and `git_target` to sources anywhere on the host and
-  mounts them read-only.
+- `read-only`, in place and with `--branch`: `vcs_access.inspect` resolves
+  `.git` gitfiles, `commondir`, `.jj/repo` and `git_target` to sources anywhere
+  on the host and mounts them read-only. (`hidden` runs the same inspection but
+  mounts only empty masks at `/workspace/.git` and `/workspace/.jj`.)
 
 A planted pointer takes effect in the next session on the same repository.
 Both functions were confirmed on a scratch layout to return the planted values
@@ -32,7 +33,7 @@ the pointer contents.
   never parsed for paths; a mismatch refuses the launch with recovery steps.
 - `git_target` is accepted only when it resolves to the main repository's own
   `.git`.
-- In-place sessions with `read-only`/`hidden` accept a pointer-derived source
+- In-place `read-only` sessions accept a pointer-derived source
   only when it is a Git or jj metadata directory and not a protected host
   location; targets must lie under `/workspace` or mirror the source's host
   path, and never under a container system path.
@@ -40,9 +41,8 @@ the pointer contents.
 ## Capabilities
 
 ### New Capabilities
-- `vcs-metadata-mounts`: how sessions in the `full`, `read-only` and `hidden`
-  modes derive the Git and jj metadata mounts they add, and which pointer-file
-  contents they refuse.
+- `vcs-metadata-mounts`: how `full` and `read-only` sessions derive the Git
+  and jj metadata mounts they add, and which pointer-file contents they refuse.
 
 ### Modified Capabilities
 
@@ -56,7 +56,7 @@ None.
 - Behaviour: a repository whose pointer files were edited (by an agent or by
   hand) is refused instead of mounted; `jj workspace update-stale` or
   re-creating the workspace fixes it, as the message says.
-- Interplay: `hidden` mode mounts only empty masks, so these rules matter for
-  `full` and `read-only`; mount validation (`openspec/specs/mount-validation`, implemented on main)
-  supplies the protected state locations.
+- Interplay: `hidden` mounts only empty masks at fixed targets, so it adds no
+  pointer-derived mount. Mount validation (`openspec/specs/mount-validation`,
+  implemented on main) supplies the protected state locations.
 - Docs: `docs/vcs-access.md`, `docs/security.md`.

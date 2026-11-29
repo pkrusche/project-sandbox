@@ -88,16 +88,16 @@ config.
 
 ### 4. jj overrides
 
-As in the branch: `--color=never`, `signing.behavior=drop`,
+Every host `jj` call passes `--color=never`, `signing.behavior=drop`,
 `fsmonitor.backend=none`, `ui.paginate=never`,
 `git.executable-path=<resolved git>`, or a missing path in the neutral
 directory when there is none, in which case `workspace forget` skips its prune.
 
 ### 5. doctor
 
-As in the branch (Decision 4 there): report the jj version, and inside a jj
-repository warn on `.jj/repo/config.toml` without `config-id`. The migrated
-state (both present) is not reported.
+Inside a jj repository, `doctor` warns on
+`.jj/repo/config.toml` without `config-id`. The migrated state (both present)
+is not reported. `doctor` already reports the jj version.
 
 ## Risks / Trade-offs
 
@@ -105,9 +105,9 @@ state (both present) is not reported.
   including hooks that sign] → Those commits are automatic snapshots of agent
   output; hooks still run on the user's own later commits, which can re-sign or
   amend the snapshot. Documented in `docs/security.md`.
-- [jj signing configured only in repository config is dropped] → The snapshot
-  is unsigned; global signing config is also dropped by the override. Users who
-  need signed snapshots re-sign with their own `jj`.
+- [jj signing is dropped, whether configured globally or in the repository] →
+  The snapshot is unsigned. Users who need signed snapshots re-sign with their
+  own `jj`.
 - [Future exec-capable jj settings] → The marker tests cover the known ones.
 - [A user whose only `jj`/`git` is on a relative `PATH` entry] → Reported as
   missing with the skipped entry named.

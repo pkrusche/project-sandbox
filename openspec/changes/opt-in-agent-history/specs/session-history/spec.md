@@ -7,7 +7,7 @@ Defines which history from earlier sessions a sandbox can see, which history a s
 ## ADDED Requirements
 
 ### Requirement: Agent history is neither exposed nor persisted by default
-Without `--persist-agent-history`, no Claude session, interactive or headless, SHALL mount the project's persisted Claude history (`~/.claude/projects`: transcripts and memory). The agent SHALL still be able to write history inside the session, and those writes SHALL NOT persist after the container is removed.
+Without `--persist-agent-history`, no session, interactive or headless and whatever the agent, SHALL mount the project's persisted Claude history (`~/.claude/projects`: transcripts and memory). The agent SHALL still be able to write history inside the session, and those writes SHALL NOT persist after the container is removed.
 
 #### Scenario: Interactive session without the flag
 - **WHEN** an interactive Claude session starts without `--persist-agent-history` in a project with persisted history

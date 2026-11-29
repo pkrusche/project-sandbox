@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how sessions in the full, read-only and hidden VCS access modes derive the Git and jj metadata mounts they add, so that no pointer file an agent can write chooses a mount source or target.
+Defines how sessions in the full and read-only VCS access modes derive the Git and jj metadata mounts they add, so that no pointer file an agent can write chooses a mount source or target.
 
 ## ADDED Requirements
 
@@ -12,6 +12,10 @@ For `--branch` sessions, every Git or jj metadata mount SHALL have a source and 
 #### Scenario: Planted jj workspace pointer
 - **WHEN** a jj `--branch` workspace's `.jj/repo` file was changed to `/usr/local/bin` and a new session for that bookmark starts
 - **THEN** the launch is refused before a container starts, naming the file, and no mount targets `/usr/local/bin`
+
+#### Scenario: Planted gitfile in a read-only branch session
+- **WHEN** a kept Git `--branch` worktree's `.git` file was changed to name another directory, and a `read-only` session for that branch starts
+- **THEN** the launch is refused before a container starts, naming the file, and that directory is not mounted
 
 #### Scenario: Unchanged layout
 - **WHEN** a jj or Git `--branch` session starts on a layout the host created and nothing changed it
@@ -29,7 +33,7 @@ A jj store's `git_target` SHALL be accepted only when it resolves to the main re
 - **THEN** the session starts and mounts the repository's `.git`
 
 ### Requirement: In-place metadata mounts are limited to VCS metadata
-In `read-only` and `hidden` sessions without `--branch`, a mount source reached through a pointer file SHALL be a Git directory or a jj store, and SHALL NOT be or contain a protected host location. Its target SHALL lie under `/workspace` or equal the source's host path, and SHALL NOT lie under a container system path such as `/usr`, `/etc`, `/bin`, `/lib`, `/sbin`, `/opt`, `/run`, `/proc`, `/sys`, `/dev` or `/home/agent`.
+In `read-only` sessions without `--branch`, a mount source reached through a pointer file SHALL be a Git directory or a jj store, and SHALL NOT be or contain a protected host location. Its target SHALL lie under `/workspace` or equal the source's host path, and SHALL NOT lie under a container system path such as `/usr`, `/etc`, `/bin`, `/lib`, `/sbin`, `/opt`, `/run`, `/proc`, `/sys`, `/dev` or `/home/agent`.
 
 #### Scenario: Gitfile pointing at a credential directory
 - **WHEN** the project's `.git` file names `~/.ssh` and a `read-only` session starts

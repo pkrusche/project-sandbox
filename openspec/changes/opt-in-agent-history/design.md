@@ -2,7 +2,7 @@
 
 ## Context
 
-- The persisted history is at `$XDG_STATE_HOME/project-sandbox/mounts/projects/<hash>/history/claude_projects/` (`mount_storage.history_paths`, `paths.ensure_history_paths`). Interactive sessions mount it read-write at `/home/agent/.claude/projects` (`HISTORY_CLAUDE_PROJECTS_TARGET`); headless sessions don't mount it.
+- The persisted history is at `$XDG_STATE_HOME/project-sandbox/mounts/projects/<hash>/history/claude_projects/` (`mount_storage.history_paths`, `paths.ensure_history_paths`). Interactive sessions of every agent, `bash` included, mount it read-write at `/home/agent/.claude/projects` (`HISTORY_CLAUDE_PROJECTS_TARGET`); headless sessions don't mount it.
 - Shell history lives next to it in `history/shell/` and is mounted at `HISTORY_SHELL_TARGET` for interactive sessions.
 
 ## Goals / Non-Goals

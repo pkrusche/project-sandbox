@@ -11,7 +11,7 @@
 
 ## 3. doctor and docs
 
-- [ ] 3.1 Add the `doctor` jj check (Decision 5). Verify with tests for the warned and the migrated state and the version report.
+- [ ] 3.1 Add the `doctor` jj check (Decision 5). Verify with tests for the warned and the migrated state.
 - [ ] 3.2 Document the host execution model, the snapshot-commit hook policy and the remaining filter risk in `docs/security.md`, and the jj check in the `doctor` paragraph of `docs/usage.md`. Verify the text against the call-site tests, and that `uv run pytest -q`, `uv run ruff check src scripts tests` and `uv run python -m compileall -q src tests` pass.
 
 ## Workflow follow-up

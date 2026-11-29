@@ -265,6 +265,7 @@ is mounted.
   Pi and Copilot runs that exit `0` with an errored final turn report `1`.
 - `--verbose` streams build output, the firewall banner and raw output, and
   prints the resolved agent configuration.
+
 A prompt injection in the workspace can still steer an unsupervised agent; keep
 prompts narrow and review the diff.
 
@@ -281,9 +282,9 @@ Private session records are stored in
 then poll a single ID with `show`.
 
 ```bash
-uv run project-sandbox sessions list --json
-uv run project-sandbox sessions show SESSION_ID --json
-uv run project-sandbox sessions stop SESSION_ID
+project-sandbox sessions list --json
+project-sandbox sessions show SESSION_ID --json
+project-sandbox sessions stop SESSION_ID
 ```
 
 `list --json` returns an array. `show --json` reads the exact registry entry and

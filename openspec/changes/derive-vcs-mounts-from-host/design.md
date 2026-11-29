@@ -42,6 +42,12 @@ For `--branch`, the host knows `repo` and `ws`. It computes:
   it), target the store target joined with jj's relative `git_target` form;
 - Git: unchanged (`repo/.git` at its own path).
 
+`read-only --branch` sessions mount the same computed sources read-only, plus
+the Git worktree entry `repo/.git/worktrees/<name>` that `worktree.py` created.
+Today they take them from `vcs_access.inspect(workspace)`, which parses the
+workspace's pointers; `_vcs_layout_for_session` already builds this layout
+from host-known paths for dry runs, and becomes the only source.
+
 It then reads each pointer only to compare it with the value the writer would
 have produced (normalized, relative or absolute spelling of the same path). A
 mismatch refuses with the file, the expected value and the recovery command.
@@ -51,7 +57,7 @@ repo). Rejected: it still lets the file choose among valid-looking targets.
 
 ### 2. In-place structure checks
 
-For in-place `read-only`/`hidden`, the layout comes from the user's checkout,
+For in-place `read-only`, the layout comes from the user's checkout,
 which can legitimately be a linked worktree of a repository elsewhere. A
 pointer-derived source is accepted only when:
 

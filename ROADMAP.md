@@ -62,8 +62,11 @@ accepted for this release and need future work:
   [derive-vcs-mounts-from-host](openspec/changes/derive-vcs-mounts-from-host/proposal.md)
   (no mount source or target taken from agent-writable pointer files),
   [protect-host-executed-project-config](openspec/changes/protect-host-executed-project-config/proposal.md)
-  (read-only hooks and config in full-access sessions, and a watcher for
-  project config that host tools execute).
+  (read-only hooks and config in full-access sessions, and an end-of-session
+  report on project config that host tools execute). The first skips hooks on
+  project-sandbox's own snapshot commits only, by a recorded user decision
+  (its design, Decision 3), and replaces the fsmonitor-only interim step; the
+  third covers the filters that overrides cannot enumerate.
 
   The v0.5.x `isolated-vcs-access` draft (private throwaway repositories) was
   not ported: `hidden --branch` already keeps the main metadata away from the
