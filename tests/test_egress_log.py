@@ -94,6 +94,20 @@ class ClientFieldTests(TestCase):
             {Denial("www.wikipedia.org", "host-not-allowed", LOCAL): 2},
         )
 
+    def test_url_encoded_ipv6_host_is_decoded(self) -> None:
+        # Live Squid 6 output: %>rd URL-encodes the IPv6 literal's brackets.
+        line = (
+            "SBX 1795962276.929 TCP_DENIED/200 CONNECT host=%5Bfd00::1%5D sni=- "
+            "bump=bump err=TCP_RESET cause=ip-literal peer=- client=172.17.0.1"
+        )
+        self.assertEqual(
+            egress_log.classify(line, upstream=False),
+            Denial("fd00::1", "ip-literal", LOCAL),
+        )
+        self.assertEqual(egress_log.decode_host("%5B::1%5D"), "::1")
+        self.assertEqual(egress_log.decode_host("Example.COM"), "example.com")
+        self.assertIsNone(egress_log.decode_host("-"))
+
     def test_lines_with_and_without_client(self) -> None:
         with_client = egress_log.classify(self.WITH, upstream=False)
         without = egress_log.classify(self.WITHOUT, upstream=False)

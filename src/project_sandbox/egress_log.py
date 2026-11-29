@@ -18,7 +18,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from . import squid_config
 
@@ -60,10 +60,21 @@ def _target(method: str, url: str, *, with_path: bool) -> str | None:
     return host
 
 
+def decode_host(value: str) -> str | None:
+    """The destination host of a ``host=`` field, or ``None`` when absent.
+
+    Squid URL-encodes ``%>rd``, so an IPv6 literal is logged as
+    ``%5B::1%5D``; decode it and drop the brackets.
+    """
+    if value == "-":
+        return None
+    return unquote(value).strip("[]").lower() or None
+
+
 def _logged_host(match: re.Match[str]) -> str | None:
     host = match["host"]
     if host is not None:
-        return None if host == "-" else host.strip("[]").lower()
+        return decode_host(host)
     try:
         return _target(match["method"], match["url"], with_path=False)
     except ValueError:
