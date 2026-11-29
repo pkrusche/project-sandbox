@@ -56,6 +56,21 @@ accepted for this release and need future work:
   surfaces, and verify with inert marker hooks/helpers that no agent-controlled
   code executes on the host during capture.
 
+  Proposed changes ported from v0.5.x:
+  [harden-host-command-execution](openspec/changes/harden-host-command-execution/proposal.md)
+  (host tool resolution, Git and jj overrides on host calls),
+  [derive-vcs-mounts-from-host](openspec/changes/derive-vcs-mounts-from-host/proposal.md)
+  (no mount source or target taken from agent-writable pointer files),
+  [protect-host-executed-project-config](openspec/changes/protect-host-executed-project-config/proposal.md)
+  (read-only hooks and config in full-access sessions, and a watcher for
+  project config that host tools execute).
+
+  The v0.5.x `isolated-vcs-access` draft (private throwaway repositories) was
+  not ported: `hidden --branch` already keeps the main metadata away from the
+  agent and captures from host-owned metadata, and now also refuses capture
+  when the agent left a nested repository. Revisit only if agents need working
+  Git or jj inside the sandbox, or Git branch sessions on Apple `container`.
+
 See [VCS security](docs/security.md#vcs-metadata-access) and
 [VCS access limitations](docs/vcs-access.md#scope-and-remaining-risks).
 
@@ -178,7 +193,8 @@ Items still to be considered:
   flag-based opt-in in both interactive and headless sessions. Without the
   flag, do not expose prior persisted Claude history or persist new history.
   Interactive sessions currently mount persistent history by default; document
-  the change and preserve existing data for users who opt in.
+  the change and preserve existing data for users who opt in. Proposed in
+  [opt-in-agent-history](openspec/changes/opt-in-agent-history/proposal.md).
 - **Firewall and sidecar policy:** Scope default firewall destinations to
   the selected agent and intended port, with ordinary destinations limited to
   public addresses. Retain the documented sidecar wildcard, plain HTTP,
