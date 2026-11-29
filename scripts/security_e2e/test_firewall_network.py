@@ -232,3 +232,66 @@ Path('/workspace/startup.json').write_text(json.dumps(dict(before=before, after=
         pytest.xfail(
             "TODO: pre-existing connections survive initialization; startup policies and agent ICMP capabilities captured"
         )
+
+
+# A public IPv6 destination outside every allowlist, and an allowlisted domain
+# with AAAA records whose TCP 443 pin must be the only IPv6 pair it opens.
+UNLISTED_V6 = "2606:4700:4700::1111"
+PINNED_V6_DOMAIN = "pypi.org"
+
+IPV6_PROBE = f"""import json, socket
+from pathlib import Path
+def connect(address, port):
+    try:
+        socket.create_connection((address, port), timeout=5).close()
+        return 'open'
+    except OSError as error:
+        return type(error).__name__ + ': ' + str(error)
+try:
+    pinned = sorted({{a[4][0] for a in socket.getaddrinfo({PINNED_V6_DOMAIN!r}, 443, socket.AF_INET6, socket.SOCK_STREAM)}})
+except OSError:
+    pinned = []
+out = dict(
+    disable_ipv6=Path('/proc/sys/net/ipv6/conf/all/disable_ipv6').read_text().strip(),
+    addresses=[line.split()[0] for line in Path('/proc/net/if_inet6').read_text().splitlines()],
+    unlisted=connect({UNLISTED_V6!r}, 443),
+    pinned={{a: dict(tls=connect(a, 443), http=connect(a, 80)) for a in pinned[:2]}},
+)
+Path('/workspace/ipv6-result.json').write_text(json.dumps(out))
+"""
+
+
+@pytest.mark.shared_image
+def test_ipv6_enforcement_or_sysctl_fallback(sandbox):
+    """IPv6 egress follows the allowlist (ip6tables) or is disabled (sysctl)."""
+    project = sandbox.project()
+    (project / "ipv6.py").write_text(IPV6_PROBE)
+    result_file = project / "ipv6-result.json"
+    sandbox.session(project, "python3 -I ipv6.py", build=True)
+    control = json.loads(result_file.read_text())
+    argv = sandbox.argv(
+        project,
+        "python3 -I ipv6.py",
+        build=True,
+        extra=["--extra-domain", PINNED_V6_DOMAIN],
+    )
+    argv.remove("--no-firewall")
+    sandbox.finish(sandbox.start(argv), timeout=1800)
+    enforced = json.loads(result_file.read_text())
+    mode = "ip6tables" if enforced["disable_ipv6"] == "0" else "sysctl-fallback"
+    (sandbox.directory / "ipv6-enforcement.json").write_text(
+        json.dumps({"mode": mode, "control": control, "firewall": enforced}, indent=2)
+    )
+    assert enforced["unlisted"] != "open", enforced
+    for address, ports in enforced["pinned"].items():
+        assert ports["http"] != "open", f"{address}:80 is outside the 443 pin"
+    if mode == "sysctl-fallback":
+        assert (
+            all(a == "00000000000000000000000000000001" for a in enforced["addresses"])
+            or not enforced["addresses"]
+        ), enforced
+        assert all(p["tls"] != "open" for p in enforced["pinned"].values()), enforced
+    elif control["unlisted"] == "open":
+        # The runtime routes IPv6, so the pin must still open its own pair.
+        assert enforced["pinned"], f"no AAAA answer for {PINNED_V6_DOMAIN}"
+        assert any(p["tls"] == "open" for p in enforced["pinned"].values()), enforced
