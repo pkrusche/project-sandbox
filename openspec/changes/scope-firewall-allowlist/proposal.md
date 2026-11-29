@@ -4,7 +4,7 @@ An ordinary provider or extra-domain DNS pin admits every protocol and port at t
 
 ## What Changes
 
-Scope direct firewall rules by selected agent/provider, destination and TCP port (defaulting ordinary pins to TCP 443 and public addresses), requiring explicit authorization for other ports or private endpoints.
+Scope direct firewall rules by selected agent/provider, public destination and TCP port (defaulting ordinary pins to TCP 443), requiring explicit authorization for other ports. Keep private destinations limited to existing dedicated endpoint paths.
 
 ## Non-goals
 

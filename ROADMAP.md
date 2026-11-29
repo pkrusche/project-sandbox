@@ -30,10 +30,9 @@ Finding #2 is closed for the VCS session-mode scope. Two remaining risks are
 accepted for this release and need future work:
 
 - **Writable metadata remains the default.** `--vcs-access full` preserves
-  read/write Git/jj metadata access. Evaluate a restricted default or explicit
-  opt-in to full access, including compatibility and migration for agents that
-  commit inside the sandbox. Restricted modes already protect existing metadata
-  but are not snapshots against other host processes or concurrent full sessions.
+  read/write Git/jj metadata access; users can select `read-only` or `hidden`
+  for their scenario. Restricted modes protect existing metadata but are not
+  snapshots against other host processes or concurrent full sessions.
 - **Host capture can still execute workspace-controlled code.** Host
   finalization (`worktree.finalize`: `git status`, `git add -A`, `git commit`)
   runs Git with the repository's own configuration. Two paths let the agent
@@ -51,7 +50,7 @@ accepted for this release and need future work:
   user's own hooks and signing hooks. As a cheap interim step,
   `worktree._git()` passes `-c core.fsmonitor=false` on every call
   (implemented 2026-11-17). Hooks, filters and signing stay open. The real fix
-  is private VCS stores with sandbox-side
+  could use private VCS stores with sandbox-side
   capture and trusted object import, alongside the separate-clone work above.
   Audit hooks, filters, fsmonitor, signing and other executable configuration
   surfaces, and verify with inert marker hooks/helpers that no agent-controlled
@@ -61,6 +60,11 @@ See [VCS security](docs/security.md#vcs-metadata-access) and
 [VCS access limitations](docs/vcs-access.md#scope-and-remaining-risks).
 
 ## Egress sidecar follow-ups
+
+- **Log access and retention:** Provide private, owner-accessible sidecar logs
+  across supported runtimes, retained until the user removes them. A shared
+  sidecar's log covers its sessions. Investigate automatic expiry or a purge
+  command as a follow-up, including runtime-managed log storage and access.
 
 - **Per-sandbox denial attribution** (egress-sidecar-macos). Sandboxes reach the
   sidecar through the runtime's port forwarder, so Squid's `client` address does
@@ -165,15 +169,20 @@ Items still to be considered:
   compatible with the requested build inputs. Record enough image metadata to
   explain a mismatch. Include abandoned image aliases in runtime-aware
   session recovery.
-- **Session state lifecycle:** Move persistent generated state and default
-  logs outside the checkout, with a safe migration of legacy files. Reap
+- **Session state lifecycle:** Move all default-managed logs, generated build
+  inputs and bookkeeping outside the project into private state storage,
+  preserving explicitly user-selected output paths. Migrate legacy files
+  safely; there are no live legacy sessions to accommodate. Reap
   abandoned session inputs only after checking whether a surviving container
-  still needs them. Add an opt-in for writable Claude history if default
-  history becomes read-only.
+  still needs them. Make persisted Claude conversation history an explicit
+  flag-based opt-in in both interactive and headless sessions. Without the
+  flag, do not expose prior persisted Claude history or persist new history.
+  Interactive sessions currently mount persistent history by default; document
+  the change and preserve existing data for users who opt in.
 - **Firewall and sidecar policy:** Scope default firewall destinations to
-  the selected agent and intended port, with explicit opt-in for private
-  destinations. Review wildcard scope, plain HTTP, provider selection,
-  Copilot request methods and tunnel lifetimes in sidecar policy. Coordinate
+  the selected agent and intended port, with ordinary destinations limited to
+  public addresses. Retain the documented sidecar wildcard, plain HTTP,
+  provider and Copilot path behavior; review tunnel lifetimes. Coordinate
   CLI edits with manual edits and expose the applied policy revision in
   status.
 - **Mount encoding:** Verify live CSV mount round trips for unusual project names (including commas, quotes,

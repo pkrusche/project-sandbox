@@ -14,6 +14,25 @@ project-sandbox --vcs-access hidden --branch task --agent claude /path/to/projec
 | `read-only` | Read-only mounts over existing root metadata, worktree pointer files, shared jj stores, and Git backends/common directories | Writable |
 | `hidden` | Empty read-only mounts over existing root metadata; no external metadata mounts | Writable |
 
+## Choosing a mode
+
+Choose the mode for the task and the level of access you want to grant:
+
+- Use `full` when the agent needs to stage, commit, or otherwise modify the
+  existing Git or jj metadata from inside the sandbox. It can also change
+  repository configuration and other metadata.
+- Use `read-only` when the agent needs to inspect existing history or metadata
+  but should not modify it. The repository contents remain visible.
+- Use `hidden` when the agent only needs to work on files and should not see
+  existing VCS metadata through the runtime mounts. It may not be able to use
+  Git or jj inside the sandbox.
+
+All three modes leave project files writable, including agent and IDE
+configuration. Review the resulting changes and select other sandbox options,
+such as network access and credential forwarding, for your scenario. See
+[security](security.md) for their limits. The VCS mode does not isolate
+changes from other host processes.
+
 Hidden mode hides the contents, not necessarily the existence of a `.git` or
 `.jj` path. Git/jj commands can report an invalid or unavailable repository.
 Agents must edit files without using VCS commands in this mode.

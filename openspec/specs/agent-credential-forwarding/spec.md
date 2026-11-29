@@ -75,9 +75,13 @@ Host credentials SHALL be staged in private directories outside the project buil
 - **THEN** no staged host credential is copied into an image layer or default secret directory
 
 ### Requirement: Explicit custom mounts remain user-authorized
-Credential isolation SHALL govern project-sandbox-managed mounts and SHALL NOT claim to prevent a user from explicitly bind-mounting a host credential path with `--mount`.
+Credential isolation SHALL govern project-sandbox-managed mounts and SHALL NOT refuse a user-authorized `--mount` solely because its source is a known credential store. Such mounts remain subject to general mount validation. User-facing security documentation SHALL explain that a read-only credential bind can still expose credentials for reading or use by sandbox processes.
 
 #### Scenario: User supplies a credential-bearing custom mount
 - **WHEN** a user explicitly supplies a `--mount` whose source contains credentials and passes mount validation
 - **THEN** the mount is treated as user-authorized exposure and is not represented as a project-sandbox-managed credential mount
+
+#### Scenario: Read-only credential mount
+- **WHEN** a user explicitly supplies a valid read-only mount of a known credential store
+- **THEN** credential isolation does not refuse it solely because it contains credentials
 

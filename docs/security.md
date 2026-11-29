@@ -97,6 +97,10 @@ are mounted at `/project-sandbox-secrets/<agent>`; credentials never enter the
 checkout or image build context. Extra mounts that expose private CLI session
 storage are rejected.
 
+An explicit `--mount` can expose a credential store when it passes mount
+validation. A read-only mount still lets sandbox processes read and use the
+credentials it contains.
+
 ## Private session inputs
 
 Each CLI session exclusively creates a random directory under
@@ -267,8 +271,9 @@ Branch finalization runs every Git call with `-c core.fsmonitor=false`, so a
 `core.fsmonitor` program set in the repository config does not run on the host.
 Hooks, filter drivers and signing programs are not disabled.
 
-Changing the full-access default and isolating host capture/import are deferred
-in the [VCS roadmap](../ROADMAP.md#vcs-defaults-and-isolated-host-capture).
+The current `full` default and host-side capture workflow remain in place;
+stronger capture isolation is discussed in the
+[VCS roadmap](../ROADMAP.md#vcs-defaults-and-isolated-host-capture).
 
 ## Network Firewall
 

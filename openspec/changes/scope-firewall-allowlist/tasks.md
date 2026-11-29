@@ -1,2 +1,2 @@
-- [ ] 1. Confirm provider hosts and CLI defaults/syntax (see `TODO.md` open decisions); implement agent-scoped host selection, TCP-443 default matching, per-pair non-443 rules and Python `ipaddress` public/embedded-IPv4 filtering.
-- [ ] 2. Verify IPv4, IPv6, mixed public/private answers, embedded IPv4 addresses, private opt-ins, unrelated ports and dedicated proxy/Ollama rules. Document migration for existing `--extra-domain` and `--allow-github` usage and shared-CDN limits.
+- [ ] 1. Implement the decided provider selection and warning, public destination option, TCP-443 default matching, per-pair non-443 rules and Python `ipaddress` public/embedded-IPv4 filtering.
+- [ ] 2. Verify IPv4, IPv6, mixed public/private answers, embedded IPv4 addresses, rejection of non-public ordinary destinations, unrelated ports, GitHub and Copilot tenant defaults, and dedicated endpoint rules. Document changed provider and port defaults and shared-CDN limits.

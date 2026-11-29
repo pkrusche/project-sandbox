@@ -252,7 +252,11 @@ agent-proxy = { port = 4000 }   # 1024 to 65535, unique, not 3128
 
 - **Effective allowlist:** `allow`, plus the provider hosts of every supported
   agent (Anthropic, OpenAI), which are always allowed, plus the Copilot profile
-  when it is enabled. `project-sandbox-egress allow list` shows it.
+  when it is enabled. `project-sandbox-egress allow list` shows it. The sidecar
+  is shared, so these provider hosts are available to every session using it,
+  regardless of agent. For different policies, users can manage separate
+  [internet-proxy-locally](https://github.com/pkrusche/internet-proxy-locally)
+  instances and use [Internet proxy mode](internet-proxy.md).
 - **Out of the sandbox's reach:** `egress.toml` and the state directory (which
   holds the CA key) must lie outside the project, the worktree, `.git`/`.jj`
   and every `--mount` source. This is checked after resolving symlinks.
@@ -262,6 +266,10 @@ agent-proxy = { port = 4000 }   # 1024 to 65535, unique, not 3128
 - **Strict validation:** hostnames are validated strictly. IP literals, bare
   `*`, and wildcards over a single label such as `*.com` are rejected. Unknown
   keys are an error.
+- **Wildcard scope:** `*.example.com` matches `example.com` itself as well as
+  its subdomains. Validation does not consult a public suffix list, so a
+  multi-label public suffix such as `*.co.uk` is accepted and can allow a very
+  broad set of unrelated hosts. Choose wildcard entries accordingly.
 - **`--dry-run`** prints the policy, the effective allowlist, the CA plan and
   the published endpoint. A read-only `inspect` shows whether the sidecar would
   be started or reused and what differs. It writes no file, generates no key
@@ -357,6 +365,19 @@ applying, the saved policy remains; retry `reload` and check its exit status.
 Hand edits do not acquire these advisory locks: avoid overlapping them with CLI
 edits and run `reload` afterward.
 
+When revocation must end existing tunnels, restart the sidecar and affected
+sessions rather than relying on an immediate cutoff of open connections. A
+sidecar restart can interrupt other sessions that share it.
+
+## Plain HTTP
+
+An ordinary allowlisted host may receive plain HTTP on port 80 without a
+separate HTTP exception, subject to the sidecar's other destination checks.
+The intercepted Copilot token-exchange host is an exception: plain HTTP to it
+is denied. Plain HTTP does not encrypt requests or responses, so credentials
+and other contents can be observed or changed in transit. Use HTTPS when the
+service supports it.
+
 ## GitHub repository access is blocked
 
 Sidecar mode does not admit GitHub repository hosts: `github.com`,
@@ -374,6 +395,11 @@ If a session needs GitHub, use firewall mode with `--allow-github`.
 Per-repository read/write access for sidecar mode is not yet implemented; see
 [ROADMAP.md](../ROADMAP.md) for current egress sidecar follow-ups.
 
+This is a host-based blocklist, not a guarantee that every possible GitHub
+endpoint or route is covered. As an additional control against repository
+writes, use the recommended fine-grained GitHub token with only the **Copilot
+Requests** permission; see [Copilot token setup](usage.md#github-copilot).
+
 ## Copilot profile
 
 `[egress.copilot] enabled = true` admits only what the Copilot CLI needs.
@@ -388,6 +414,19 @@ measured with the `copilot-egress` e2e suite (see below):
   entitlement check) passes; every other path gets a
   `project-sandbox-egress: path-not-allowed` 403. The CLI fails without this
   host, so it cannot simply be left out.
+
+The Copilot path rule covers the whole `/copilot_internal/` prefix, not just
+the paths observed in captures, and does not restrict HTTP methods. Requests
+under that prefix can therefore reach GitHub beyond the captured entitlement
+checks, subject to the existing ambiguous-path checks and GitHub's own
+authorization. This preserves compatibility with Copilot changes but does not
+provide a strict allowlist of individual operations.
+
+For spliced HTTPS, the sidecar checks the CONNECT hostname and TLS SNI but does
+not inspect encrypted HTTP hosts, paths, or methods. It cannot rule out domain
+fronting where the destination server accepts a different encrypted HTTP host;
+what happens after the TLS connection is established also depends on the
+destination's own enforcement.
 
 The CLI's update check (`/repos/github/copilot-cli/releases`), its telemetry
 (`telemetry.<plan>.githubcopilot.com`) and its experiment assignments
@@ -512,7 +551,8 @@ ca_cert = ["~/corp-root-ca.pem"]
   proxy. The private and metadata address checks are therefore skipped;
   IP-literal and port denials still apply. **The parent may reach intranet
   hosts, and the hostname allowlist is then the only thing between the agent
-  and them.** Keep the allowlist tight.
+  and them.** The parent must enforce any desired address restrictions; the
+  sidecar cannot verify the address it resolves. Keep the allowlist tight.
 - **Reaching the parent:** a parent on host loopback is reached at
   `host.docker.internal` on every runtime, and never becomes reachable from
   sandboxes. Docker Desktop, Podman machine and the Linux runtimes dial a

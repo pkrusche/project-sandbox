@@ -98,6 +98,8 @@ On every runtime except Colima, the agent proxy and Ollama SHALL be forwarded in
 ### Requirement: Destinations are filtered by hostname with SNI verification
 The sidecar SHALL deny every request unless its destination hostname matches the effective allowlist (exact or `*.`-wildcard). It SHALL deny CONNECT to ports other than 443, IP-literal destinations, and (when no parent proxy is set) cloud-metadata, private, loopback and link-local resolved addresses, and resolved addresses in `203.0.113.0/24`, the range of Apple `container`'s localhost alias. All of these denials SHALL be issued before any upstream connection is made, and the sidecar SHALL record the denial cause in its access log. Port, IP-literal and allowlist denials SHALL close the client connection without responding `200 Connection established`. A resolved-address denial (which needs a DNS lookup) MAY answer `200` before the client's TLS handshake fails, but SHALL NOT open the upstream connection. For allowed CONNECTs, the sidecar SHALL peek at the TLS ClientHello and SHALL terminate the connection when the SNI is missing, is not allowlisted, or differs from the CONNECT host, or when the tunnel does not carry TLS.
 
+Ordinary allowlisted hosts SHALL continue to permit plain HTTP on port 80 without a separate HTTP exception, subject to the other destination checks; plain HTTP to an intercepted host SHALL be denied. Documentation SHALL explain that HTTP does not protect request or response contents in transit.
+
 #### Scenario: Unlisted host
 - **WHEN** a client sends `CONNECT example.org:443` and `example.org` is not allowlisted
 - **THEN** the sidecar closes the connection without responding `200 Connection established`, opens no upstream connection, and logs the cause `host-not-allowed`
@@ -105,6 +107,14 @@ The sidecar SHALL deny every request unless its destination hostname matches the
 #### Scenario: Wildcard host
 - **WHEN** the allowlist contains `*.npmjs.org` and a client connects to `registry.npmjs.org`
 - **THEN** the connection is allowed and spliced
+
+#### Scenario: Wildcard includes its apex
+- **WHEN** the allowlist contains `*.example.com` and a client connects to `example.com`
+- **THEN** the wildcard also matches the apex, subject to the other destination checks
+
+#### Scenario: Multi-label public suffix wildcard
+- **WHEN** a policy supplies a wildcard over a multi-label public suffix, such as `*.co.uk`
+- **THEN** hostname validation does not reject it solely because it is a public suffix
 
 #### Scenario: SNI mismatch
 - **WHEN** a client sends `CONNECT pypi.org:443` and then a ClientHello with SNI `evil.example`
@@ -152,6 +162,8 @@ The system SHALL intercept TLS at most for `api.github.com`, and only when the C
 ### Requirement: GitHub repository access is blocked in sidecar mode
 The sidecar SHALL NOT admit GitHub repository hosts (`github.com`, `api.github.com`, `uploads.github.com`, `codeload.github.com`, `gist.github.com`, `raw.githubusercontent.com`, `gist.githubusercontent.com`, `media.githubusercontent.com`, `objects.githubusercontent.com`, `github-cloud.githubusercontent.com`, `release-assets.githubusercontent.com`), except `api.github.com` restricted to the Copilot token-exchange paths. The system SHALL reject these hosts in the policy file's `allow` and in `project-sandbox-egress allow add`, including through a covering wildcard. It SHALL reject `--allow-github` and an `[egress.github]` policy table in sidecar mode, pointing to firewall mode and the roadmap.
 
+Documentation SHALL explain that the retained host blocklist does not guarantee coverage of every GitHub endpoint or route, and recommend a Copilot-scoped token as an additional control against repository writes.
+
 #### Scenario: Clone is denied
 - **WHEN** the agent runs `git clone https://github.com/acme/tool` in a sidecar session
 - **THEN** the connection is denied and the denial is logged with its cause
@@ -171,6 +183,8 @@ The sidecar SHALL NOT admit GitHub repository hosts (`github.com`, `api.github.c
 ### Requirement: Copilot access is a separate host profile
 The policy SHALL offer a Copilot profile, enabled only by `[egress.copilot] enabled = true` in `egress.toml`, that admits the GitHub Copilot service hosts without granting repository access. A sidecar-mode launch with `--agent copilot` SHALL fail before the sandbox starts when the running or configured sidecar does not have the profile enabled, naming the key to set. The profile SHALL NOT admit Copilot telemetry hosts. The Copilot service hosts SHALL be spliced. The profile SHALL admit `api.github.com` only through interception with an allowlist of Copilot token-exchange paths. The repository SHALL provide an opt-in, billable `copilot-egress` e2e suite that records the Copilot CLI's hosts and paths and verifies the profile.
 
+The existing intercepted path rule SHALL continue to admit the `/copilot_internal/` prefix, subject to ambiguous-path checks, without an HTTP-method restriction. Documentation SHALL state that this admits more than the individually observed paths and relies on GitHub's authorization for operations within the prefix.
+
 #### Scenario: Copilot without repositories
 - **WHEN** the Copilot profile is enabled
 - **THEN** a Copilot CLI session succeeds and `git clone https://github.com/acme/tool` is denied
@@ -189,6 +203,8 @@ The policy SHALL offer a Copilot profile, enabled only by `[egress.copilot] enab
 
 ### Requirement: Policy lives on the host outside the sandbox's reach
 The system SHALL read sidecar policy only from `$XDG_CONFIG_HOME/project-sandbox/egress.toml`; there SHALL be no per-launch policy flag. The effective allowlist SHALL be the policy's `allow` entries plus the provider hosts of every supported agent. A sidecar-mode launch SHALL be rejected when the policy file or the sidecar state directory resolves inside the project, the worktree, the main repository's `.git`, or any other directory mounted into the sandbox. The system SHALL reject unknown keys and invalid hostnames. Rendered sidecar config SHALL be written to the sidecar state directory, not to the project.
+
+The sidecar's implicit provider hosts SHALL remain shared across its sessions rather than selected per agent. Documentation SHALL explain the shared scope and point users needing different policies to separately managed Internet proxy instances.
 
 #### Scenario: Policy inside the project
 - **WHEN** a sidecar-mode launch mounts a directory that contains `egress.toml` or the sidecar state directory
