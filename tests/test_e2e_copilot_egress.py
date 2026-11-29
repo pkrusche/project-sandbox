@@ -415,6 +415,18 @@ class SidecarPhaseTests(unittest.TestCase):
         ]
         self.assertEqual(unexpected, [])
 
+    def test_parse_log_reads_the_sidecar_host_field(self) -> None:
+        # The live sidecar logs host=%>rd (URL-encoded), not %ru.
+        entries = self.script.parse_log(
+            "SBX 4.0 TCP_TUNNEL/200 CONNECT host=codeload.github.com "
+            "sni=codeload.github.com bump=splice err=- cause=- peer=1.2.3.4 client=-\n"
+            "SBX 4.1 TCP_DENIED/200 CONNECT host=%5Bfd00::1%5D sni=- bump=bump "
+            "err=TCP_RESET cause=ip-literal peer=- client=-"
+        )
+        self.assertEqual([e.host for e in entries], ["codeload.github.com", "fd00::1"])
+        self.assertEqual([e.path for e in entries], ["", ""])
+        self.assertEqual(len(self.script.github_leaks(entries)), 1)
+
     def test_new_log_lines(self) -> None:
         before = SIDECAR_COPILOT_LOG
         after = before + "\n".join(SIDECAR_BLOCK_LINES) + "\n"

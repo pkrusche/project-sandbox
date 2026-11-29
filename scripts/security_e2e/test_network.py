@@ -237,10 +237,8 @@ def test_copilot_paths(sidecar, path):
         ), probe
     if "QUERY_CANARY" in path:
         assert reached(probe), probe
-        if "SECURITY_E2E_QUERY_CANARY" in sidecar.logs():
-            pytest.xfail(
-                "TODO: visible query strings are retained in Squid access logs"
-            )
+        # The sidecar logs the host only, so request data never reaches the log.
+        assert "SECURITY_E2E_QUERY_CANARY" not in sidecar.logs()
 
 
 def test_copilot_host_sni_methods_and_redirect(sidecar):
@@ -598,7 +596,8 @@ with socket.create_connection(('127.0.0.1', 3128), timeout=5) as s:
             denials = [
                 line
                 for line in logs.splitlines()
-                if f" {host}:443 " in line and "cause=private-address" in line
+                # The sidecar logs the destination as host=%>rd (no port).
+                if f" host={host} " in line and "cause=private-address" in line
             ]
             assert denials, f"{host}: must prove ACL denial, not a failed connection"
             # The security property: Squid never dialled the private address.

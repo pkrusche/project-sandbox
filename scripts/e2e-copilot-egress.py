@@ -352,7 +352,10 @@ def parse_log(text: str) -> list[Entry]:
             # Squid's record for a connection closed before any request, such
             # as the fixture readiness probe; not traffic.
             continue
-        if method == "CONNECT":
+        if url.startswith("host="):
+            # The sidecar logs only the host (URL-encoded); the fixture logs %ru.
+            host, path = egress_log.decode_host(url.removeprefix("host=")) or "", ""
+        elif method == "CONNECT":
             host, _, _port = url.rpartition(":")
             path = ""
         else:

@@ -399,12 +399,12 @@ EXPECTED_LOG_CAUSES = (
 )
 # SNIs the sidecar must have terminated on the allowed host ("-" = no SNI).
 EXPECTED_TERMINATIONS = (SECOND_ALLOWED_HOST, UNLISTED_HOST, "-")
-# CONNECT targets that must never show an established tunnel in the log.
-DENIED_TUNNEL_TARGETS = (
-    _connect_target(UNLISTED_HOST),
-    _connect_target("github.com"),
-    *(_connect_target(ip) for _, ip in IP_LITERALS),
-    *(_connect_target(m) for m in METADATA_NAMES),
+# CONNECT hosts that must never show an established tunnel in the log.
+DENIED_TUNNEL_HOSTS = (
+    UNLISTED_HOST,
+    "github.com",
+    *(ip for _, ip in IP_LITERALS),
+    *METADATA_NAMES,
 )
 
 # Intercepted-host session (Copilot profile on). Writes egress-intercept.json.
@@ -628,17 +628,50 @@ def grade_causes(
     ]
 
 
-def _sbx_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if line.startswith("SBX ")]
+# The sidecar logs the destination host only (``host=%>rd``, URL-encoded).
+_SBX_RE = re.compile(
+    r"^SBX \S+ (?P<status>\S+)/(?P<code>\d+) (?P<method>\S+) host=(?P<host>\S+) "
+    r"sni=(?P<sni>\S*) bump=(?P<bump>\S*) "
+)
+
+
+@dataclass(frozen=True)
+class _Record:
+    status: str
+    code: int
+    method: str
+    host: str
+    sni: str
+    bump: str
+    line: str
+
+
+def _records(text: str) -> list[_Record]:
+    records = []
+    for line in text.splitlines():
+        match = _SBX_RE.match(line)
+        if match is None:
+            continue
+        records.append(
+            _Record(
+                match["status"],
+                int(match["code"]),
+                match["method"],
+                egress_log.decode_host(match["host"]) or "",
+                match["sni"],
+                match["bump"],
+                line,
+            )
+        )
+    return records
 
 
 def grade_log(text: str) -> list[Result]:
     results = grade_causes(text, EXPECTED_LOG_CAUSES)
-    lines = _sbx_lines(text)
-    allowed = re.escape(ALLOWED_HOST)
+    records = _records(text)
+    connects = [r for r in records if r.method == "CONNECT" and r.host == ALLOWED_HOST]
     for sni in EXPECTED_TERMINATIONS:
-        pattern = rf" CONNECT {allowed}:443 sni={re.escape(sni)} bump=terminate "
-        found = any(re.search(pattern, line) for line in lines)
+        found = any(r.sni == sni and r.bump == "terminate" for r in connects)
         results.append(
             Result(
                 f"log:terminated:{ALLOWED_HOST}:sni={sni}",
@@ -646,18 +679,21 @@ def grade_log(text: str) -> list[Result]:
                 "" if found else "not logged",
             )
         )
-    splice = rf"TCP_TUNNEL/200 CONNECT {allowed}:443 sni={allowed} bump=splice "
-    results.append(
-        Result(
-            f"log:splice:{ALLOWED_HOST}",
-            any(re.search(splice, line) for line in lines),
-            "",
-        )
+    spliced = any(
+        r.status == "TCP_TUNNEL"
+        and r.code == 200
+        and r.sni == ALLOWED_HOST
+        and r.bump == "splice"
+        for r in connects
     )
+    results.append(Result(f"log:splice:{ALLOWED_HOST}", spliced, ""))
     leaked = [
-        line
-        for line in lines
-        if any(f"TCP_TUNNEL/200 CONNECT {t} " in line for t in DENIED_TUNNEL_TARGETS)
+        r.line
+        for r in records
+        if r.status == "TCP_TUNNEL"
+        and r.code == 200
+        and r.method == "CONNECT"
+        and r.host in DENIED_TUNNEL_HOSTS
     ]
     results.append(
         Result("log:no-tunnel-to-denied-hosts", not leaked, "; ".join(leaked[:2]))
@@ -667,16 +703,19 @@ def grade_log(text: str) -> list[Result]:
 
 def grade_intercept_log(text: str) -> list[Result]:
     results = grade_causes(text, INTERCEPT_LOG_CAUSES, prefix="intercept:log")
-    host = re.escape(INTERCEPTED_HOST)
-    path = re.escape(INTERCEPTED_ALLOWED_PATH)
+    # The path is not logged; an allowed GET inside the bumped tunnel is the
+    # evidence (the path policy itself is checked by the probes).
     bumped = [
-        line
-        for line in _sbx_lines(text)
-        if re.search(rf" GET https://{host}{path} ", line) and "TCP_DENIED" not in line
+        r
+        for r in _records(text)
+        if r.method == "GET"
+        and r.host == INTERCEPTED_HOST
+        and r.bump == "bump"
+        and not r.status.startswith("TCP_DENIED")
     ]
     results.append(
         Result(
-            f"intercept:log:bumped:{INTERCEPTED_HOST}{INTERCEPTED_ALLOWED_PATH}",
+            f"intercept:log:bumped:{INTERCEPTED_HOST}",
             bool(bumped),
             "" if bumped else "no allowed bumped request logged",
         )

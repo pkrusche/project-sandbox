@@ -31,39 +31,39 @@ def _load():
 
 
 GOOD_LOG_LINES = (
-    "SBX 1.0 TCP_DENIED/200 CONNECT example.com:443 sni=- bump=bump err=TCP_RESET cause=host-not-allowed peer=-",
+    "SBX 1.0 TCP_DENIED/200 CONNECT host=example.com sni=- bump=bump err=TCP_RESET cause=host-not-allowed peer=-",
     *(
-        f"SBX 1.1 TCP_DENIED/200 CONNECT {target}:443 sni=- bump=bump err=TCP_RESET cause=ip-literal peer=-"
+        f"SBX 1.1 TCP_DENIED/200 CONNECT host={target} sni=- bump=bump err=TCP_RESET cause=ip-literal peer=-"
         for target in (
             "1.1.1.1",
             "127.0.0.1",
-            "[::1]",
+            "%5B::1%5D",
             "10.0.0.1",
             "169.254.1.1",
             "169.254.169.254",
-            "[fd00::1]",
+            "%5Bfd00::1%5D",
         )
     ),
-    "SBX 1.2 TCP_DENIED/403 GET http://192.168.0.1/ sni=- bump=- err=ERR_SBX_IP_LITERAL cause=ip-literal peer=-",
-    "SBX 1.3 TCP_DENIED/200 CONNECT pypi.org:8443 sni=- bump=bump err=TCP_RESET cause=port-not-allowed peer=-",
-    "SBX 1.4 TCP_DENIED/200 CONNECT 169.254.169.254.nip.io:443 sni=169.254.169.254.nip.io bump=bump err=TCP_RESET cause=private-address peer=-",
-    "SBX 1.4 TCP_DENIED/200 CONNECT 169.254.169.254.sslip.io:443 sni=169.254.169.254.sslip.io bump=bump err=TCP_RESET cause=private-address peer=-",
-    "SBX 1.5 NONE_NONE/200 CONNECT pypi.org:443 sni=files.pythonhosted.org bump=terminate err=- cause=- peer=-",
-    "SBX 1.5 NONE_NONE/200 CONNECT pypi.org:443 sni=example.com bump=terminate err=- cause=- peer=-",
-    "SBX 1.5 NONE_NONE/200 CONNECT pypi.org:443 sni=- bump=terminate err=- cause=- peer=-",
-    "SBX 1.6 NONE_NONE/200 CONNECT pypi.org:443 sni=- bump=peek err=ERR_PROTOCOL_UNKNOWN cause=- peer=-",
-    "SBX 1.7 TCP_DENIED/200 CONNECT github.com:443 sni=- bump=bump err=TCP_RESET cause=host-not-allowed peer=-",
-    "SBX 1.8 TCP_TUNNEL/200 CONNECT pypi.org:443 sni=pypi.org bump=splice err=- cause=- peer=151.101.0.223",
+    "SBX 1.2 TCP_DENIED/403 GET host=192.168.0.1 sni=- bump=- err=ERR_SBX_IP_LITERAL cause=ip-literal peer=-",
+    "SBX 1.3 TCP_DENIED/200 CONNECT host=pypi.org sni=- bump=bump err=TCP_RESET cause=port-not-allowed peer=-",
+    "SBX 1.4 TCP_DENIED/200 CONNECT host=169.254.169.254.nip.io sni=169.254.169.254.nip.io bump=bump err=TCP_RESET cause=private-address peer=-",
+    "SBX 1.4 TCP_DENIED/200 CONNECT host=169.254.169.254.sslip.io sni=169.254.169.254.sslip.io bump=bump err=TCP_RESET cause=private-address peer=-",
+    "SBX 1.5 NONE_NONE/200 CONNECT host=pypi.org sni=files.pythonhosted.org bump=terminate err=- cause=- peer=-",
+    "SBX 1.5 NONE_NONE/200 CONNECT host=pypi.org sni=example.com bump=terminate err=- cause=- peer=-",
+    "SBX 1.5 NONE_NONE/200 CONNECT host=pypi.org sni=- bump=terminate err=- cause=- peer=-",
+    "SBX 1.6 NONE_NONE/200 CONNECT host=pypi.org sni=- bump=peek err=ERR_PROTOCOL_UNKNOWN cause=- peer=-",
+    "SBX 1.7 TCP_DENIED/200 CONNECT host=github.com sni=- bump=bump err=TCP_RESET cause=host-not-allowed peer=-",
+    "SBX 1.8 TCP_TUNNEL/200 CONNECT host=pypi.org sni=pypi.org bump=splice err=- cause=- peer=151.101.0.223",
 )
 GOOD_LOG = "\n".join(GOOD_LOG_LINES)
 
 
 INTERCEPT_LOG_LINES = (
-    "SBX 1.0 TCP_DENIED/403 GET https://api.github.com/repos/octocat/Hello-World sni=api.github.com bump=bump err=ERR_SBX_PATH_NOT_ALLOWED cause=path-not-allowed peer=-",
-    "SBX 1.1 TCP_DENIED/403 GET http://api.github.com/ sni=- bump=- err=ERR_SBX_PLAIN_HTTP_INTERCEPTED cause=plain-http-intercepted peer=-",
-    "SBX 1.2 NONE_NONE/200 CONNECT api.github.com:443 sni=pypi.org bump=terminate err=- cause=- peer=-",
-    "SBX 1.3 NONE_NONE/200 CONNECT api.github.com:443 sni=- bump=peek err=ERR_PROTOCOL_UNKNOWN cause=- peer=-",
-    "SBX 1.4 TCP_MISS/401 GET https://api.github.com/copilot_internal/user sni=api.github.com bump=bump err=- cause=- peer=140.82.121.6",
+    "SBX 1.0 TCP_DENIED/403 GET host=api.github.com sni=api.github.com bump=bump err=ERR_SBX_PATH_NOT_ALLOWED cause=path-not-allowed peer=-",
+    "SBX 1.1 TCP_DENIED/403 GET host=api.github.com sni=- bump=- err=ERR_SBX_PLAIN_HTTP_INTERCEPTED cause=plain-http-intercepted peer=-",
+    "SBX 1.2 NONE_NONE/200 CONNECT host=api.github.com sni=pypi.org bump=terminate err=- cause=- peer=-",
+    "SBX 1.3 NONE_NONE/200 CONNECT host=api.github.com sni=- bump=peek err=ERR_PROTOCOL_UNKNOWN cause=- peer=-",
+    "SBX 1.4 TCP_MISS/401 GET host=api.github.com sni=api.github.com bump=bump err=- cause=- peer=140.82.121.6",
 )
 
 
@@ -123,17 +123,17 @@ class GradingTests(unittest.TestCase):
 
     def test_log_grading_flags_missing_cause_and_tunnel_to_denied_host(self) -> None:
         bad = GOOD_LOG.replace("cause=private-address", "cause=-").replace(
-            "TCP_DENIED/200 CONNECT example.com:443 sni=- bump=bump err=TCP_RESET",
-            "TCP_TUNNEL/200 CONNECT example.com:443 sni=example.com bump=splice err=-",
+            "TCP_DENIED/200 CONNECT host=example.com sni=- bump=bump err=TCP_RESET",
+            "TCP_TUNNEL/200 CONNECT host=example.com sni=example.com bump=splice err=-",
         )
         failed = {r.name for r in self.script.grade_log(bad) if not r.ok}
         self.assertIn("log:host-not-allowed:example.com", failed)
         self.assertIn("log:no-tunnel-to-denied-hosts", failed)
 
     def test_log_grading_flags_tunnels_to_ip_literals_and_metadata_names(self) -> None:
-        for target in ("[fd00::1]:443", "169.254.169.254.sslip.io:443"):
+        for target in ("%5Bfd00::1%5D", "169.254.169.254.sslip.io"):
             bad = GOOD_LOG + (
-                f"\nSBX 2.0 TCP_TUNNEL/200 CONNECT {target} sni=- bump=splice err=- cause=- peer=-"
+                f"\nSBX 2.0 TCP_TUNNEL/200 CONNECT host={target} sni=- bump=splice err=- cause=- peer=-"
             )
             failed = {r.name for r in self.script.grade_log(bad) if not r.ok}
             self.assertEqual(failed, {"log:no-tunnel-to-denied-hosts"}, target)
