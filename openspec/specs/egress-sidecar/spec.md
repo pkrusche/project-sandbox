@@ -7,7 +7,7 @@ The opt-in `--egress sidecar` mode routes a sandbox's Internet traffic through o
 ## Requirements
 
 ### Requirement: Sidecar egress is an explicit opt-in mode
-The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With `firewall`, egress behaviour SHALL be unchanged. The CLI SHALL reject `--egress sidecar` before any network, key generation, or container work when combined with `--no-firewall`, `--runtime chroot`, `--extra-domain`, `--internet-proxy`, `--ca-cert`, `--allow-github` or `--copilot-host`. Each rejection SHALL name the `egress.toml` key, `project-sandbox-egress` command or egress mode to use instead. Sidecar mode SHALL be supported on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman on a Linux host; on rootless Docker it SHALL be rejected before any container work, naming the supported runtimes.
+The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With `firewall`, egress behaviour SHALL be unchanged. Sidecar mode SHALL be supported on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman on a Linux host; on rootless Docker it SHALL be rejected before any container work, naming the supported runtimes.
 
 #### Scenario: Default mode is unchanged
 - **WHEN** the user omits `--egress`
@@ -17,10 +17,6 @@ The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With
 - **WHEN** the user runs with `--egress sidecar --runtime docker`
 - **THEN** the CLI plans the sandbox behind the runtime's global sidecar, starting that sidecar first if it is not running
 
-#### Scenario: Unsupported combination
-- **WHEN** `--egress sidecar` is combined with `--no-firewall` or `--runtime chroot`
-- **THEN** the CLI exits with an error naming the conflict and performs no network, key, or container work
-
 #### Scenario: Linux runtime
 - **WHEN** `--egress sidecar` is used on Docker Engine or rootless Podman on a Linux host
 - **THEN** the CLI plans the sandbox behind that runtime's global sidecar, using the runtime's published endpoint, instead of rejecting the runtime
@@ -29,12 +25,19 @@ The CLI SHALL accept `--egress firewall|sidecar`, defaulting to `firewall`. With
 - **WHEN** `--egress sidecar` is used with a rootless Docker daemon
 - **THEN** the CLI exits with an error naming the supported runtimes, and performs no container work
 
+### Requirement: Sidecar mode rejects conflicting options
+The CLI SHALL reject `--egress sidecar` before any network, key generation, or container work when combined with `--no-firewall`, `--runtime chroot`, `--extra-domain`, `--internet-proxy`, `--ca-cert`, `--allow-github` or `--copilot-host`. Each rejection SHALL name the `egress.toml` key, `project-sandbox-egress` command or egress mode to use instead.
+
+#### Scenario: Unsupported combination
+- **WHEN** `--egress sidecar` is combined with `--no-firewall` or `--runtime chroot`
+- **THEN** the CLI exits with an error naming the conflict and performs no network, key, or container work
+
 #### Scenario: Per-launch policy flags are rejected
 - **WHEN** `--egress sidecar` is combined with `--extra-domain pypi.org`, `--internet-proxy URL` or `--ca-cert PATH`
 - **THEN** the CLI exits with an error naming `project-sandbox-egress allow add` or the `egress.toml` upstream keys, and performs no network, key, or container work
 
 ### Requirement: The sidecar's proxy endpoint is published on the host
-The global sidecar SHALL publish its proxy port on the port set by `[egress.sidecar] port` in `egress.toml` (default 3129, range 1024–65535), and on exactly one host address: the gateway address of Docker's default bridge on Docker Engine, and the host's loopback address on every other runtime. The Colima runtime is the exception and publishes no port (see "On Colima the sidecar is reached over a private network"). Starting the sidecar SHALL fail before the container is created when that address and port are not free, naming the key. A sidecar-mode launch SHALL fail before the sandbox starts when the running sidecar publishes a different address or port than the configuration and runtime require, naming `project-sandbox-egress restart`.
+The global sidecar SHALL publish its proxy port on the port set by `[egress.sidecar] port` in `egress.toml` (default 3129, range 1024–65535), and on exactly one host address: the gateway address of Docker's default bridge on Docker Engine, and the host's loopback address on every other runtime. The Colima runtime is the exception and publishes no port (see "On Colima the sidecar is reached over a private network").
 
 #### Scenario: Default endpoint
 - **WHEN** the sidecar starts on Docker Desktop and `egress.toml` sets no port
@@ -48,6 +51,13 @@ The global sidecar SHALL publish its proxy port on the port set by `[egress.side
 - **WHEN** the sidecar starts on rootless Podman with pasta
 - **THEN** the proxy answers on `127.0.0.1:3129`, and each sidecar-mode sandbox reaches it through its pasta network, which forwards only the sidecar port and this session's local-service ports to host loopback
 
+#### Scenario: Colima publishes nothing
+- **WHEN** the sidecar starts on the Colima runtime
+- **THEN** no host or VM port is published, and no host port availability check is made
+
+### Requirement: Endpoint conflicts fail before use
+Starting the sidecar SHALL fail before the container is created when its address and port are not free, naming `[egress.sidecar] port`; the Colima runtime publishes no port and makes no such check. A sidecar-mode launch SHALL fail before the sandbox starts when the running sidecar publishes a different address or port than the configuration and runtime require, naming `project-sandbox-egress restart`.
+
 #### Scenario: Port taken
 - **WHEN** another process listens on the sidecar's publish address and port and the sidecar is started
 - **THEN** startup fails before any container is created and names `[egress.sidecar] port`
@@ -56,13 +66,8 @@ The global sidecar SHALL publish its proxy port on the port set by `[egress.side
 - **WHEN** `egress.toml` sets `port = 3140` while the running sidecar publishes 3129, and a sidecar-mode sandbox is launched
 - **THEN** the launch fails before the sandbox starts and names `project-sandbox-egress restart`
 
-#### Scenario: Colima publishes nothing
-- **WHEN** the sidecar starts on the Colima runtime
-- **THEN** no host or VM port is published, and no host port availability check is made
-
-
 ### Requirement: The sandbox reaches the Internet only through the sidecar
-On every runtime except Colima, a sidecar-mode sandbox SHALL be run like a firewall-mode sandbox with an Internet proxy whose endpoint is the sidecar's published endpoint. Its firewall SHALL default-deny, SHALL admit new TCP connections only to the sidecar endpoint and to each local service or remote agent proxy this session uses, and SHALL admit no DNS. It SHALL fail closed when the required IPv6 policy cannot be enforced. Proxy environment variables SHALL point at the sidecar, and `NO_PROXY`/`no_proxy` SHALL keep the local-service bypass entries used in firewall mode. On Colima, containment is defined by "A Colima sandbox has no route out except the sidecar".
+On every runtime except Colima, a sidecar-mode sandbox SHALL be run like a firewall-mode sandbox with an Internet proxy whose endpoint is the sidecar's published endpoint. Its firewall SHALL default-deny, SHALL admit new TCP connections only to the sidecar endpoint and to each local service or remote agent proxy this session uses, and SHALL admit no DNS. It SHALL fail closed when the required IPv6 policy cannot be enforced.
 
 #### Scenario: Direct egress is blocked
 - **WHEN** a process in the sandbox connects directly to a public address or resolves a name through DNS, ignoring proxy variables
@@ -72,13 +77,20 @@ On every runtime except Colima, a sidecar-mode sandbox SHALL be run like a firew
 - **WHEN** a process in the sandbox connects to a host address on a port that is neither the sidecar's nor an enabled local service's
 - **THEN** the sandbox firewall drops the connection
 
-#### Scenario: Proxy environment targets the sidecar
-- **WHEN** a sidecar-mode session starts with the default port on Docker Desktop
-- **THEN** `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, and `https_proxy` are `http://host.docker.internal:3129`, and `NO_PROXY`/`no_proxy` keep the local-service bypass entries used in firewall mode
-
 #### Scenario: Two sandboxes share the sidecar
 - **WHEN** two sidecar-mode sandboxes run at the same time on one runtime
 - **THEN** both reach the Internet through the same sidecar, and neither launch fails because the other holds a host port
+
+#### Scenario: Colima defines its own containment
+- **WHEN** a sidecar-mode sandbox runs on Colima
+- **THEN** its containment is the one defined by "A Colima sandbox has no route out except the sidecar", not this requirement's firewall rules
+
+### Requirement: Sidecar-mode proxy environment
+Proxy environment variables SHALL point at the sidecar, and `NO_PROXY`/`no_proxy` SHALL keep the local-service bypass entries used in firewall mode.
+
+#### Scenario: Proxy environment targets the sidecar
+- **WHEN** a sidecar-mode session starts with the default port on Docker Desktop
+- **THEN** `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, and `https_proxy` are `http://host.docker.internal:3129`, and `NO_PROXY`/`no_proxy` keep the local-service bypass entries used in firewall mode
 
 ### Requirement: Local services reach sidecar-mode sandboxes as in firewall mode
 On every runtime except Colima, the agent proxy and Ollama SHALL be forwarded into the sandbox with the same per-runtime local-service strategy as in firewall mode, and the sidecar SHALL NOT forward them. A remote `--agent-proxy` SHALL be admitted as in firewall mode with an Internet proxy: as a direct, port-scoped firewall destination. On Colima, host-loopback services reach the sandbox only through the sidecar, as defined by `sidecar-local-services`.
@@ -96,9 +108,7 @@ On every runtime except Colima, the agent proxy and Ollama SHALL be forwarded in
 - **THEN** no host alias is mapped into the sandbox, and it reaches Ollama at `egress:11434` through the sidecar
 
 ### Requirement: Destinations are filtered by hostname with SNI verification
-The sidecar SHALL deny every request unless its destination hostname matches the effective allowlist (exact or `*.`-wildcard). It SHALL deny CONNECT to ports other than 443, IP-literal destinations, and (when no parent proxy is set) cloud-metadata, private, loopback and link-local resolved addresses, and resolved addresses in `203.0.113.0/24`, the range of Apple `container`'s localhost alias. All of these denials SHALL be issued before any upstream connection is made, and the sidecar SHALL record the denial cause in its access log. Port, IP-literal and allowlist denials SHALL close the client connection without responding `200 Connection established`. A resolved-address denial (which needs a DNS lookup) MAY answer `200` before the client's TLS handshake fails, but SHALL NOT open the upstream connection. For allowed CONNECTs, the sidecar SHALL peek at the TLS ClientHello and SHALL terminate the connection when the SNI is missing, is not allowlisted, or differs from the CONNECT host, or when the tunnel does not carry TLS.
-
-Ordinary allowlisted hosts SHALL continue to permit plain HTTP on port 80 without a separate HTTP exception, subject to the other destination checks; plain HTTP to an intercepted host SHALL be denied. Documentation SHALL explain that HTTP does not protect request or response contents in transit.
+The sidecar SHALL deny every request unless its destination hostname matches the effective allowlist (exact or `*.`-wildcard). For allowed CONNECTs, the sidecar SHALL peek at the TLS ClientHello and SHALL terminate the connection when the SNI is missing, is not allowlisted, or differs from the CONNECT host, or when the tunnel does not carry TLS.
 
 #### Scenario: Unlisted host
 - **WHEN** a client sends `CONNECT example.org:443` and `example.org` is not allowlisted
@@ -124,6 +134,20 @@ Ordinary allowlisted hosts SHALL continue to permit plain HTTP on port 80 withou
 - **WHEN** a client opens an allowed CONNECT tunnel and sends non-TLS bytes
 - **THEN** the sidecar terminates the connection
 
+### Requirement: Allowlisted hosts accept plain HTTP
+Ordinary allowlisted hosts SHALL continue to permit plain HTTP on port 80 without a separate HTTP exception, subject to the other destination checks; plain HTTP to an intercepted host SHALL be denied. Documentation SHALL explain that HTTP does not protect request or response contents in transit.
+
+#### Scenario: Plain HTTP to an ordinary host
+- **WHEN** the allowlist contains `example.com` and a client sends `GET http://example.com/`
+- **THEN** the request is allowed on port 80, subject to the other destination checks
+
+#### Scenario: Plain HTTP to an intercepted host
+- **WHEN** a client sends a plain HTTP request to a host the sidecar intercepts
+- **THEN** the request is denied
+
+### Requirement: Unsafe destinations are denied before any upstream connection
+The sidecar SHALL deny CONNECT to ports other than 443, IP-literal destinations, and (when no parent proxy is set) cloud-metadata, private, loopback and link-local resolved addresses, and resolved addresses in `203.0.113.0/24`, the range of Apple `container`'s localhost alias. All of these denials SHALL be issued before any upstream connection is made, and the sidecar SHALL record the denial cause in its access log.
+
 #### Scenario: Metadata address
 - **WHEN** a client requests `169.254.169.254` by IP, or by an allowlisted name resolving to it in direct mode
 - **THEN** the sidecar denies the request without opening an upstream connection; the IP-literal request is closed without `200`
@@ -132,8 +156,30 @@ Ordinary allowlisted hosts SHALL continue to permit plain HTTP on port 80 withou
 - **WHEN** an allowlisted name resolves to `203.0.113.113` in direct mode on Apple `container`, where the administrator-managed alias redirects that address to the Mac's loopback
 - **THEN** the sidecar denies the request without opening an upstream connection
 
+### Requirement: Denied CONNECTs are not answered as established
+Port, IP-literal and allowlist denials SHALL close the client connection without responding `200 Connection established`. A resolved-address denial (which needs a DNS lookup) MAY answer `200` before the client's TLS handshake fails, but SHALL NOT open the upstream connection.
+
+#### Scenario: IP-literal CONNECT
+- **WHEN** a sandbox sends `CONNECT 192.0.2.10:443`
+- **THEN** the sidecar closes the connection without responding `200 Connection established`
+
+#### Scenario: Private address found by lookup
+- **WHEN** an allowlisted hostname resolves to a private address in direct mode
+- **THEN** no upstream connection is opened, even if `200` was sent before the client's TLS handshake failed
+
 ### Requirement: TLS interception is minimal and uses a name-constrained sidecar CA
-The system SHALL intercept TLS at most for `api.github.com`, and only when the Copilot profile is enabled. It SHALL splice all other allowed hosts. The system SHALL generate the sidecar's CA on the host with `BasicConstraints(ca=True, pathlen=0)` and critical name constraints permitting the intercepted hosts' registrable domain, or only the reserved name `invalid` when nothing is intercepted. The CA's lifetime SHALL come from `egress.toml` (default 7 days, at most 30). The private key SHALL be stored mode 0600, mounted read-only only into the sidecar, and deleted when the sidecar is brought down or the CA is replaced. When interception is active, the public certificate SHALL be installed into each sandbox's system trust at container start, not in the image. Under `--dry-run`, the system SHALL NOT generate a key.
+The system SHALL intercept TLS at most for `api.github.com`, and only when the Copilot profile is enabled. It SHALL splice all other allowed hosts. When interception is active, the sidecar CA's public certificate SHALL be installed into each sandbox's system trust at container start, not in the image. Under `--dry-run`, the system SHALL NOT generate a sidecar CA key.
+
+#### Scenario: Spliced hosts are untouched
+- **WHEN** a client connects to an allowed host other than an intercepted one
+- **THEN** the client receives the origin's (or upstream proxy's) certificate, not one minted by the sidecar CA
+
+#### Scenario: Image cache is unaffected
+- **WHEN** the sidecar's CA is replaced between two sessions
+- **THEN** the sandbox image checksum is the same for both
+
+### Requirement: The sidecar CA is name-constrained and short-lived
+The system SHALL generate the sidecar's CA on the host with `BasicConstraints(ca=True, pathlen=0)` and critical name constraints permitting the intercepted hosts' registrable domain, or only the reserved name `invalid` when nothing is intercepted. Its lifetime SHALL come from `egress.toml` (default 7 days, at most 30). The private key SHALL be stored mode 0600, mounted read-only only into the sidecar, and deleted when the sidecar is brought down or the CA is replaced.
 
 #### Scenario: Nothing intercepted means no trusted CA
 - **WHEN** the sidecar intercepts no host
@@ -147,22 +193,12 @@ The system SHALL intercept TLS at most for `api.github.com`, and only when the C
 - **WHEN** a sandbox starts while interception is active
 - **THEN** the sandbox run argv contains a mount for the public certificate only, and the private key is mounted only into the sidecar
 
-#### Scenario: Image cache is unaffected
-- **WHEN** the sidecar's CA is replaced between two sessions
-- **THEN** the sandbox image checksum is the same for both
-
-#### Scenario: Spliced hosts are untouched
-- **WHEN** a client connects to an allowed host other than an intercepted one
-- **THEN** the client receives the origin's (or upstream proxy's) certificate, not one minted by the sidecar CA
-
 #### Scenario: Lifetime is capped
 - **WHEN** `egress.toml` sets `[egress.ca] lifetime_days = 90`
 - **THEN** the policy is rejected with an error stating the 30-day maximum
 
 ### Requirement: GitHub repository access is blocked in sidecar mode
-The sidecar SHALL NOT admit GitHub repository hosts (`github.com`, `api.github.com`, `uploads.github.com`, `codeload.github.com`, `gist.github.com`, `raw.githubusercontent.com`, `gist.githubusercontent.com`, `media.githubusercontent.com`, `objects.githubusercontent.com`, `github-cloud.githubusercontent.com`, `release-assets.githubusercontent.com`), except `api.github.com` restricted to the Copilot token-exchange paths. The system SHALL reject these hosts in the policy file's `allow` and in `project-sandbox-egress allow add`, including through a covering wildcard. It SHALL reject `--allow-github` and an `[egress.github]` policy table in sidecar mode, pointing to firewall mode and the roadmap.
-
-Documentation SHALL explain that the retained host blocklist does not guarantee coverage of every GitHub endpoint or route, and recommend a Copilot-scoped token as an additional control against repository writes.
+The sidecar SHALL NOT admit GitHub repository hosts (`github.com`, `api.github.com`, `uploads.github.com`, `codeload.github.com`, `gist.github.com`, `raw.githubusercontent.com`, `gist.githubusercontent.com`, `media.githubusercontent.com`, `objects.githubusercontent.com`, `github-cloud.githubusercontent.com`, `release-assets.githubusercontent.com`), except `api.github.com` restricted to the Copilot token-exchange paths.
 
 #### Scenario: Clone is denied
 - **WHEN** the agent runs `git clone https://github.com/acme/tool` in a sidecar session
@@ -171,6 +207,16 @@ Documentation SHALL explain that the retained host blocklist does not guarantee 
 #### Scenario: Repository API is denied with Copilot enabled
 - **WHEN** the Copilot profile intercepts `api.github.com` and the agent requests `https://api.github.com/repos/acme/tool`
 - **THEN** the request is denied with a labelled 403
+
+### Requirement: The GitHub blocklist's limits are documented
+Documentation SHALL explain that the retained host blocklist does not guarantee coverage of every GitHub endpoint or route, and recommend a Copilot-scoped token as an additional control against repository writes.
+
+#### Scenario: Documentation states the limit
+- **WHEN** a user reads the sidecar documentation on GitHub access
+- **THEN** it says the blocklist may not cover every GitHub endpoint and recommends a Copilot-scoped token
+
+### Requirement: GitHub repository hosts cannot be re-admitted
+The system SHALL reject the GitHub repository hosts in the policy file's `allow` and in `project-sandbox-egress allow add`, including through a covering wildcard. It SHALL reject `--allow-github` and an `[egress.github]` policy table in sidecar mode, pointing to firewall mode and the roadmap.
 
 #### Scenario: Wildcard cannot re-admit GitHub
 - **WHEN** the policy file allows `*.githubusercontent.com`, or the user runs `project-sandbox-egress allow add github.com`
@@ -181,34 +227,57 @@ Documentation SHALL explain that the retained host blocklist does not guarantee 
 - **THEN** the CLI exits with an error before any network, key, or container work
 
 ### Requirement: Copilot access is a separate host profile
-The policy SHALL offer a Copilot profile, enabled only by `[egress.copilot] enabled = true` in `egress.toml`, that admits the GitHub Copilot service hosts without granting repository access. A sidecar-mode launch with `--agent copilot` SHALL fail before the sandbox starts when the running or configured sidecar does not have the profile enabled, naming the key to set. The profile SHALL NOT admit Copilot telemetry hosts. The Copilot service hosts SHALL be spliced. The profile SHALL admit `api.github.com` only through interception with an allowlist of Copilot token-exchange paths. The repository SHALL provide an opt-in, billable `copilot-egress` e2e suite that records the Copilot CLI's hosts and paths and verifies the profile.
-
-The existing intercepted path rule SHALL continue to admit the `/copilot_internal/` prefix, subject to ambiguous-path checks, without an HTTP-method restriction. Documentation SHALL state that this admits more than the individually observed paths and relies on GitHub's authorization for operations within the prefix.
+The policy SHALL offer a Copilot profile, enabled only by `[egress.copilot] enabled = true` in `egress.toml`, that admits the GitHub Copilot service hosts without granting repository access. The Copilot service hosts SHALL be spliced. The profile SHALL admit `api.github.com` only through interception with an allowlist of Copilot token-exchange paths, and SHALL NOT admit Copilot telemetry hosts.
 
 #### Scenario: Copilot without repositories
 - **WHEN** the Copilot profile is enabled
 - **THEN** a Copilot CLI session succeeds and `git clone https://github.com/acme/tool` is denied
 
+#### Scenario: Copilot telemetry is blocked
+- **WHEN** the Copilot CLI posts telemetry to `telemetry.individual.githubcopilot.com` in a sidecar session
+- **THEN** the connection is denied and the Copilot session still succeeds
+
+### Requirement: The Copilot internal path prefix is admitted
+The existing intercepted path rule SHALL continue to admit the `/copilot_internal/` prefix, subject to ambiguous-path checks, without an HTTP-method restriction. Documentation SHALL state that this admits more than the individually observed paths and relies on GitHub's authorization for operations within the prefix.
+
+#### Scenario: Request under the prefix
+- **WHEN** the Copilot profile intercepts `api.github.com` and a client requests a path under `/copilot_internal/` with any HTTP method
+- **THEN** the request is admitted unless the path is ambiguous
+
+### Requirement: Copilot sessions require the profile
+A sidecar-mode launch with `--agent copilot` SHALL fail before the sandbox starts when the running or configured sidecar does not have the Copilot profile enabled, naming the key to set.
+
 #### Scenario: Copilot agent without the profile
 - **WHEN** `--agent copilot --egress sidecar` is launched and `egress.toml` does not enable the Copilot profile
 - **THEN** the launch fails before the sandbox starts and names `[egress.copilot] enabled = true`
 
-#### Scenario: Copilot telemetry is blocked
-- **WHEN** the Copilot CLI posts telemetry to `telemetry.individual.githubcopilot.com` in a sidecar session
-- **THEN** the connection is denied and the Copilot session still succeeds
+### Requirement: The Copilot profile is verified by a capture suite
+The repository SHALL provide an opt-in, billable `copilot-egress` e2e suite that records the Copilot CLI's hosts and paths and verifies the profile.
 
 #### Scenario: Profile verification
 - **WHEN** the `copilot-egress` suite runs
 - **THEN** it reports the hosts and paths Copilot used, whether the profile works without `api.github.com`, and that every GitHub repository probe was denied
 
 ### Requirement: Policy lives on the host outside the sandbox's reach
-The system SHALL read sidecar policy only from `$XDG_CONFIG_HOME/project-sandbox/egress.toml`; there SHALL be no per-launch policy flag. The effective allowlist SHALL be the policy's `allow` entries plus the provider hosts of every supported agent. A sidecar-mode launch SHALL be rejected when the policy file or the sidecar state directory resolves inside the project, the worktree, the main repository's `.git`, or any other directory mounted into the sandbox. The system SHALL reject unknown keys and invalid hostnames. Rendered sidecar config SHALL be written to the sidecar state directory, not to the project.
-
-The sidecar's implicit provider hosts SHALL remain shared across its sessions rather than selected per agent. Documentation SHALL explain the shared scope and point users needing different policies to separately managed Internet proxy instances.
+The system SHALL read sidecar policy only from `$XDG_CONFIG_HOME/project-sandbox/egress.toml`; there SHALL be no per-launch policy flag. It SHALL reject unknown keys and invalid hostnames. A sidecar-mode launch SHALL be rejected when the policy file or the sidecar state directory resolves inside the project, the worktree, the main repository's `.git`, or any other directory mounted into the sandbox. Rendered sidecar config SHALL be written to the sidecar state directory, not to the project.
 
 #### Scenario: Policy inside the project
 - **WHEN** a sidecar-mode launch mounts a directory that contains `egress.toml` or the sidecar state directory
 - **THEN** the CLI exits with an error explaining that the agent could modify the policy or read the CA key
+
+#### Scenario: Unknown key
+- **WHEN** the policy file contains an unrecognized key
+- **THEN** the CLI exits with an error naming the key
+
+### Requirement: Implicit provider hosts are shared across sessions
+The sidecar's implicit provider hosts SHALL remain shared across its sessions rather than selected per agent. Documentation SHALL explain the shared scope and point users needing different policies to separately managed Internet proxy instances.
+
+#### Scenario: Two agents share the provider hosts
+- **WHEN** a Claude session and a Codex session use the same sidecar
+- **THEN** both sessions may reach the provider hosts of either agent, and the documentation says so
+
+### Requirement: The effective allowlist adds agent provider hosts
+The effective allowlist SHALL be the policy's `allow` entries plus the provider hosts of every supported agent.
 
 #### Scenario: Provider hosts are always allowed
 - **WHEN** `egress.toml` allows only `pypi.org`
@@ -218,16 +287,23 @@ The sidecar's implicit provider hosts SHALL remain shared across its sessions ra
 - **WHEN** the user runs with `--egress sidecar --dry-run`
 - **THEN** the output shows the policy path, the effective allowlist, the Copilot profile, intercepted hosts, CA constraints, the published endpoint and whether the sidecar would be started or reused, and no file, key, or container is created
 
-#### Scenario: Unknown key
-- **WHEN** the policy file contains an unrecognized key
-- **THEN** the CLI exits with an error naming the key
-
 ### Requirement: The sidecar can chain to an upstream parent proxy
-`[egress.upstream] url` in `egress.toml` SHALL configure the sidecar to forward all traffic through that proxy as its only parent, never going direct. Its `ca_cert` files SHALL be trusted by the sidecar for upstream TLS and installed into each sandbox's system trust at container start. In parent mode, local policy SHALL be hostname-based and SHALL NOT require local DNS resolution of destinations. A parent on host loopback SHALL be reachable from the sidecar on every supported runtime, and SHALL NOT become reachable from sandboxes. On Apple `container`, the sidecar SHALL reach a remote parent through a host relay that the sidecar owns. Upstream proxy authentication is not supported, and HTTP 407 SHALL fail the request.
+`[egress.upstream] url` in `egress.toml` SHALL configure the sidecar to forward all traffic through that proxy as its only parent, never going direct. Its `ca_cert` files SHALL be trusted by the sidecar for upstream TLS and installed into each sandbox's system trust at container start. In parent mode, local policy SHALL be hostname-based and SHALL NOT require local DNS resolution of destinations. Upstream proxy authentication is not supported, and HTTP 407 SHALL fail the request.
 
 #### Scenario: Corporate parent on Docker
 - **WHEN** `egress.toml` sets `[egress.upstream] url = "https://proxy.corp.example"` and `ca_cert = ["corp.pem"]` and a sidecar starts with `--runtime docker`
 - **THEN** the rendered Squid config declares that proxy as the sole parent with TLS verified against system trust plus `corp.pem`, and contains no rule permitting direct forwarding
+
+#### Scenario: Corporate interception of a spliced host
+- **WHEN** the parent intercepts TLS for an allowed, spliced host
+- **THEN** the sandbox client validates the parent-minted certificate through the `ca_cert` trust installed at container start
+
+#### Scenario: Denial attribution
+- **WHEN** a request is denied by the parent proxy rather than local policy
+- **THEN** `project-sandbox-egress log --denied` attributes the denial to the upstream proxy
+
+### Requirement: The parent proxy is reachable only by the sidecar
+A parent on host loopback SHALL be reachable from the sidecar on every supported runtime, and SHALL NOT become reachable from sandboxes. On Apple `container`, the sidecar SHALL reach a remote parent through a host relay that the sidecar owns.
 
 #### Scenario: Corporate parent on Apple container
 - **WHEN** the same configuration is used with `--runtime apple-container`
@@ -240,14 +316,6 @@ The sidecar's implicit provider hosts SHALL remain shared across its sessions ra
 #### Scenario: Loopback parent on Docker Engine
 - **WHEN** the same configuration is used on Docker Engine
 - **THEN** the sidecar reaches the parent through the sidecar-owned parent forwarder, and a sidecar-mode sandbox has no firewall rule for the forwarder's port
-
-#### Scenario: Corporate interception of a spliced host
-- **WHEN** the parent intercepts TLS for an allowed, spliced host
-- **THEN** the sandbox client validates the parent-minted certificate through the `ca_cert` trust installed at container start
-
-#### Scenario: Denial attribution
-- **WHEN** a request is denied by the parent proxy rather than local policy
-- **THEN** `project-sandbox-egress log --denied` attributes the denial to the upstream proxy
 
 ### Requirement: One global sidecar per runtime is started on demand
 Each runtime SHALL have at most one egress sidecar. A sidecar-mode launch SHALL reuse the sidecar when it is running and answers its readiness probe. Otherwise the launch SHALL start it from `egress.toml`, replacing a stopped or unready container, and SHALL wait within a bounded timeout. Concurrent launches SHALL serialize so that only one starts the sidecar. A session's end SHALL NOT stop the sidecar.
@@ -277,11 +345,14 @@ Each runtime SHALL have at most one egress sidecar. A sidecar-mode launch SHALL 
 - **THEN** the next sidecar-mode launch replaces it and the sandbox starts
 
 ### Requirement: Launches reconcile configuration drift
-Before starting a sandbox, a sidecar-mode launch SHALL compare `egress.toml` and the sidecar image with what the running sidecar uses. Allowlist differences SHALL be applied to the running sidecar without a restart. Differences that need a restart SHALL produce a warning naming each field and `project-sandbox-egress restart`, and the launch SHALL continue on the running sidecar, except for the published port (see "The sidecar's proxy endpoint is published on the host"). These are the upstream, the Copilot profile, the port, the resource limits and the image.
+Before starting a sandbox, a sidecar-mode launch SHALL compare `egress.toml` and the sidecar image with what the running sidecar uses. Allowlist differences SHALL be applied to the running sidecar without a restart.
 
 #### Scenario: Hand-edited allowlist
 - **WHEN** the user added a host to `egress.toml` by hand while the sidecar was running
 - **THEN** the next sidecar-mode launch applies it to the running sidecar without restarting it
+
+### Requirement: Restart-only differences are reported, not applied
+Differences that need a restart (the upstream, the Copilot profile, the port, the resource limits and the image) SHALL produce a warning naming each field and `project-sandbox-egress restart`, and the launch SHALL continue on the running sidecar, except for the published port (see "Endpoint conflicts fail before use").
 
 #### Scenario: Upgraded image
 - **WHEN** the running sidecar uses an older sidecar image than the installed version would build
@@ -327,7 +398,14 @@ When the configured upstream needs a host relay (Apple `container` with a remote
 - **THEN** the launch restarts the relay before starting the sandbox
 
 ### Requirement: Denials are observable
-Local denials SHALL be labelled distinctly per cause, as a labelled response page for plain HTTP and intercepted requests and as an access-log cause annotation for CONNECT-level and TLS-level denials: not allowlisted, SNI mismatch, non-TLS tunnel, IP literal, port, private or metadata address, and path not allowed on an intercepted host. At session end, the CLI SHALL print the number of requests the sidecar denied between the session's start and end, across all of its clients, with the `project-sandbox-egress log` command that lists them.
+Local denials SHALL be labelled distinctly per cause, as a labelled response page for plain HTTP and intercepted requests and as an access-log cause annotation for CONNECT-level and TLS-level denials: not allowlisted, SNI mismatch, non-TLS tunnel, IP literal, port, private or metadata address, and path not allowed on an intercepted host.
+
+#### Scenario: Cause is labelled
+- **WHEN** a plain-HTTP request and a CONNECT to an unlisted host are denied
+- **THEN** the HTTP response page and the CONNECT's access-log entry both name the not-allowlisted cause
+
+### Requirement: Sessions report the sidecar's denials
+At session end, the CLI SHALL print the number of requests the sidecar denied between the session's start and end, across all of its clients, with the `project-sandbox-egress log` command that lists them.
 
 #### Scenario: Blocked host summary
 - **WHEN** the sidecar denied three requests while a session ran
@@ -349,11 +427,14 @@ The sidecar container SHALL run with the memory and CPU limits from `[egress.sid
 - **THEN** the sidecar run argv contains `--memory 512M` and `--cpus 2`
 
 ### Requirement: Sidecar mode is verifiable end to end
-The repository SHALL provide an opt-in `egress-sidecar` e2e suite. It SHALL cover direct-egress denial, unlisted host, SNI mismatch, raw tunnel, metadata, allowed splice, GitHub repository access denied, parent-proxy chaining with an intercepting fixture proxy, and a local service listening only on host loopback. It SHALL also cover two concurrent sandboxes on one sidecar, reuse across launches, a live `allow add`, and `down` while a sandbox runs. The suite SHALL run on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman with pasta; on the Linux runtimes it SHALL also cover a parent proxy listening only on host loopback. Unit tests SHALL NOT require a container runtime.
+The repository SHALL provide an opt-in `egress-sidecar` e2e suite. It SHALL cover direct-egress denial, unlisted host, SNI mismatch, raw tunnel, metadata, allowed splice, GitHub repository access denied, parent-proxy chaining with an intercepting fixture proxy, and a local service listening only on host loopback. Unit tests SHALL NOT require a container runtime.
 
 #### Scenario: Suite is opt-in
 - **WHEN** `scripts/run-e2e-tests.sh` runs without selecting the suite
 - **THEN** the `egress-sidecar` suite is skipped
+
+### Requirement: The e2e suite covers the shared sidecar on every runtime
+The `egress-sidecar` suite SHALL also cover two concurrent sandboxes on one sidecar, reuse across launches, a live `allow add`, and `down` while a sandbox runs. It SHALL run on Apple `container`, Docker Desktop, Podman machine, Docker Engine and rootless Podman with pasta; on the Linux runtimes it SHALL also cover a parent proxy listening only on host loopback.
 
 #### Scenario: Shared sidecar coverage
 - **WHEN** the `egress-sidecar` suite runs
@@ -375,15 +456,11 @@ On Docker Engine with a parent proxy on host loopback, the sidecar-owned parent 
 - **THEN** the launch restarts it before starting the sandbox, and the sidecar reaches the parent again without a restart
 
 ### Requirement: On Colima the sidecar is reached over a private network
-On the Colima runtime, the sidecar SHALL be attached to two labelled, project-owned networks inside the profile's VM: an outbound bridge used only by the sidecar, and an `--internal` bridge carrying the alias `egress`. The internal bridge SHALL be created with `com.docker.network.bridge.gateway_mode_ipv4=isolated`, so the VM has no address on it. Network validation SHALL require that option. Sidecar-mode sandboxes SHALL be attached to the internal bridge only and reach the proxy at `egress` on port 3128. Networks are created on demand and reused; a session's end SHALL NOT remove them. An internal bridge without the option SHALL be replaced by `up`, `restart` or a sidecar-mode launch when no container is attached to it. Otherwise these SHALL fail before any container work, naming the attached sandboxes and `project-sandbox-egress restart`.
+On the Colima runtime, the sidecar SHALL be attached to two labelled, project-owned networks inside the profile's VM: an outbound bridge used only by the sidecar, and an `--internal` bridge carrying the alias `egress`. The internal bridge SHALL be created with `com.docker.network.bridge.gateway_mode_ipv4=isolated`, so the VM has no address on it. Sidecar-mode sandboxes SHALL be attached to the internal bridge only and reach the proxy at `egress` on port 3128.
 
 #### Scenario: Sandbox reaches the proxy privately
 - **WHEN** a sidecar-mode sandbox starts on Colima
 - **THEN** it is attached to the internal network only, `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy` and `https_proxy` are `http://egress:3128`, and an allowed request succeeds through the sidecar
-
-#### Scenario: Concurrent sandboxes
-- **WHEN** two sidecar-mode sandboxes run at the same time on Colima
-- **THEN** both reach the Internet through the same sidecar, and neither launch creates or removes a network
 
 #### Scenario: Networks are owned
 - **WHEN** a network named like a project network exists without the project's ownership label
@@ -393,6 +470,20 @@ On the Colima runtime, the sidecar SHALL be attached to two labelled, project-ow
 - **WHEN** the internal network is created
 - **THEN** it carries `com.docker.network.bridge.gateway_mode_ipv4=isolated`, and the VM's bridge interface has no IPv4 address
 
+#### Scenario: Engine without the gateway mode
+- **WHEN** the profile's Docker Engine rejects `com.docker.network.bridge.gateway_mode_ipv4`
+- **THEN** network creation fails before the sidecar starts, naming the option, Docker Engine 28 as the minimum and the Colima upgrade
+
+### Requirement: Colima networks are created on demand and kept
+The Colima sidecar networks SHALL be created on demand and reused. A session's end SHALL NOT remove them.
+
+#### Scenario: Concurrent sandboxes
+- **WHEN** two sidecar-mode sandboxes run at the same time on Colima
+- **THEN** both reach the Internet through the same sidecar, and neither launch creates or removes a network
+
+### Requirement: A Colima internal network without the gateway mode is replaced
+Network validation SHALL require `com.docker.network.bridge.gateway_mode_ipv4=isolated` on the internal bridge. An internal bridge without `com.docker.network.bridge.gateway_mode_ipv4=isolated` SHALL be replaced by `up`, `restart` or a sidecar-mode launch when no container is attached to it. Otherwise these SHALL fail before any container work, naming the attached sandboxes and `project-sandbox-egress restart`.
+
 #### Scenario: Legacy network is replaced
 - **WHEN** `psbx-sandbox` exists without the gateway-mode option and no container is attached, and `project-sandbox-egress up` runs
 - **THEN** the network is removed and created again with the option before the sidecar is attached
@@ -400,10 +491,6 @@ On the Colima runtime, the sidecar SHALL be attached to two labelled, project-ow
 #### Scenario: Legacy network in use
 - **WHEN** `psbx-sandbox` lacks the option and a sandbox is still attached, and a sidecar-mode launch starts
 - **THEN** the launch fails before any container work, naming the attached sandbox and `project-sandbox-egress restart`
-
-#### Scenario: Engine without the gateway mode
-- **WHEN** the profile's Docker Engine rejects `com.docker.network.bridge.gateway_mode_ipv4`
-- **THEN** network creation fails before the sidecar starts, naming the option, Docker Engine 28 as the minimum and the Colima upgrade
 
 ### Requirement: A Colima sandbox has no route out except the sidecar
 A Colima sidecar-mode sandbox SHALL NOT be attached to the outbound bridge, and SHALL have no route to the Internet, the Mac (`host.lima.internal`), the VM itself, the VM's bridge gateways, the metadata address or the sidecar's outbound address. This SHALL hold with the sandbox firewall off and the sandbox holding no network capabilities. The sidecar SHALL NOT forward IP traffic between its networks.

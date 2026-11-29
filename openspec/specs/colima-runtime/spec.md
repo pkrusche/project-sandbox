@@ -71,7 +71,7 @@ Before starting a Colima sandbox, the CLI SHALL check that each host path it mou
 - **THEN** the launch proceeds and the sandbox sees the workspace at its usual location
 
 ### Requirement: Host-dependent features are unsupported on Colima
-In firewall mode, the CLI SHALL reject, before any container work, a Colima launch that requires a path from the sandbox to the macOS host: an enabled local Ollama service or `--agent-proxy` to a macOS-local gateway. In sidecar mode these SHALL be supported through the sidecar's declared services (`sidecar-local-services`). In every mode, an upstream parent proxy listening on host loopback SHALL be rejected. Each error SHALL name the feature and say that it is unsupported on Colima, naming sidecar mode where it would work. An upstream parent proxy reachable by network address from the VM SHALL remain supported, and no rejection SHALL be bypassed by widening sandbox networking.
+In firewall mode, the CLI SHALL reject, before any container work, a Colima launch that requires a path from the sandbox to the macOS host: an enabled local Ollama service or `--agent-proxy` to a macOS-local gateway. In sidecar mode these SHALL be supported through the sidecar's declared services (`sidecar-local-services`). Each error SHALL name the feature as unsupported on Colima and name sidecar mode where it would work. No rejection SHALL be bypassed by widening sandbox networking.
 
 #### Scenario: Ollama is enabled
 - **WHEN** a Colima firewall-mode launch has local Ollama enabled
@@ -80,6 +80,9 @@ In firewall mode, the CLI SHALL reject, before any container work, a Colima laun
 #### Scenario: Ollama is enabled in sidecar mode
 - **WHEN** a Colima sidecar-mode launch has local Ollama enabled and `ollama` is declared on port 11434
 - **THEN** the sandbox reaches the Mac's loopback Ollama at `egress:11434` through the sidecar, and the sandbox's network is not widened
+
+### Requirement: Colima rejects a loopback parent proxy
+In every egress mode, an upstream parent proxy listening on host loopback SHALL be rejected on Colima before the sidecar starts. An upstream parent proxy reachable by network address from the VM SHALL remain supported.
 
 #### Scenario: Loopback parent proxy
 - **WHEN** `egress.toml` sets `[egress.upstream] url = "http://127.0.0.1:3128"` and a Colima sidecar-mode launch starts
