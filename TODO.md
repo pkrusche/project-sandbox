@@ -1,29 +1,40 @@
 # TODO
 
-## Security proposals in implementation order
+## OpenSpec implementation status
 
-Five minimal OpenSpec changes cover the next implementation steps (reduced from the eleven pre-reconciliation drafts on `b12e8cfb`). **P0** closes an active host-access or privilege boundary, **P1** hardens policy enforcement or image reuse, and **P2** covers deferred follow-ups.
-
-| Order | Priority | Change | Readiness | Dependency / reason for placement |
-| --- | --- | --- | --- | --- |
-| 1 | P0 | [Validate mount sources and targets](openspec/changes/validate-all-mount-sources/proposal.md) | Ready now | Independent. Closes firewall-mode access to sidecar state/policy and protects privileged startup targets before step 3 mounts session firewall policy there. Rejects comma-containing binds on runtimes without verified CSV support. |
-| 2 | P1 | [Redact sidecar logs and report the applied policy](openspec/changes/sidecar-policy-hardening/proposal.md) | Ready now (parallel with 1) | Independent, small change. Stops `%ru` leaking URL userinfo/query strings into raw Squid logs and surfaces the existing `reload_fingerprint` in `status` and apply output. |
-| 3 | P1 | [Mount the CLI firewall policy per session](openspec/changes/mount-session-firewall/proposal.md) | After 1 | Replaces templated CLI `init-firewall.sh` with one static helper reading a privately mounted JSON policy (folding in Colima's `sandbox-firewall` switch) and rejects legacy images via OCI label. Unlocks 4 and 5. |
-| 4 | P1 | [Narrow firewall destination and port rules](openspec/changes/scope-firewall-allowlist/proposal.md) | After 3 | Applies agent-scoped provider hosts, TCP-443 defaults and public-only DNS filtering through step 3's JSON policy and Python resolver. |
-| 5 | P1 | [Supply private build assets and verify prebuilt images](openspec/changes/private-build-context/proposal.md) | After 3 (parallel with 4) + Apple `container` check | After 3, the compatibility fingerprint excludes per-session firewall policy. Prefer inline heredocs in a private Dockerfile (or `--build-context` if verified on Apple `container`). The `--no-build` OCI label check has no runtime blocker and can land first if private whole-project contexts hit an Apple `container` limit. |
-
-## Open decisions
-
-### Decisions for proposals 4 and 5
-
-Proposals **1** and **2** can start now. Proposal **3** depends on the mount target checks in **1**.
-
-| Blocks | Decision | Simplest default / notes |
+| Change | Implemented | Remaining verification or decision |
 | --- | --- | --- |
-| Proposal 4 (`scope-firewall-allowlist`) | Resolved; see the [design](openspec/changes/scope-firewall-allowlist/design.md). | Provider flags select public TCP 443 access; Claude, Codex and Copilot automatically select their respective providers. Custom public TCP ports use `--allow-destination HOST:PORT`. Private access remains limited to existing dedicated endpoint paths. GitHub and Copilot, including GHE.com tenant hosts, use TCP 443; no dedicated SSH migration is needed. |
-| Proposal 5 (`private-build-context`) | On Apple `container`, Docker and Podman, verify out-of-context `-f <private-dockerfile>` plus inline heredoc `COPY <<'EOF'` vs `--build-context`, and confirm Apple `container image inspect` exposes OCI `LABEL`s. | The `--no-build` compatibility-check scope and limitations are decided and documented in the [design](openspec/changes/private-build-context/design.md). Inline heredocs avoid extra context flags and `.dockerignore` interactions if all three runtimes support them. If Apple `container` blocks private whole-project contexts, `--no-build` label verification can ship independently. |
+| [Validate mount sources and targets](openspec/changes/validate-all-mount-sources/proposal.md) | Checks the private state tree and egress policy in all egress modes, rejects protected targets and workspace symlink escapes, and emits validated CSV binds. | Verify comma binds on Docker and Podman and rejection on Apple `container`. Chroot consumes paths directly. Restricted VCS modes retain their existing workspace-mount restrictions. |
+| [Sidecar logs and applied policy revision](openspec/changes/sidecar-policy-hardening/proposal.md) | Squid records the destination host and cause. Policy management reports configured and applied revisions, including when restart-only drift remains. | Run a live Squid check with synthetic URL userinfo, query and header tokens in both plain HTTP and intercepted HTTPS. Verify access logs and denial counts. |
+| [Mount session firewall policy](openspec/changes/mount-session-firewall/proposal.md) | A static isolated Python helper reads a private read-only JSON policy. Colima uses that policy for its mode and declared service ports. Image inspection checks the policy label. | Verify the directory bind is root-readable in Apple `container`, rootless Podman and Colima. Run concurrent sessions with different policies and one image on each runtime. Verify dedicated endpoint probes, one-shot sudo revocation and both Colima modes. |
+| [Scope firewall destinations and ports](openspec/changes/scope-firewall-allowlist/proposal.md) | Provider-scoped DNS pins, public-address filtering, TCP 443 defaults and exact custom TCP ports. | Check actual IPv4 and IPv6 enforcement in runtime kernels, including when the IPv6 sysctl fallback is needed. GitHub uses DNS pins in place of the old published CIDR ranges. |
+| [Private build contexts and prebuilt image compatibility](openspec/changes/private-build-context/proposal.md) | Default and built-in flavor builds use fresh private contexts. Custom Dockerfile builds use their existing project context and `.project-sandbox` layout. Image inspection checks the OCI compatibility labels under the image lock. | Verify staged flavor builds, effective ignore rules, and live OCI label inspection on Docker, Podman, and Apple `container`. |
 
-### Deferred / follow-up decisions (not blocking #1–#5)
+### Decisions and verification blockers
+
+- This Linux workspace exposes no Docker, Podman, Colima, Apple `container`,
+  or Squid executable. Runtime smoke tests and staged flavor build verification
+  need hosts with those tools. Apple `container` also needs macOS
+  on Apple silicon. Label parsing is covered by fixtures, and the expected
+  Apple shape follows its
+  [image inspection source](https://github.com/apple/container/pull/2431/files)
+  and [OCI config encoding](https://github.com/apple/containerization/blob/main/Sources/ContainerizationOCI/ImageConfig.swift).
+  Confirm the labels in live `container image inspect` output for the supported
+  releases.
+- Squid 6 implements `%rp` from the request path, which can contain query
+  text. The sidecar logs the host and cause and omits the path until a
+  query-free value can be produced before emission. Older runtime logs
+  retain the previously recorded lines. The CLI can redact their URI field
+  on read. [Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
+- The explicit asset-generation command continues to write inspectable
+  Dockerfile and helper copies in `.project-sandbox`. It allocates no session
+  firewall policy. The existing low-level firewall renderer remains available
+  for legacy callers and fixtures. Direct CLI launches use the static helper.
+- Strict validation of the existing base OpenSpec specs reports long
+  requirement warnings in `agent-proxy-support`, `colima-runtime`,
+  `egress-sidecar`, `internet-proxy-support`, and `local-ollama-support`.
+
+### Deferred follow-up decisions
 
 | Priority / Area | Decision |
 | --- | --- |
@@ -33,8 +44,8 @@ Proposals **1** and **2** can start now. Proposal **3** depends on the mount tar
 ## Disposition of earlier security drafts
 
 - `quote-generated-build-inputs` is covered for literal Cargo paths and Dockerfile image/version tokens. Full OCI reference checking for every CLI tag would be a separate compatibility decision. [Dockerfile input encoding](openspec/specs/dockerfile-input-encoding/spec.md)
-- `pin-launch-image-identity` already has runtime locking and a verified launch alias. Its remaining compatibility check moved to step 5. `private-session-state` already has private per-session inputs, link-safe writes, private masks and host locks. Reclaiming abandoned inputs or aliases must account for surviving containers. [Image identity](openspec/specs/image-identity/spec.md) · [Host state storage](openspec/specs/host-state-storage/spec.md)
-- `serialize-egress-policy-updates` already serializes CLI edits and re-reads under the policy lock at apply time. Step 2 keeps revision reporting. Coordination with external editors is a separate decision. [Sidecar management](openspec/specs/egress-sidecar-management/spec.md)
+- `pin-launch-image-identity` already has runtime locking and a verified launch alias. The private build context change adds the compatibility check. `private-session-state` already has private per-session inputs, link-safe writes, private masks and host locks. Reclaiming abandoned inputs or aliases must account for surviving containers. [Image identity](openspec/specs/image-identity/spec.md) · [Host state storage](openspec/specs/host-state-storage/spec.md)
+- `serialize-egress-policy-updates` already serializes CLI edits and re-reads under the policy lock at apply time. The sidecar policy hardening change adds revision reporting. Coordination with external editors is a separate decision. [Sidecar management](openspec/specs/egress-sidecar-management/spec.md)
 
 Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md).
 
