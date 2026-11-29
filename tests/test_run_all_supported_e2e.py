@@ -128,8 +128,8 @@ def _colima_list(*profiles: tuple[str, str]) -> str:
 
 
 class RunAllSupportedE2ETests(unittest.TestCase):
+    @staticmethod
     def _run(
-        self,
         *args: str,
         doctor: dict | None = None,
         colima_list: str = "",
@@ -934,7 +934,7 @@ class DefaultForwardingTests(unittest.TestCase):
     """--replace-existing and --incremental are on by default in run_all_supported."""
 
     RUNNER = SCRIPT.parent / "run-e2e-tests.sh"
-    _run = RunAllSupportedE2ETests._run
+    _run = staticmethod(RunAllSupportedE2ETests._run)
     _runs = staticmethod(RunAllSupportedE2ETests._runs)
     PROXIES = (
         "--internet-proxy-dir",

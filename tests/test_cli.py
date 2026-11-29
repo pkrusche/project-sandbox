@@ -7750,8 +7750,8 @@ def _mounted_firewall_policy(argv):
     return json.loads((directory / "policy.json").read_text())
 
 
-class EgressSidecarLaunchTests(TestCase):
-    """--egress sidecar launches through the published sidecar (tasks 6.2-6.7)."""
+class EgressSidecarLaunchHarness(TestCase):
+    """Shared published-sidecar launch harness; defines no tests itself."""
 
     DESKTOP: ClassVar[dict[str, str]] = {"OperatingSystem": "Docker Desktop"}
 
@@ -7795,6 +7795,140 @@ class EgressSidecarLaunchTests(TestCase):
             patch.object(cli.config_agents, "available_agents", return_value=("bash",)),
             patch.object(cli.container_cli, "ensure_system_started"),
         ]
+
+    def _launch(
+        self,
+        *argv_extra,
+        fail=False,
+        sidecar=None,
+        runtime=None,
+        info=None,
+        extra_patches=(),
+        sidecar_build=None,
+        sidecar_cached=False,
+    ):
+        events = []
+        runtime = runtime or cli.container_cli.DOCKER
+        sidecar = sidecar or _fake_sidecar(runtime)
+
+        def fake_run(argv, **kwargs):
+            if kwargs.get("on_started"):
+                kwargs["on_started"]()
+            mount = next(a for a in argv if "target=/project-sandbox-egress" in a)
+            source = _mount_source(mount)
+            self.firewall_input = _mounted_firewall_policy(argv)
+            events.append(("run", argv, kwargs.get("env"), source, source.exists()))
+            if fail:
+                raise RuntimeError("boom")
+            return 0
+
+        with contextlib.ExitStack() as stack:
+            for p in self._patches():
+                stack.enter_context(p)
+            stack.enter_context(
+                patch.object(
+                    cli.container_cli,
+                    "select_runtime",
+                    return_value=runtime,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    cli.local_service_network,
+                    "_runtime_info",
+                    return_value=info or self.DESKTOP,
+                )
+            )
+            for extra in extra_patches:
+                stack.enter_context(extra)
+            stack.enter_context(
+                patch.object(
+                    cli.container_cli,
+                    "build_image",
+                    side_effect=sidecar_build,
+                    return_value=0,
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    cli.container_cli,
+                    "image_exists",
+                    side_effect=lambda _runtime, tag: (
+                        sidecar_cached
+                        if tag.startswith("project-sandbox-egress-sidecar:")
+                        else True
+                    ),
+                )
+            )
+            stack.enter_context(
+                patch.object(cli.container_cli, "run", side_effect=fake_run)
+            )
+            if sidecar_build is None:
+                stack.enter_context(
+                    patch.object(
+                        cli.egress_sidecar, "ensure_image", return_value="sidecar:tag"
+                    )
+                )
+            ensure = stack.enter_context(
+                patch.object(cli.egress_sidecar, "ensure", return_value=sidecar)
+            )
+            stack.enter_context(
+                patch.object(cli.egress_sidecar, "probe_published", return_value=True)
+            )
+            preflight = stack.enter_context(
+                patch.object(
+                    cli.internet_proxy,
+                    "preflight",
+                    side_effect=AssertionError("no external preflight"),
+                )
+            )
+            down = stack.enter_context(
+                patch.object(
+                    cli.egress_sidecar, "down", side_effect=AssertionError("no down")
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    cli.egress_sidecar, "sidecar_clock", side_effect=[1000.0, 1010.0]
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    cli.egress_sidecar,
+                    "fetch_logs",
+                    return_value=(
+                        "SBX 1005.000 TCP_DENIED/200 CONNECT x.example:443 sni=- "
+                        "bump=bump err=TCP_RESET cause=host-not-allowed peer=-"
+                    ),
+                )
+            )
+            out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            argv = [
+                "--runtime",
+                runtime.name,
+                "--agent",
+                "bash",
+                "--egress",
+                "sidecar",
+                *argv_extra,
+                str(self.project),
+                "python:3.12-slim",
+            ]
+            if fail:
+                with self.assertRaises(RuntimeError):
+                    cli.main(argv)
+                rc = None
+            else:
+                rc = cli.main(argv)
+        down.assert_not_called()
+        preflight.assert_not_called()
+        ensure.assert_called_once()
+        self.ensure_kwargs = ensure.call_args.kwargs
+        return rc, events, out.getvalue()
+
+
+class EgressSidecarLaunchTests(EgressSidecarLaunchHarness):
+    """--egress sidecar launches through the published sidecar (tasks 6.2-6.7)."""
 
     # --- 6.7 dry-run -------------------------------------------------------
 
@@ -8226,137 +8360,6 @@ class EgressSidecarLaunchTests(TestCase):
         self.assertEqual(out.getvalue(), "")  # nothing denied: no summary
 
     # --- 6.2 real launch ------------------------------------------------------
-
-    def _launch(
-        self,
-        *argv_extra,
-        fail=False,
-        sidecar=None,
-        runtime=None,
-        info=None,
-        extra_patches=(),
-        sidecar_build=None,
-        sidecar_cached=False,
-    ):
-        events = []
-        runtime = runtime or cli.container_cli.DOCKER
-        sidecar = sidecar or _fake_sidecar(runtime)
-
-        def fake_run(argv, **kwargs):
-            if kwargs.get("on_started"):
-                kwargs["on_started"]()
-            mount = next(a for a in argv if "target=/project-sandbox-egress" in a)
-            source = _mount_source(mount)
-            self.firewall_input = _mounted_firewall_policy(argv)
-            events.append(("run", argv, kwargs.get("env"), source, source.exists()))
-            if fail:
-                raise RuntimeError("boom")
-            return 0
-
-        with contextlib.ExitStack() as stack:
-            for p in self._patches():
-                stack.enter_context(p)
-            stack.enter_context(
-                patch.object(
-                    cli.container_cli,
-                    "select_runtime",
-                    return_value=runtime,
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli.local_service_network,
-                    "_runtime_info",
-                    return_value=info or self.DESKTOP,
-                )
-            )
-            for extra in extra_patches:
-                stack.enter_context(extra)
-            stack.enter_context(
-                patch.object(
-                    cli.container_cli,
-                    "build_image",
-                    side_effect=sidecar_build,
-                    return_value=0,
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli.container_cli,
-                    "image_exists",
-                    side_effect=lambda _runtime, tag: (
-                        sidecar_cached
-                        if tag.startswith("project-sandbox-egress-sidecar:")
-                        else True
-                    ),
-                )
-            )
-            stack.enter_context(
-                patch.object(cli.container_cli, "run", side_effect=fake_run)
-            )
-            if sidecar_build is None:
-                stack.enter_context(
-                    patch.object(
-                        cli.egress_sidecar, "ensure_image", return_value="sidecar:tag"
-                    )
-                )
-            ensure = stack.enter_context(
-                patch.object(cli.egress_sidecar, "ensure", return_value=sidecar)
-            )
-            stack.enter_context(
-                patch.object(cli.egress_sidecar, "probe_published", return_value=True)
-            )
-            preflight = stack.enter_context(
-                patch.object(
-                    cli.internet_proxy,
-                    "preflight",
-                    side_effect=AssertionError("no external preflight"),
-                )
-            )
-            down = stack.enter_context(
-                patch.object(
-                    cli.egress_sidecar, "down", side_effect=AssertionError("no down")
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli.egress_sidecar, "sidecar_clock", side_effect=[1000.0, 1010.0]
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    cli.egress_sidecar,
-                    "fetch_logs",
-                    return_value=(
-                        "SBX 1005.000 TCP_DENIED/200 CONNECT x.example:443 sni=- "
-                        "bump=bump err=TCP_RESET cause=host-not-allowed peer=-"
-                    ),
-                )
-            )
-            out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-            argv = [
-                "--runtime",
-                runtime.name,
-                "--agent",
-                "bash",
-                "--egress",
-                "sidecar",
-                *argv_extra,
-                str(self.project),
-                "python:3.12-slim",
-            ]
-            if fail:
-                with self.assertRaises(RuntimeError):
-                    cli.main(argv)
-                rc = None
-            else:
-                rc = cli.main(argv)
-        down.assert_not_called()
-        preflight.assert_not_called()
-        ensure.assert_called_once()
-        self.ensure_kwargs = ensure.call_args.kwargs
-        return rc, events, out.getvalue()
-
     def test_sidecar_build_uses_proxy_bypass_and_certificates(self) -> None:
         certificate = Path(__file__).parent / "fixtures/test-ca.pem"
         for runtime in (container_cli.DOCKER, container_cli.PODMAN):
@@ -8837,27 +8840,12 @@ class DefaultCpusTests(TestCase):
         probe.assert_not_called()
 
 
-class ColimaSidecarServiceLaunchTests(TestCase):
+class ColimaSidecarServiceLaunchTests(EgressSidecarLaunchHarness):
     """isolated-sidecar-network task 5.1: a real Colima sidecar-mode launch.
 
     Reuses the published-sidecar launch harness with the Colima runtime, a
     pinned sidecar address and services declared in egress.toml.
     """
-
-    firewall_input: dict
-
-    # Set by the borrowed setUp.
-    root: Path
-    project: Path
-    state: Path
-    config: Path
-
-    setUp = EgressSidecarLaunchTests.setUp
-    tearDown = EgressSidecarLaunchTests.tearDown
-    _policy = EgressSidecarLaunchTests._policy
-    _patches = EgressSidecarLaunchTests._patches
-    _launch = EgressSidecarLaunchTests._launch
-    DESKTOP = EgressSidecarLaunchTests.DESKTOP
 
     SERVICES = "[egress.services]\nagent-proxy = { port = 4000 }\n"
 
