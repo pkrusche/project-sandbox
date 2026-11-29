@@ -509,7 +509,15 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if phase == "allowed":
                 command += ["--internet-proxy", proxy_url, *alias_only]
-            command += [str(project), args.base_image]
+            # --no-build checks the image's compatibility label, so repeat the
+            # build inputs it records (the Dockerfile and the build CA).
+            command += [
+                "--dockerfile",
+                str(project / "Dockerfile"),
+                "--build-ca-cert",
+                str(certificate),
+                str(project),
+            ]
             result = run_logged(
                 command,
                 root / f"runtime-{phase}.log",

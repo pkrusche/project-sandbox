@@ -88,7 +88,7 @@ if [ "$RUNTIME" = chroot ]; then
 else
   TMP_BASE="$ROOT/.project-sandbox/e2e"
 fi
-(umask 077 && mkdir -p "$TMP_BASE")
+(umask 077 && mkdir -p "$TMP_BASE") && chmod 700 "$TMP_BASE"
 RUN_DIR="$(mktemp -d "$TMP_BASE/host-locks-e2e.XXXXXX")"
 PROJECT="$RUN_DIR/project"
 STATE="$RUN_DIR/state"

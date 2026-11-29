@@ -100,7 +100,8 @@ check_contains() {
 check_contains "$PS/Dockerfile" "FROM python:3.12-slim"
 check_contains "$PS/Dockerfile" "/usr/local/bin/jj"
 check_contains "$PS/Dockerfile" "npm install -g @fission-ai/openspec"
-check_contains "$PS/init-firewall.sh" "ipset create allowed-ipv4"
+# The static helper reads the per-session policy mounted at launch.
+check_contains "$PS/init-firewall.sh" "/project-sandbox-firewall/policy.json"
 check_contains "$PS/claude/settings.json" "bypassPermissions"
 check_contains "$PS/codex/config.toml" 'approval_policy = "never"'
 check_contains "$PS/entrypoint.sh" "project-sandbox-init-firewall"

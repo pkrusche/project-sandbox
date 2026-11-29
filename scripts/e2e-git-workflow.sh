@@ -77,7 +77,8 @@ if [ "$RUNTIME" = chroot ]; then
 else
   TMP_BASE="$ROOT/.project-sandbox/e2e"
 fi
-mkdir -p "$TMP_BASE"
+# Owner-only: the private state root refuses group-writable ancestors.
+(umask 077 && mkdir -p "$TMP_BASE") && chmod 700 "$TMP_BASE"
 TMP_PROJECT="$(mktemp -d "$TMP_BASE/git-e2e.XXXXXX")"
 cleanup() {
   if [ "$KEEP" = 0 ]; then

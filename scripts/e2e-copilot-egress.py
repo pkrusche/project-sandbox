@@ -413,10 +413,17 @@ def hosts_seen(entries: list[Entry]) -> list[str]:
 
 
 def is_expected_denial(row: dict) -> bool:
+    # The sidecar logs only the host, so its path denials carry no path. Match
+    # them on method, host and cause; the fixture phases check the exact path.
+    unlogged_path = (
+        row["method"] != "CONNECT"
+        and row["path"] == ""
+        and row["cause"] == "path-not-allowed"
+    )
     return any(
         row["method"] == method
         and re.search(host, row["host"])
-        and re.search(path, row["path"])
+        and (unlogged_path or re.search(path, row["path"]))
         for method, host, path in EXPECTED_DENIALS
     )
 

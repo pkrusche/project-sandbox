@@ -427,6 +427,21 @@ class SidecarPhaseTests(unittest.TestCase):
         self.assertEqual([e.path for e in entries], ["", ""])
         self.assertEqual(len(self.script.github_leaks(entries)), 1)
 
+    def test_sidecar_path_denial_without_path_matches_expected_denial(self) -> None:
+        row = {"method": "GET", "host": "api.github.com", "path": "", "count": 1}
+        self.assertTrue(
+            self.script.is_expected_denial({**row, "cause": "path-not-allowed"})
+        )
+        # Another cause, or a logged path outside the rule, is still unexpected.
+        self.assertFalse(
+            self.script.is_expected_denial({**row, "cause": "host-not-allowed"})
+        )
+        self.assertFalse(
+            self.script.is_expected_denial(
+                {**row, "path": "/repos/octo/x", "cause": "path-not-allowed"}
+            )
+        )
+
     def test_new_log_lines(self) -> None:
         before = SIDECAR_COPILOT_LOG
         after = before + "\n".join(SIDECAR_BLOCK_LINES) + "\n"

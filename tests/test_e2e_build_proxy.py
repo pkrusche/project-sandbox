@@ -310,8 +310,16 @@ class BuildProxyHarnessTests(TestCase):
                             "--internet-proxy" in command, phase == "allowed"
                         )
                         self.assertNotIn("HTTP_PROXY", kwargs["env"])
+                        # --no-build must repeat the inputs the image label records.
+                        self.assertIn("--build-ca-cert", command)
+                        self.assertEqual(
+                            Path(
+                                command[command.index("--dockerfile") + 1]
+                            ).read_text(),
+                            successful_source[0],
+                        )
                         Path(
-                            command[-2], f"build-proxy-runtime-{phase}.json"
+                            command[-1], f"build-proxy-runtime-{phase}.json"
                         ).write_text('{"ok": true}')
                     with log.open("a") as handle:
                         handle.write(output + "\n")
@@ -428,7 +436,7 @@ class BuildProxyHarnessTests(TestCase):
                             command[command.index("--prompt-text") + 1]
                         )[2]
                         Path(
-                            command[-2], f"build-proxy-runtime-{phase}.json"
+                            command[-1], f"build-proxy-runtime-{phase}.json"
                         ).write_text('{"ok": true}')
                     with log.open("a") as handle:
                         handle.write(output + "\n")
