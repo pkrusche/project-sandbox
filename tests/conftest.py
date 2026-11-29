@@ -22,6 +22,7 @@ from project_sandbox import (
     host_locks,
     mount_storage,
     oauth_refresh,
+    session_stop,
 )
 
 
@@ -86,4 +87,16 @@ def _no_live_host_token_refresh(request):
         yield
         return
     with patch.object(oauth_refresh, "refresh_host_token"):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_runtime_endpoint(request):
+    # Launches pin the ambient Docker socket with ``docker --host``. On a host
+    # with a reachable Docker daemon that would change every mocked argv, so
+    # tests see no local endpoint unless they exercise the probe itself.
+    if request.node.module.__name__ == "test_session_stop":
+        yield
+        return
+    with patch.object(session_stop, "launch_endpoint", return_value=None):
         yield
