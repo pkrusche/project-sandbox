@@ -50,7 +50,8 @@ A `--branch` session SHALL hold an exclusive lease for the branch or bookmark
 and resolved workspace through finalization. The host SHALL capture edits to
 the branch or bookmark without merging them into the original working copy.
 Restricted sessions SHALL refuse automatic capture when the initial root VCS
-metadata layout has changed.
+metadata layout has changed, or when a `.git` or `.jj` entry exists below the
+workspace root.
 
 #### Scenario: Workspace or bookmark is already in use
 
@@ -61,6 +62,11 @@ metadata layout has changed.
 
 - **WHEN** a restricted branch session ends with added, removed, or type-changed root metadata
 - **THEN** the host leaves the workspace for inspection and skips automatic capture
+
+#### Scenario: Restricted session leaves a nested repository
+
+- **WHEN** a `read-only` or `hidden` branch session ends with a `.git` or `.jj` directory, file, or symlink below the workspace root
+- **THEN** the host names that path, leaves the workspace for inspection, and skips automatic capture
 
 #### Scenario: A Git index lock is present
 

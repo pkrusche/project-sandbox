@@ -43,7 +43,13 @@ snapshots and advances the session bookmark. Neither path merges changes into
 the main working copy. Existing failure/`--keep-workspace` retention applies.
 Restricted sessions record the initial root metadata layout; newly introduced,
 removed, or type-changed root metadata prevents automatic capture and leaves
-the workspace for inspection.
+the workspace for inspection. Restricted sessions also refuse capture when the
+agent left a `.git` or `.jj` anywhere below the workspace root, because host
+tools or editors could later open that repository and run its configuration.
+
+`hidden --branch` is the strongest mode: the agent never sees the repository's
+metadata, and the host records the result from metadata the agent couldn't
+change. The agent can't use Git or jj inside the session.
 
 Without `--branch`, there is no automatic commit/snapshot. The user reviews and
 records changes in the original working copy. Existing uncommitted work is
@@ -96,14 +102,14 @@ driver, and a trusted hooks/filter configuration may reference a script the
 agent can edit. Host-side Git commands, including automatic finalization, can
 therefore still execute workspace-controlled code. Protecting metadata does
 not disable these helpers. Review such changes before ordinary host VCS
-operations; use private repositories and isolated capture/import when that
-stronger boundary is needed.
+operations.
 
 Paths absent at launch are not created or reserved on the host. An agent can
 create new repositories in writable paths, including previously absent `.git`
-or `.jj` paths. Branch finalization rejects changes to the root metadata layout;
-working-copy sessions require the user's inspection. Newly created nested
-repositories are also untrusted and must not be opened automatically.
+or `.jj` paths. Branch finalization in restricted modes rejects changes to the root metadata
+layout and nested repositories; working-copy and `full` sessions require the
+user's inspection. Newly created nested
+repositories are untrusted and must not be opened automatically.
 
 Builds and image contents are outside this switch: a Dockerfile or base image
 may already contain copies of repository history elsewhere. Hidden runtime

@@ -4,6 +4,13 @@ Notable changes to `project-sandbox` are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- `--vcs-access read-only|hidden` with `--branch` skips automatic capture, and keeps the
+  workspace for inspection, when the agent left a `.git` or `.jj` below the
+  workspace root. Host tools or editors could otherwise open that nested
+  repository and run its configuration. See [VCS access](docs/vcs-access.md).
+
 ### Removed
 
 - Removed devcontainer generation and the `/workspace/.devcontainer` mask.

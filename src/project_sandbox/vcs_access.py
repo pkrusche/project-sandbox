@@ -35,7 +35,11 @@ class Layout:
     files: frozenset[Path] = frozenset()
 
     def check_roots(self) -> None:
-        """Reject newly introduced metadata before host-side finalization."""
+        """Reject newly introduced metadata before host-side finalization.
+
+        This covers changed root metadata and ``.git``/``.jj`` entries the
+        session created below the workspace root.
+        """
         expected = set(self.roots)
         for name in NAMES:
             path = self.workspace / name
@@ -51,6 +55,34 @@ class Layout:
                 raise ValueError(
                     f"VCS metadata type changed at {path}; leaving the workspace for manual inspection"
                 )
+        if (found := nested_metadata(self.workspace)) is not None:
+            raise ValueError(
+                f"Nested repository metadata appeared at {found}; leaving the "
+                "workspace for manual inspection without automatic capture."
+            )
+
+
+def nested_metadata(workspace: Path) -> Path | None:
+    """Return the first ``.git``/``.jj`` entry below the workspace root.
+
+    The walk does not follow symlinks; a symlink named ``.git`` or ``.jj`` is
+    reported as well. The root's own metadata and ``.project-sandbox`` are
+    skipped.
+    """
+    for parent, dirs, files in os.walk(
+        workspace, followlinks=False, onerror=_walk_error
+    ):
+        if Path(parent) != workspace:
+            for name in NAMES:
+                if name in dirs or name in files:
+                    return Path(parent) / name
+        dirs[:] = [
+            name
+            for name in dirs
+            if name not in NAMES
+            and not (Path(parent) == workspace and name == ".project-sandbox")
+        ]
+    return None
 
 
 def inspect(workspace: Path) -> Layout:
@@ -139,21 +171,10 @@ def inspect(workspace: Path) -> Layout:
 
     # Nested mountpoints need ancestor protection too. Reject these layouts
     # until we can protect them against renaming/replacing their parent dirs.
-    for parent, dirs, files in os.walk(
-        workspace, followlinks=False, onerror=_walk_error
-    ):
-        if Path(parent) != workspace:
-            for name in NAMES:
-                if name in dirs or name in files:
-                    raise ValueError(
-                        f"Restricted VCS access does not support nested repositories: {Path(parent) / name}"
-                    )
-        dirs[:] = [
-            name
-            for name in dirs
-            if name not in NAMES
-            and not (Path(parent) == workspace and name == ".project-sandbox")
-        ]
+    if (nested := nested_metadata(workspace)) is not None:
+        raise ValueError(
+            f"Restricted VCS access does not support nested repositories: {nested}"
+        )
     # A read-only directory mount does not protect a symlink's target. Reject
     # metadata trees that could redirect config/index/object writes back into
     # the writable checkout or another mount. Explicit Git/jj pointer files

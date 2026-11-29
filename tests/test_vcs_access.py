@@ -190,6 +190,33 @@ class VcsAccessTests(TestCase):
         with self.assertRaisesRegex(ValueError, "without automatic capture"):
             layout.check_roots()
 
+    def test_nested_metadata_is_rejected_before_host_capture(self):
+        layout = vcs_access.inspect(self.project)
+        for name in (".git", ".jj"):
+            with self.subTest(name=name):
+                nested = self.project / "vendor" / "lib" / name
+                nested.mkdir(parents=True)
+                with self.assertRaisesRegex(ValueError, "Nested repository metadata"):
+                    layout.check_roots()
+                shutil.rmtree(self.project / "vendor")
+        # A gitfile and a symlink count too; the walk does not follow links.
+        sub = self.project / "sub"
+        sub.mkdir()
+        (sub / ".git").write_text("gitdir: /elsewhere\n")
+        with self.assertRaisesRegex(ValueError, str(sub / ".git")):
+            layout.check_roots()
+        (sub / ".git").unlink()
+        (sub / ".jj").symlink_to(self.git, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Nested repository metadata"):
+            layout.check_roots()
+        (sub / ".jj").unlink()
+        layout.check_roots()
+
+    def test_generated_directory_is_not_a_nested_repository(self):
+        (self.project / ".project-sandbox" / ".git").mkdir(parents=True)
+        layout = vcs_access.inspect(self.project)
+        layout.check_roots()
+
     def test_tracked_attributes_remain_unmodified(self):
         attributes = self.project / ".gitattributes"
         attributes.write_text("*.dat filter=example\n")
@@ -372,11 +399,14 @@ class VcsAccessTests(TestCase):
             self.addCleanup(shutil.rmtree, path, ignore_errors=True)
             return path
 
-        for mode, branch, inject_metadata in (
-            ("read-only", True, False),
-            ("hidden", True, False),
-            ("hidden", False, False),
-            ("hidden", True, True),
+        for mode, branch, inject_metadata, refused in (
+            ("read-only", True, None, False),
+            ("hidden", True, None, False),
+            ("hidden", False, None, False),
+            ("hidden", True, ".jj", True),
+            ("hidden", True, "pkg/.git", True),
+            ("read-only", True, "pkg/.git", True),
+            ("read-only", True, "pkg/.jj", True),
         ):
             with self.subTest(
                 mode=mode, branch=branch, inject_metadata=inject_metadata
@@ -413,7 +443,7 @@ class VcsAccessTests(TestCase):
                                     runtime_masks.append(spec.source.parent)
                     (active / "source.py").write_text("agent edit\n")
                     if inject_metadata:
-                        (active / ".jj").mkdir()
+                        (active / inject_metadata).mkdir(parents=True)
                     return 0
 
                 def finalize(*args, events=events, active=active, **kwargs):
@@ -471,8 +501,12 @@ class VcsAccessTests(TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(
                     events,
-                    ["task", "capture"] if branch and not inject_metadata else ["task"],
+                    ["task", "capture"] if branch and not refused else ["task"],
                 )
                 self.assertTrue(all(not path.exists() for path in runtime_masks))
-                if inject_metadata:
+                if refused:
                     self.assertIn("without automatic capture", output.getvalue())
+                if inject_metadata:
+                    top = active / Path(inject_metadata).parts[0]
+                    if top.is_dir():
+                        shutil.rmtree(top)
