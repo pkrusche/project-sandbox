@@ -146,7 +146,7 @@ forwarding. Sandbox startup resolves and pins each endpoint separately and
 permits its exact address/port pairs, with verified TLS on the host and through
 the final firewall. Optional public CAs apply with either proxy.
 
-See [proxy endpoints](docs/proxy-endpoints.md) for supported URLs, session DNS
+See [endpoint rules](docs/networking.md#endpoint-rules) for supported URLs, session DNS
 lifetime, trust, and compatibility; [development](docs/development.md#proxy-endpoint-verification)
 records verification and runtime acceptance limitations. Deferred authentication
 and dynamic DNS refresh are listed below.

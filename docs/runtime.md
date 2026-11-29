@@ -1,155 +1,164 @@
-# Generated Files and Runtime Behavior
+# Generated files and runtime behavior
 
-## End-to-End Flow
+## End-to-end flow
 
-Given `project-sandbox /path/to/repo python:3.12-slim`:
+`project-sandbox /path/to/repo python:3.12-slim` generates files only:
 
-1. Read host `git config --global` identity.
-2. Render the Dockerfile, entrypoint, firewall script, and agent configuration
-   under `<project>/.project-sandbox/`. Generating these files requires no
-   credential staging.
-3. Detect available host agent markers (`~/.claude`, `~/.codex`,
-   `~/.config/opencode`, `~/.pi/agent`, `~/.copilot`) and install only those
-   agent CLIs into the generated Dockerfile. OpenSpec and Bash are always
-   available.
-4. Add `.project-sandbox/` to the project’s `.gitignore` if needed.
+1. Reads the host's global Git identity.
+2. Renders the Dockerfile, entrypoint, firewall helper and sanitized agent
+   configs under `<project>/.project-sandbox/`, with a `.gitignore` safeguard.
+   No credentials are staged for this.
+3. Installs only the agent CLIs whose host markers exist (`~/.claude`,
+   `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.copilot`); OpenSpec and
+   Bash are always available.
+4. Adds `.project-sandbox/` to `<project>/.gitignore` if needed.
 
-Given `project-sandbox --agent claude /path/to/repo python:3.12-slim`, it also:
+With `--agent NAME` it also:
 
-1. Selects a direct-run runtime and verifies it is ready (see
-   [Runtimes](runtimes.md)).
-2. Builds or reuses the image, pins it for this session, and releases the build
-   context lock. CLI configs, credentials, prompts, and env files are staged in
-   a unique private directory outside the checkout.
-3. Starts the container entrypoint, which wires Git and jj identity, copies only
-   the selected agent's mounted credentials into the container's home, then runs
-   the firewall before exec'ing the agent. Headless modes use the same base-agent
-   credential policy. `--agent bash` is intentionally multi-agent and receives
-   every detected forwarded credential except Copilot's token. On exit, the
-   CLI removes only its own private session input tree.
+1. Selects a runtime and verifies it is ready (see [Runtimes](runtimes.md)).
+2. Builds or reuses the image and pins it for the session (see
+   [Concurrent sessions](#concurrent-sessions)), then stages configs,
+   credentials, prompts and env files in a private per-session directory
+   outside the checkout.
+3. Starts the container. The entrypoint wires Git and jj identity, copies only
+   the selected agent's credentials into the container's home, installs the
+   firewall, and execs the agent. `--agent bash` gets every detected credential
+   except Copilot's token. On exit the CLI removes its own session inputs.
 
-Interactive `--agent codex` launches with `--no-daemon` to bypass Codex's shared
-background app server, which can fail to start inside the sandbox. Model, effort,
-fast mode, and forwarded arguments still apply. Headless runs continue to use `codex exec`.
-When launching Codex manually from a sandbox shell, use
-`codex --no-daemon` as well. The generated Codex config sets
-`check_for_update_on_startup = false`; update Codex by rebuilding the image.
+Interactive Codex runs with `--no-daemon`, because its shared background app
+server can fail to start in the sandbox; use `codex --no-daemon` when starting
+it by hand. The generated Codex config disables update checks; rebuild the image to
+update Codex.
 
-With `--agent pi --pi-ollama`, a runtime networking adapter is selected before
-the session starts. Native host-loopback forwarding is preferred; rootless Podman on Linux
-with pasta forwards only the planned ports to host loopback over IPv4, and local
-Linux bridge modes (Docker Engine) lease a shared project-sandbox forwarder on the
-exact bridge address: one detached forwarder per bridge address and port, shared
-by concurrent sessions and exiting about two seconds after the last session ends
-(see [`docs/security.md`](security.md)). No external tool such as `socat` is
-needed. Agent-proxy and
-Ollama sessions on Apple `container` use a user-configured
-`host.docker.internal` localhost DNS mapping; see the setup and restart warning
-in `docs/usage.md`.
+**Local services** (Ollama, a local agent gateway or Internet proxy) are
+forwarded per runtime: native host-loopback forwarding where available; pasta
+for rootless Podman on Linux (planned ports only); a leased, shared forwarder
+on the bridge address for Docker Engine, which exits about two seconds after
+the last session using it. Apple `container` needs the
+[`host.docker.internal` alias](apple-container-dns.md).
 
 Runtime-specific behavior (Apple `container`, Docker, Podman, Colima and the
-Linux-only `chroot` layout check) is described in [Runtimes](runtimes.md).
+Linux-only `chroot` layout check, which is **not a security boundary**) is in
+[Runtimes](runtimes.md).
 
-## File Layout
+## File layout
 
 ```text
 <project>/
 |-- .gitignore                         # appended idempotently
-`-- .project-sandbox/
-    |-- .gitignore                     # local safeguard
+`-- .project-sandbox/                  # masked inside sessions
     |-- .build-state.json              # cached build fingerprint (default flow)
     |-- Dockerfile                     # asset generation and custom Dockerfile builds
-    |-- Dockerfile.python-uv           # explicit asset generation with --python-uv
-    |-- Dockerfile.rust-cargo          # explicit asset generation with --rust-cargo
-    |-- Dockerfile.node-npm            # explicit asset generation with --node-npm
+    |-- Dockerfile.python-uv, Dockerfile.rust-cargo, Dockerfile.node-npm
+    |                                  # explicit asset generation with a flavor
     |-- Dockerfile.dockerignore        # flavor asset generation without root .dockerignore
-    |-- entrypoint.sh                  # container PID 1
-    |-- init-firewall.sh               # static firewall helper
-    |-- claude/settings.json
-    |-- codex/config.toml
-    |-- copilot/config.json
-    |-- pi/models.json                 # only with --pi-ollama
-    |-- pi/settings.json
+    |-- entrypoint.sh, init-firewall.sh  # init-firewall.sh is the static helper
+    |-- claude/, codex/, copilot/, pi/
     |-- .dockerfile-checksums.json     # trusted project Dockerfile hashes
-    `-- sessions/                      # unsupervised-mode logs
+    `-- sessions/                      # unsupervised-session logs
 ```
 
-Default and built-in flavor builds use a temporary private build context under
-`$XDG_STATE_HOME/project-sandbox/build-contexts/`. Flavor builds place project
-inputs under `project/` inside that context and generate launcher assets beside
-it. The launcher keeps per-run firewall policy under `session-inputs/` in the
-same private state tree and removes it during session cleanup.
+The directory is generated local state; re-run `project-sandbox` after cloning
+or pulling. Default and flavor builds don't use it as their context: they build
+from a temporary private context under
+`$XDG_STATE_HOME/project-sandbox/build-contexts/`, with flavor project inputs
+under `project/` beside the generated assets. Sessions stage configs and
+credentials into [private session inputs](security.md#private-session-inputs),
+and their firewall policy under `session-inputs/` in the same state tree; both
+are removed when the session ends.
 
 ### Upgrading from generated devcontainers
 
-The next generation or launch removes obsolete editor-specific assets under
-`.project-sandbox/`. The CLI treats an existing `.devcontainer/` as ordinary
-project content, visible through the workspace mount. Older releases did not
-mark ownership of `.devcontainer/devcontainer.json` or the root ignore rule.
-If you used the generated integration, review that JSON file, its sibling
-symlinks into `.project-sandbox/`, and the `.devcontainer/` entry in your
-root `.gitignore`. Remove those you no longer use. Old credential copies under
-`/tmp/project-sandbox-<uid>/<project-digest>/` can also be removed once
-containers that used them have stopped.
+Devcontainer support was removed. The next generation or launch removes the
+obsolete editor-specific assets under `.project-sandbox/`, and an existing
+`.devcontainer/` is treated as ordinary project content, visible through the
+workspace mount. Older releases didn't mark ownership of
+`.devcontainer/devcontainer.json` or its root ignore rule, so review that file,
+its symlinks into `.project-sandbox/` and the `.devcontainer/` entry in your
+root `.gitignore`, and remove what you no longer use. Old credential copies
+under `/tmp/project-sandbox-<uid>/<project-digest>/`, startup helpers under
+`$XDG_STATE_HOME/project-sandbox/mounts/helpers/` and empty masks under
+`mounts/projects/<hash>/masks/devcontainer/` can be removed once nothing uses
+them.
 
-Older releases also stored startup helpers under
-`$XDG_STATE_HOME/project-sandbox/mounts/helpers/` and reusable empty masks
-under `mounts/projects/<hash>/masks/devcontainer/`. These can be retired
-after the last project using the old integration has migrated.
-
-## Image Tags and OpenSpec
-
-When `--image-tag` is omitted, the generated image tag is
-`project-sandbox-<project-name>-<8-char sha256>:latest`. The project name is
-sanitized from the resolved project directory name, and the hash is derived from
-the resolved absolute path so two projects with the same directory name do not
-collide. Use `--image-tag` when you need a stable external tag, want to share a
-prebuilt image, or need to align with local image cleanup scripts.
-
-Generated images install a pinned `@fission-ai/openspec` version, which puts
-`openspec` on `PATH`. project-sandbox does not run `openspec init` or create
-OpenSpec workspace files automatically; run OpenSpec initialization commands
-inside the project only when that project should own those files.
-
-## Workspace Masking
-
-The host keeps `.project-sandbox/` for image builds. Each sandbox masks
-`/workspace/.project-sandbox` with an empty read-only bind mount. Agents still
-receive the generated config, credentials, prompts, and history through their
-dedicated mounts, but cannot edit the generated files through the workspace.
-
-History and mask sources live outside the repository in
-`$XDG_STATE_HOME/project-sandbox/mounts`, defaulting to
-`~/.local/state/project-sandbox/mounts`. The layout is:
+History and mask sources live in private host storage,
+`$XDG_STATE_HOME/project-sandbox/mounts` (default
+`~/.local/state/project-sandbox/mounts`):
 
 ```text
 mounts/
 `-- projects/<hash-of-project-path>/
-    |-- history/
-    |   |-- shell/                 # bash_history is written by the container
-    |   `-- claude_projects/
-    `-- masks/
-        `-- <session-id>/empty/    # removed at CLI session teardown
+    |-- history/shell/, history/claude_projects/
+    `-- masks/<session-id>/empty/    # removed at session teardown
 ```
 
-Each session gets its own empty read-only mask. Interactive sessions share
-history for the same canonical project path. Headless sessions omit history
-mounts. Dry runs create no host storage.
+Interactive sessions of a project share its history; headless sessions mount
+none. Dry runs create no host storage. Old `.project-sandbox/history` contents
+are not migrated.
 
-Existing `.project-sandbox/history` contents are left untouched and are not
-automatically migrated; history in the new location starts empty. Broad extra
-mounts such as the entire home directory are rejected when they expose private
-mount storage. Ambiguous or unmodeled `--mount` options are also rejected; use
-explicit supported bind mounts. See [implicit mount security](security.md#implicit-history-and-mask-mounts).
+## Workspace masking
 
-## Project Dockerfile Tamper Detection
+Each session sees `/workspace/.project-sandbox` as an empty read-only
+directory, so an agent can't read or edit the generated files. Agents still get
+their config, credentials, prompts and history through dedicated mounts.
 
-When you build from a project Dockerfile supplied with `--dockerfile`, that file
-lives in the writable workspace where an agent could rewrite it during a session.
-After each build, project-sandbox records a SHA256 of the Dockerfile in
-`.project-sandbox/.dockerfile-checksums.json` — inside the masked directory, so a
-running sandbox can neither read nor alter it. On a later run the current
-Dockerfile is re-hashed and compared; a mismatch prints a `[W]` warning so you can
-review the change before rebuilding. Generated Dockerfiles (the `base_image` and
-`--python-uv` flows) live in the masked directory and cannot be tampered with, so
-they are not tracked.
+## Image tags and OpenSpec
+
+Without `--image-tag`, the tag is
+`project-sandbox-<project-name>-<8-char sha256 of the path>:latest`, so projects
+with the same directory name don't collide. Use `--image-tag` for a stable or
+shared tag.
+
+Images include a pinned `@fission-ai/openspec`; project-sandbox never runs
+`openspec init` for you.
+
+## Project Dockerfile tamper detection
+
+A `--dockerfile` lives in the writable workspace. After each build its SHA-256
+is recorded in `.project-sandbox/.dockerfile-checksums.json` (masked from the
+sandbox); a later run that finds a different hash prints a `[W]` warning so you
+can review the change before rebuilding. Generated Dockerfiles live in the
+masked directory and need no tracking.
+
+## Concurrent sessions
+
+**Builds.** Invocations sharing a generated `.project-sandbox` directory hold
+its lock from rendering through image selection, so build inputs stay stable
+while the builder reads them. A second lock on the runtime's image store, shared
+across projects, covers cache inspection, building and image selection; builds
+on one runtime queue, sessions then run concurrently.
+
+**Image pinning.** Each session tags its image with a private
+`localhost/project-sandbox-session:<random>` alias under the image lock, checks
+its content identity, and deletes it at teardown. Another project moving a
+shared tag can't swap or delete the session's image. Docker and Podman launch
+the image ID; Apple container launches the alias. `--no-build` pins the existing
+image after checking its build label against the session's options (see
+[Image builds](usage.md#image-builds)).
+
+**Cache reuse** needs matching generated inputs (including certificates and
+ignore files), runtime, build identity, tag and image identity. Flavor and
+project-context builds always invoke the builder, using its layer cache.
+
+**Workspace ownership.** A `--branch` session holds an exclusive lease on its
+branch/bookmark and workspace directory from setup through finalization; a
+second launch for either is refused as "already in use", whatever
+`--worktree-dir` or symlinked path it uses. Kept workspaces become reusable when
+their session ends. Git and jj setup and finalization each take a short
+repository lock. Git index locks are never removed automatically: if one
+exists, the worktree is kept and the lock path reported. Stop whatever uses the
+worktree, confirm the lock is stale, then remove it by hand.
+
+These locks coordinate project-sandbox processes only, not builders invoked
+outside the CLI, manual runtime commands or your own Git use. A killed CLI
+releases its locks but can leave a container running; stop it before reusing
+the workspace. Runtime-aware orphan recovery is future work (see
+[security verification](security-verification.md#what-remains-open)).
+
+**macOS share cache.** Container runtimes on macOS see the host through a VM
+share whose metadata cache serves stale directory entries for about a second.
+Git deletes `.git/worktrees` with a repository's last worktree, so a `--branch`
+run started right after another could mount that deleted directory. When
+project-sandbox recreates `.git/worktrees`, it waits out the cache window
+(1.5 s from directory creation) before starting the container; `--verbose`
+reports the wait. Linux bind mounts never wait.
