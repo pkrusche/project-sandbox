@@ -1,3 +1,3 @@
 - [x] 1. Replace `%ru` with a host field and update `egress_log.py`. Verify the rendered format and historical record redaction with synthetic tokens, and preserve denial counts.
 - [x] 2. Surface `applied_revision` and `configured_revision` alongside drift and report the applied revision after live updates. Test successful, partial, failed and legacy-state cases. Document revision semantics and access-log fields.
-- [ ] 3. Verify runtime logs with live Squid using synthetic userinfo, query tokens and headers.
+- [x] 3. Verify runtime logs with live Squid using synthetic userinfo, query tokens and headers.

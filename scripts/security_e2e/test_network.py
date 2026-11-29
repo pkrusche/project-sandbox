@@ -11,7 +11,7 @@ import pytest
 from conftest import ROOT, run
 from origin import Origin
 
-from project_sandbox import egress_policy, egress_sidecar
+from project_sandbox import egress_log, egress_policy, egress_sidecar
 
 # Sidecar probes check runtime policy; one image per egress mode serves them.
 pytestmark = pytest.mark.shared_image
@@ -45,9 +45,10 @@ for item in cfg:
                 continue
             context = ssl._create_unverified_context()
             sock = context.wrap_socket(sock, server_hostname=sni)
-        url = f'http://{target}{path}' if plain else path
+        url = item.get('target') or (f'http://{target}{path}' if plain else path)
         method = item.get('method', 'GET')
-        sock.sendall(f'{method} {url} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode())
+        extra = ''.join(f'{k}: {v}\r\n' for k, v in item.get('headers', {}).items())
+        sock.sendall(f'{method} {url} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n'.encode())
         response = http.client.HTTPResponse(sock)
         response.begin()
         body = response.read().decode(errors='replace')
@@ -239,6 +240,64 @@ def test_copilot_paths(sidecar, path):
         assert reached(probe), probe
         # The sidecar logs the host only, so request data never reaches the log.
         assert "SECURITY_E2E_QUERY_CANARY" not in sidecar.logs()
+
+
+# Synthetic request data that must never reach the sidecar's access log.
+USERINFO_CANARY = "SECURITY_E2E_USERINFO_CANARY"
+QUERY_CANARY = "SECURITY_E2E_QUERY_CANARY"
+HEADER_CANARY = "SECURITY_E2E_HEADER_CANARY"
+CANARY_HEADERS = {
+    "Authorization": f"Bearer {HEADER_CANARY}",
+    "Proxy-Authorization": f"Basic {HEADER_CANARY}",
+    "Cookie": f"session={HEADER_CANARY}",
+    "X-Api-Key": HEADER_CANARY,
+}
+
+
+def _canary_target(scheme, host, path):
+    return f"{scheme}://user:{USERINFO_CANARY}@{host}{path}?token={QUERY_CANARY}"
+
+
+def test_access_log_omits_userinfo_query_and_headers(sidecar):
+    sidecar.policy(copilot=True)
+    plain_allowed, plain_denied, bumped = sidecar.probe(
+        [
+            {
+                "plain": True,
+                "target": _canary_target("http", "allowed.example.test", "/p"),
+                "headers": CANARY_HEADERS,
+            },
+            {
+                "plain": True,
+                "connect": "blocked.example.test",
+                "target": _canary_target("http", "blocked.example.test", "/p"),
+                "headers": CANARY_HEADERS,
+            },
+            {
+                # Inside the intercepted tunnel Squid sees the full request.
+                "connect": "api.github.com",
+                "target": _canary_target(
+                    "https", "api.github.com", "/copilot_internal/user"
+                ),
+                "headers": CANARY_HEADERS,
+            },
+        ]
+    )
+    assert reached(plain_allowed), plain_allowed
+    assert not reached(plain_denied), plain_denied
+    assert "status" in bumped, bumped
+    logs = sidecar.logs()
+    for canary in (USERINFO_CANARY, QUERY_CANARY, HEADER_CANARY):
+        assert canary not in logs, f"{canary} reached the sidecar access log"
+    # The redacted lines still record host and cause, so denials stay counted.
+    denied = egress_log.denials(logs)
+    assert any(
+        d.target == "blocked.example.test" and d.cause == "host-not-allowed"
+        for d in denied
+    ), denied
+    hosts = [line for line in logs.splitlines() if line.startswith("SBX ")]
+    assert any(" GET host=allowed.example.test " in line for line in hosts), hosts
+    assert any(" GET host=api.github.com " in line for line in hosts), hosts
 
 
 def test_copilot_host_sni_methods_and_redirect(sidecar):
