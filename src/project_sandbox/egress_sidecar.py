@@ -1681,6 +1681,7 @@ def _reconcile(
             "to the running sidecar (reloaded, no restart)."
         )
 
+    write_state(lay, state)
     # Restart-only drift: warn, keep using the running sidecar.
     try:
         desired = restart_inputs(
@@ -1707,7 +1708,6 @@ def _reconcile(
             "[W] The running egress sidecar differs from egress.toml or the "
             f"installed version in: {', '.join(fields)}. {RESTART_HINT}"
         )
-    write_state(lay, state)
     return state
 
 
@@ -1792,11 +1792,13 @@ def reload(
                 "`project-sandbox-egress up` (changes in egress.toml apply then)"
             )
         messages: list[str] = []
-        _reconcile(
+        state = _reconcile(
             runtime, current, image=image, lay=lay, state=state, info=info,
             deps=deps, messages=messages,
         )  # fmt: skip
-        return messages
+        if not messages:
+            messages.append("The running sidecar already matches egress.toml.")
+        return [*messages, f"Applied revision: {state['reload_fingerprint']}"]
 
 
 # --------------------------------------------------------------------------
@@ -1911,6 +1913,20 @@ def status(
         "port": deps.relay.port(lay.root),
     }
     drift: dict = {"reload": False, "restart": []}
+    active = state if running else None
+    report["applied_revision"] = (active or {}).get("reload_fingerprint")
+    report["configured_revision"] = None
+    try:
+        conf = render_squid_conf(
+            policy,
+            copilot=active["copilot"] if active else policy.copilot,
+            upstream=_running_upstream(active) if active else None,
+            internal_only=bool(active and active.get("bind_internal")),
+            host_address=(active or {}).get("host_address"),
+        )
+        report["configured_revision"] = reload_fingerprint(conf)
+    except egress_policy.EgressPolicyError as exc:
+        drift["error"] = str(exc)
     if state is not None and running:
         assert info is not None
         report["endpoint"] = endpoint(info.port or state["port"], info.address)
@@ -1921,14 +1937,10 @@ def status(
         report["upstream_url"] = state["upstream_url"]
         report["started_at"] = state["started_at"]
         try:
-            conf = render_squid_conf(
-                policy,
-                copilot=state["copilot"],
-                upstream=_running_upstream(state),
-                internal_only=state.get("bind_internal", False),
-                host_address=state.get("host_address"),
+            drift["reload"] = (
+                report["configured_revision"] is not None
+                and report["configured_revision"] != report["applied_revision"]
             )
-            drift["reload"] = reload_fingerprint(conf) != state["reload_fingerprint"]
             drift["restart"] = restart_drift(
                 state,
                 restart_inputs(
@@ -1986,6 +1998,12 @@ def status_lines(report: dict) -> list[str]:
             f"  Mac host address: {report['host_address']} ({colima_network.HOST_NAME})"
         )
     lines.extend(service_lines(report))
+    lines.append(
+        f"  Configured revision: {report.get('configured_revision') or 'unavailable'}"
+    )
+    lines.append(
+        f"  Applied revision: {report.get('applied_revision') or 'unavailable'}"
+    )
     if "endpoint" in report:
         if not networks:
             lines.append(

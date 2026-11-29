@@ -274,6 +274,8 @@ def cmd_status(ctx: Context, args) -> int:
     )
     if policy_error:
         report["drift"]["error"] = policy_error
+        report["configured_revision"] = None
+        report["drift"]["reload"] = False
     if args.json:
         ctx.out(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -303,9 +305,7 @@ def _apply_live(ctx: Context, policy: egress_policy.PolicyFile) -> None:
             root=ctx.root,
             deps=ctx.deps,
         )
-        _print_messages(
-            ctx, messages or ["The running sidecar already matches egress.toml."]
-        )
+        _print_messages(ctx, messages)
     ctx.out(
         "egress.toml is shared by every runtime: sidecars of other runtimes pick "
         "this up at their next launch or `project-sandbox-egress reload --runtime "
@@ -321,9 +321,7 @@ def cmd_reload(ctx: Context, _args) -> int:
         root=ctx.root,
         deps=ctx.deps,
     )
-    _print_messages(
-        ctx, messages or ["The running sidecar already matches egress.toml."]
-    )
+    _print_messages(ctx, messages)
     return 0
 
 
@@ -407,7 +405,7 @@ def _log_filter(args, *, since: float | None, upstream: bool):
         if args.denied:
             denial = egress_log.classify(line, upstream=upstream)
             return egress_log.format_denial(denial) if denial is not None else None
-        return line.rstrip("\n")
+        return egress_log.redact_legacy(line)
 
     return keep
 

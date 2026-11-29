@@ -21,7 +21,7 @@ cache deny all
 cache_mem 8 MB
 max_filedescriptors 8192
 error_directory {{ error_directory }}
-logformat sbx {{ log_prefix }} %ts.%03tu %Ss/%>Hs %rm %ru sni=%ssl::>sni bump=%ssl::bump_mode err=%err_code cause=%{sbx_cause}note peer=%<a client=%>a
+logformat sbx {{ log_prefix }} %ts.%03tu %Ss/%>Hs %rm host=%>rd sni=%ssl::>sni bump=%ssl::bump_mode err=%err_code cause=%{sbx_cause}note peer=%<a client=%>a
 access_log stdio:/dev/stdout sbx
 cache_log stdio:/dev/stderr
 host_verify_strict on

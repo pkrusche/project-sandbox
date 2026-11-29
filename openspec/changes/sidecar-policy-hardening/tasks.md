@@ -1,2 +1,3 @@
-- [ ] 1. Replace `%ru` in `squid.conf.j2` with host and query-free path fields and update `egress_log.py`; verify synthetic userinfo, query tokens and headers never appear in raw logs or CLI output while denial counts stay intact.
-- [ ] 2. Surface `state["reload_fingerprint"]` as `applied_revision` alongside `configured_revision` and existing `drift` in `egress_sidecar.py` and `egress_cli.py`; test successful, partial (restart-only), failed and legacy-state cases, and document the log fields and revision semantics.
+- [x] 1. Replace `%ru` with a host field and update `egress_log.py`. Verify the rendered format and historical record redaction with synthetic tokens, and preserve denial counts.
+- [x] 2. Surface `applied_revision` and `configured_revision` alongside drift and report the applied revision after live updates. Test successful, partial, failed and legacy-state cases. Document revision semantics and access-log fields.
+- [ ] 3. Verify runtime logs with live Squid using synthetic userinfo, query tokens and headers.

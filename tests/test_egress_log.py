@@ -73,6 +73,27 @@ class ClientFieldTests(TestCase):
         logformat = next(l for l in conf.splitlines() if l.startswith("logformat sbx"))
         self.assertTrue(logformat.endswith("peer=%<a client=%>a"))
 
+    def test_redacted_format_omits_request_data_and_keeps_denial_counts(self):
+        from project_sandbox import egress_policy
+
+        conf = squid_config.render(egress_policy.effective(egress_policy.PolicyFile()))
+        logformat = next(
+            line for line in conf.splitlines() if line.startswith("logformat sbx")
+        )
+        self.assertIn("host=%>rd", logformat)
+        for field in ("%ru", "%>ru", "%rp", "%>rp", ">h"):
+            self.assertNotIn(field, logformat)
+        records = "\n".join(
+            (
+                self.WITH.replace("www.wikipedia.org:443", "host=www.wikipedia.org"),
+                self.WITH.replace("www.wikipedia.org:443", "host=www.wikipedia.org"),
+            )
+        )
+        self.assertEqual(
+            egress_log.denials(records),
+            {Denial("www.wikipedia.org", "host-not-allowed", LOCAL): 2},
+        )
+
     def test_lines_with_and_without_client(self) -> None:
         with_client = egress_log.classify(self.WITH, upstream=False)
         without = egress_log.classify(self.WITHOUT, upstream=False)

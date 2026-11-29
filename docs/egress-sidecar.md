@@ -209,7 +209,7 @@ project-sandbox --runtime colima --egress sidecar --no-sandbox-firewall ...
   still runs: it installs nothing, but revokes its one-shot `sudo` rule before
   the agent starts, so the agent can never run it, or anything else, as root.
 - **Who decides.** The host writes the decision and the service ports into the
-  read-only per-session mount (`/project-sandbox-egress/sandbox-firewall`). The
+  read-only per-session mount (`/project-sandbox-firewall/policy.json`). The
   firewall step reads only that file, never the environment, and aborts on a
   missing or malformed one.
 - **No rebuild.** Both settings and every `service add` use the same image:
@@ -599,6 +599,22 @@ clock), not only this one:
 Egress: the sidecar denied 3 requests during this session (all sandboxes on this sidecar).
   List them: project-sandbox-egress log --denied --since 2026-11-06T10:42:13
 ```
+
+Squid access records contain the destination host, HTTP method and result, SNI
+and TLS handling, error and denial cause, upstream peer, and client address.
+URL user information, request paths and queries, and request headers are
+omitted. `project-sandbox-egress log` also redacts the URI field when reading
+older records. Existing runtime logs retain what their previous configuration
+recorded.
+
+`status` and `status --json` report `configured_revision` for the reloadable
+configuration rendered from `egress.toml`, and `applied_revision` for the last
+configuration confirmed ready on the running sidecar. When running, the
+configured revision uses the active values of restart-only settings. Versions
+without recorded state report the applied revision as unavailable.
+`reload`, `allow`, and live `service` updates report the applied revision
+after success. A successful reload can leave restart-only drift outstanding.
+A failed reload leaves the last confirmed revision in place.
 
 `log --denied` prints each denial with its time, target, cause and attribution
 (local policy or upstream proxy). Its `client` address is the runtime's port

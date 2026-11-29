@@ -178,6 +178,8 @@ class CommandTests(TestCase):
         report = json.loads(out)
         self.assertTrue(report["running"])
         self.assertEqual(report["endpoint"], "127.0.0.1:3129")
+        self.assertRegex(report["applied_revision"], r"^[0-9a-f]{16}$")
+        self.assertEqual(report["applied_revision"], report["configured_revision"])
         self.assertFalse(MUTATING & set(self.fake.kinds()), self.fake.kinds())
 
     def test_status_reports_reload_and_port_drift(self) -> None:
@@ -191,6 +193,39 @@ class CommandTests(TestCase):
         self.assertIn("allowlist in egress.toml differs", out)
         self.assertIn("project-sandbox-egress reload", out)
         self.assertIn("Drift (restart needed): [egress.sidecar] port", out)
+
+    def test_partial_apply_reports_revision_and_restart_drift(self):
+        self.run_cli("up")
+        self.policy_path.write_text(
+            '[egress]\nallow = ["other.example"]\n[egress.sidecar]\nport = 3140\n'
+        )
+        _, before, _ = self.run_cli("status", "--json")
+        old = json.loads(before)["applied_revision"]
+        rc, output, _ = self.run_cli("reload")
+        self.assertEqual(rc, 0)
+        _, after, _ = self.run_cli("status", "--json")
+        report = json.loads(after)
+        self.assertFalse(report["drift"]["reload"])
+        self.assertIn("[egress.sidecar] port", report["drift"]["restart"])
+        self.assertNotEqual(old, report["applied_revision"])
+        self.assertEqual(report["applied_revision"], report["configured_revision"])
+        self.assertIn(report["applied_revision"], output)
+
+    def test_status_with_legacy_state_and_invalid_policy(self):
+        self.run_cli("up")
+        lay = egress_sidecar.layout(DOCKER, self.tmp / "egress")
+        state = json.loads(lay.state_file.read_text())
+        del state["reload_fingerprint"]
+        lay.state_file.write_text(json.dumps(state))
+        _, output, _ = self.run_cli("status", "--json")
+        report = json.loads(output)
+        self.assertIsNone(report["applied_revision"])
+        self.assertIsNotNone(report["configured_revision"])
+        self.policy_path.write_text("not valid TOML")
+        _, output, _ = self.run_cli("status", "--json")
+        report = json.loads(output)
+        self.assertIsNone(report["configured_revision"])
+        self.assertIn("error", report["drift"])
 
     def test_down_removes_the_sidecar(self) -> None:
         self.run_cli("up")
@@ -225,6 +260,7 @@ class CommandTests(TestCase):
         rc, out, _ = self.run_cli("allow", "add", "registry.npmjs.org")
         self.assertEqual(rc, 0)
         self.assertIn("Allowed: registry.npmjs.org", out)
+        self.assertIn("Applied revision", out)
         text = self.policy_path.read_text()
         self.assertIn("registry.npmjs.org", text)
         self.assertIn("# mine", text)
@@ -314,6 +350,22 @@ class CommandTests(TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(out.splitlines()), 3)
         self.assertNotIn("cache.log", out)
+
+    def test_log_redacts_legacy_uri_credentials_and_queries(self):
+        self.run_cli("up")
+        self.fake.log_text = (
+            "SBX 1001.000 TCP_DENIED/403 GET "
+            "https://test-user:test-password@blocked.example/path?token=test-query "
+            "sni=- bump=- err=ERR_SBX_HOST_NOT_ALLOWED cause=host-not-allowed peer=-"
+        )
+        for options in ((), ("--denied",)):
+            with self.subTest(options=options):
+                rc, output, _ = self.run_cli("log", *options)
+                self.assertEqual(rc, 0)
+                self.assertIn("blocked.example", output)
+                self.assertIn("host-not-allowed", output)
+                for value in ("test-user", "test-password", "test-query"):
+                    self.assertNotIn(value, output)
 
     def test_log_denied_since(self) -> None:
         with patch.object(egress_cli.time, "time", return_value=2100.0):

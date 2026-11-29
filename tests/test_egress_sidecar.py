@@ -799,6 +799,33 @@ class DriftTests(Base):
         self.assertEqual([k for k in self.fake.kinds() if k in MUTATING], ["reload"])
         self.assertTrue(any("reloaded" in m for m in messages))
 
+    def test_failed_reload_keeps_last_applied_revision(self):
+        self.ensure()
+        state = egress_sidecar.read_state(self.lay)
+        assert state is not None
+        before = state["reload_fingerprint"]
+        real = self.fake.__call__
+
+        def runner(argv):
+            if self.fake.kind(argv) == "reload":
+                return subprocess.CompletedProcess(
+                    argv, 1, stdout="", stderr="synthetic reload failure"
+                )
+            return real(argv)
+
+        policy = _policy(self.tmp, '[egress]\nallow = ["npmjs.org"]\n')
+        deps = self.deps(runner=runner)
+        with self.assertRaisesRegex(SidecarError, "reloading"):
+            egress_sidecar.reload(
+                self.runtime, policy, image=IMAGE, root=self.root, deps=deps
+            )
+        report = egress_sidecar.status(
+            self.runtime, policy, image=IMAGE, root=self.root, deps=deps
+        )
+        self.assertEqual(report["applied_revision"], before)
+        self.assertNotEqual(report["configured_revision"], before)
+        self.assertTrue(report["drift"]["reload"])
+
     def test_reload_waits_until_squid_answers_again(self) -> None:
         # Regression: `squid -k reconfigure` returns before Squid reopens its
         # port, so a launch right after a reload reported "does not answer"

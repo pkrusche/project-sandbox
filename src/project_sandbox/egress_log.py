@@ -30,7 +30,7 @@ READINESS_HOST = "sidecar-readiness.invalid"
 
 _LINE_RE = re.compile(
     rf"^{squid_config.LOG_PREFIX} (?P<ts>\d+\.\d+) (?P<status>\S+)/(?P<code>\d+) "
-    r"(?P<method>\S+) (?P<url>\S+) sni=(?P<sni>\S*) bump=(?P<bump>\S*) "
+    r"(?P<method>\S+) (?:host=(?P<host>\S+)|(?P<url>\S+)) sni=(?P<sni>\S*) bump=(?P<bump>\S*) "
     r"err=(?P<err>\S*) cause=(?P<cause>\S*) peer=(?P<peer>\S*)"
     r"(?: client=(?P<client>\S*))?$"
 )
@@ -49,7 +49,7 @@ class Denial:
 def _target(method: str, url: str, *, with_path: bool) -> str | None:
     if method == "CONNECT":
         host, _, _port = url.rpartition(":")
-        return host.strip("[]").lower() or None
+        return host.rsplit("@", 1)[-1].strip("[]").lower() or None
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     if not host:
@@ -60,12 +60,34 @@ def _target(method: str, url: str, *, with_path: bool) -> str | None:
     return host
 
 
+def _logged_host(match: re.Match[str]) -> str | None:
+    host = match["host"]
+    if host is not None:
+        return None if host == "-" else host.strip("[]").lower()
+    try:
+        return _target(match["method"], match["url"], with_path=False)
+    except ValueError:
+        return None
+
+
+def redact_legacy(line: str) -> str | None:
+    """Keep historical access records readable without exposing their raw URI."""
+    match = _LINE_RE.match(line.strip())
+    if match is None:
+        return None
+    if match["url"] is None:
+        return match[0]
+    start, end = match.span("url")
+    return match[0][:start] + f"host={_logged_host(match) or '-'}" + match[0][end:]
+
+
 def classify(line: str, *, upstream: bool) -> Denial | None:
     """The denial this access-log line records, or ``None`` for allowed traffic."""
     match = _LINE_RE.match(line.strip())
     if not match:
         return None
-    method, url, err = match["method"], match["url"], match["err"]
+    method, err = match["method"], match["err"]
+    host = _logged_host(match)
     code, cause, bump = int(match["code"]), match["cause"], match["bump"]
     ts = float(match["ts"])
     client = match["client"] if match["client"] not in (None, "", "-") else None
@@ -83,13 +105,14 @@ def classify(line: str, *, upstream: bool) -> Denial | None:
     elif local_denial:
         label = "denied"
     elif upstream and (code == 407 or (method == "CONNECT" and code >= 400)):
-        target = _target(method, url, with_path=False)
-        if target is None:
+        if host is None:
             return None
-        return Denial(target, f"HTTP {code}", UPSTREAM, ts, client)
+        return Denial(host, f"HTTP {code}", UPSTREAM, ts, client)
     else:
         return None
-    target = _target(method, url, with_path=label == "path-not-allowed")
+    target = host
+    if label == "path-not-allowed" and match["url"] is not None and host is not None:
+        target = _target(method, match["url"], with_path=True)
     if target is None or target.startswith(READINESS_HOST):
         return None
     return Denial(target, label, LOCAL, ts, client)
