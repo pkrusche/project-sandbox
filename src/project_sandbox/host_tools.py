@@ -66,7 +66,39 @@ def add_untrusted_roots(*roots: Path) -> None:
         os.environ["PATH"] = os.pathsep.join(trusted_path_entries())
 
 
+def _main_repository(root: Path) -> Path | None:
+    """The main checkout behind a linked Git worktree or secondary jj workspace."""
+    try:
+        jj_repo = root / ".jj" / "repo"
+        if jj_repo.is_file():
+            store = (jj_repo.parent / _pointer(jj_repo)).resolve()
+            if store.parts[-2:] == (".jj", "repo"):
+                return store.parent.parent
+        gitfile = root / ".git"
+        if gitfile.is_file():
+            value = _pointer(gitfile)
+            if not value.startswith("gitdir: "):
+                return None
+            entry = (root / value.removeprefix("gitdir: ")).resolve()
+            common = entry.parent.parent
+            if (common.name, entry.parent.name) == (".git", "worktrees"):
+                return common.parent
+    except (OSError, RuntimeError, UnicodeDecodeError):
+        pass
+    return None
+
+
+def _pointer(path: Path) -> str:
+    with open(path, encoding="utf-8") as handle:
+        return handle.read(4096).strip()
+
+
 def add_caller_project() -> None:
+    """Distrust the caller's project, its main repository, or a plain cwd.
+
+    Without VCS metadata, the cwd itself is distrusted unless it is the home
+    directory or one of its ancestors, whose tool directories stay usable.
+    """
     cwd = Path.cwd()
     root = next(
         (
@@ -76,8 +108,13 @@ def add_caller_project() -> None:
         ),
         None,
     )
-    if root is not None:
-        add_untrusted_roots(root)
+    if root is None:
+        if not _real(Path.home()).is_relative_to(_real(cwd)):
+            add_untrusted_roots(cwd)
+        return
+    add_untrusted_roots(root)
+    if (main := _main_repository(root)) is not None:
+        add_untrusted_roots(main)
 
 
 def reset() -> None:
@@ -149,6 +186,18 @@ def skipped_matches(name: str) -> list[str]:
 
     Used to explain a missing tool, e.g. ``". (relative)"``.
     """
+    if os.path.isabs(name):
+        # shutil.which ignores ``path`` for an absolute name: report it once.
+        if (
+            Path(name).is_file()
+            and os.access(name, os.X_OK)
+            and any(
+                _is_within(path, _untrusted_roots)
+                for path in (Path(os.path.normpath(name)), _real(Path(name)))
+            )
+        ):
+            return [f"{name} (inside the project or a session directory)"]
+        return []
     reasons = []
     for entry in _raw_path().split(os.pathsep):
         reason = _entry_skip_reason(entry)

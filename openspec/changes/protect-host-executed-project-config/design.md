@@ -73,7 +73,7 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
 
 ### 4. Manifests and report
 
-- **Manifest:** `{relative path: (type, size, sha256)}`, built with `os.scandir(follow_symlinks=False)`. Symlinks are recorded as links with the hash of their target string. Recursion is capped at 2,000 entries per watched directory. Beyond that, the report says "changed (not enumerated)".
+- **Manifest:** `{relative path: (type, size, sha256)}`, built with `os.scandir(follow_symlinks=False)`. Symlinks are recorded as links with the hash of their target string. Recursion is capped at 2,000 entries per watched directory. Beyond that, the directory is recorded as one fingerprint over the relative paths, types, sizes, inode numbers and modification and change times of up to 100,000 entries, and the report says "changed (not enumerated)" only when that fingerprint differs or the tree exceeds the second cap. When one side of the comparison could not enumerate or read a watched directory, only that directory is reported, not each child as added or removed.
 - **`core.hooksPath` directory:** read from the snapshot config. It is watched only when it resolves inside the project.
 - **`--branch` sessions:** the manifests cover the watched agent/IDE paths in the session's worktree or workspace, at launch and at the end.
 - **Exec-capable keys:** the report parses a quarantined Git config with `git config --file <quarantine> --list --null`, run through `host_tools` from a neutral directory. It flags keys matching:

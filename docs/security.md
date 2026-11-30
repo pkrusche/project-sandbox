@@ -302,22 +302,32 @@ the host's user immutable flag. While the flag is set, host tools also need to
 wait to update these files. Colima and chroot use the restoration step, as do
 macOS filesystems that cannot set the flag.
 
-Full sessions share a private baseline of `.git/config`, worktree
-`config.worktree` files, jj `config-id` and `workspace-config-id` pointers,
-and the legacy jj `repo/config.toml`. After the last full session ends, the
+Full sessions share a private baseline of `.git/config`, `config.worktree`
+files, jj `config-id` and `workspace-config-id` pointers, and the legacy jj
+`repo/config.toml`. A non-colocated jj repository's internal Git backend,
+`.jj/repo/store/git`, gets the same treatment as `.git`: its `config` and
+`config.worktree` are in the baseline and its `hooks/` and `info/` are
+read-only. Chroot sessions apply the same read-only directory mounts. After the last full session ends, the
 launcher moves modified or newly added files to sibling names with a
 `.project-sandbox-<session-id>` suffix, then restores the original files.
 A symlink at one of those paths is moved as a link. Git config changes report
-exec-capable keys found in the quarantined file. If a launcher dies, the
+exec-capable keys that the session added or changed. If a launcher dies, the
 next launch or `project-sandbox doctor` in the repository recovers its
 baseline after the last lease ends. To clear a stale flag manually after
 confirming the session has ended, run `chflags nouchg <protected-file>` on
-macOS. Branch capture leaves the workspace in place if another full-access
-session still has changes to protected config.
+macOS. Branch capture leaves the workspace in place, with a warning, if
+another full-access session still has changes to protected config.
+
+The first baseline is the config as it is when you first run a full-access
+session after upgrading, which may already contain changes from earlier
+sessions. Review it once with `git config --list --show-origin` (and
+`jj config list --repo` for jj), and remove anything you did not add.
 
 Every session also reports changes to watched agent and IDE paths, including
 Claude settings, MCP config, Codex, Pi, OpenCode, VS Code, JetBrains and
 devcontainer config, plus a project-local `core.hooksPath` directory.
+A watched directory with more than 2,000 entries is compared as one metadata
+fingerprint and reported once as `changed (not enumerated)` when it differs.
 Watched changes are for review. They stay in the working tree or branch.
 The report runs before branch capture and appears in `--json-summary`.
 
@@ -333,8 +343,12 @@ User targets cannot cover `/workspace` itself, the managed
 `/project-sandbox-firewall`, the initializer, and the system tools it runs.
 Ordinary submounts in the workspace are supported in full VCS mode.
 [Restricted VCS access](vcs-access.md) has additional workspace and metadata
-checks. Docker and Podman accept comma-containing paths using quoted CSV
-fields. Apple `container` rejects comma and quote characters in bind paths.
+checks. On Docker and Podman, the launcher writes a comma-containing bind path
+as a quoted CSV field and checks that the argument parses back to the same
+mount. No live roundtrip with such a path has been run yet. The security
+suite verifies that projects whose own path contains a comma, colon, quote,
+glob or control character are refused on Docker and rootless Podman. Apple
+`container` rejects comma and quote characters in bind paths.
 Control characters are rejected on every runtime. Dry-run applies the same
 checks before sidecar inspection or generation.
 

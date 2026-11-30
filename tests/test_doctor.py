@@ -861,3 +861,23 @@ def test_doctor_reports_jj_legacy_config_until_migrated(tmp_path):
     assert str(config) in warning.detail
     (store / "config-id").touch()
     assert doctor.check_jj_repo_config(tmp_path) is None
+
+
+def test_jj_repo_config_check_follows_secondary_workspace(tmp_path):
+    store = tmp_path / "main/.jj/repo"
+    store.mkdir(parents=True)
+    workspace = tmp_path / "task"
+    (workspace / ".jj").mkdir(parents=True)
+    (workspace / ".jj/repo").write_text(str(store))
+    assert doctor.check_jj_repo_config(workspace) is None
+    (store / "config.toml").write_text("")
+    warning = doctor.check_jj_repo_config(workspace)
+    assert warning is not None and str(store / "config.toml") in warning.detail
+
+
+def test_jj_repo_config_check_reports_symlinked_config(tmp_path):
+    store = tmp_path / ".jj/repo"
+    store.mkdir(parents=True)
+    (store / "config.toml").symlink_to(tmp_path / "missing.toml")
+    warning = doctor.check_jj_repo_config(tmp_path)
+    assert warning is not None

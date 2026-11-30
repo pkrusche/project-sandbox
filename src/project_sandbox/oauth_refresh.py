@@ -59,7 +59,8 @@ def refresh_host_token(
         return
     config_dir_name, command = entry
     if host_tools.resolve(command[0]) is None:
-        if verbose:
+        # Always explain a delegate that exists only in an ignored PATH entry.
+        if verbose or host_tools.skipped_matches(command[0]):
             print(f"[W] {host_tools.missing_message(command[0])}")
         return
     config_dir = home / config_dir_name

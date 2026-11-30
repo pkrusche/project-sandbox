@@ -138,7 +138,7 @@ def _pass_token(entry: str, *, explicit: bool, run: Runner) -> str | None:
     except FileNotFoundError:
         if explicit:
             raise SystemExit(
-                f"--copilot-token-pass {entry}: the pass command is not installed"
+                f"--copilot-token-pass {entry}: {host_tools.missing_message('pass')}"
             ) from None
         return None
     except subprocess.TimeoutExpired:

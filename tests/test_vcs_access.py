@@ -7,6 +7,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -109,6 +110,102 @@ class VcsAccessTests(TestCase):
         self.assertEqual(mounts[str(repo)].source, repo)
         self.assertEqual(mounts[str(self.git)].source, self.git)
         self.assertTrue(all(m.readonly for m in mounts.values()))
+
+    def test_non_colocated_jj_backend_has_no_nested_mount(self):
+        shutil.rmtree(self.git)
+        repo = self.project / ".jj/repo"
+        backend = repo / "store/git"
+        backend.mkdir(parents=True)
+        (repo / "store/type").write_text("git")
+        (repo / "store/git_target").write_text("git")
+        (backend / "HEAD").write_text("ref: refs/heads/main\n")
+        (backend / "objects").mkdir()
+        layout = vcs_access.inspect(self.project)
+        self.assertEqual(
+            [(m.source, m.target) for m in layout.mounts],
+            [(self.project / ".jj", "/workspace/.jj")],
+        )
+        shutil.rmtree(backend / "objects")
+        with self.assertRaisesRegex(ValueError, "does not name a Git directory"):
+            vcs_access.inspect(self.project)
+
+    def test_unreadable_pointer_files_name_the_full_pointer_path(self):
+        workspace, gitdir = self.git_worktree()
+        common = gitdir / "commondir"
+        common.unlink()
+        common.symlink_to(self.root / "elsewhere")
+        with self.assertRaisesRegex(ValueError, f"Invalid VCS pointer {common}"):
+            vcs_access.inspect(workspace)
+        common.unlink()
+        common.mkdir()
+        with self.assertRaisesRegex(ValueError, f"Invalid VCS pointer {common}"):
+            vcs_access.inspect(workspace)
+
+        jj_workspace, repo = self.jj_workspace()
+        target = repo / "store/git_target"
+        target.unlink()
+        target.mkdir()
+        with self.assertRaisesRegex(ValueError, f"Invalid VCS pointer {target}"):
+            vcs_access.inspect(jj_workspace)
+
+    def test_pointer_contents_and_links_are_rejected(self):
+        workspace, gitdir = self.git_worktree()
+        gitfile = workspace / ".git"
+        for content in (f"gitdir: {gitdir}\0x\n", f"gitdir: {gitdir}\nx\n"):
+            gitfile.write_text(content)
+            with self.assertRaisesRegex(ValueError, "Invalid VCS pointer"):
+                vcs_access.inspect(workspace)
+        gitfile.write_text(f"gitdir: {gitdir}\n")
+        os.link(gitfile, self.root / "alias")
+        with self.assertRaises(ValueError):
+            vcs_access.inspect(workspace)
+
+    def test_pointer_cannot_reach_home_or_private_state(self):
+        workspace, _ = self.git_worktree()
+        home = self.root / "home"
+        home.mkdir()
+        state = self.root / "state/mounts"
+        (state / "entry").mkdir(parents=True)
+        with (
+            patch.dict(os.environ, {"HOME": str(home)}),
+            patch.object(mount_storage, "storage_root", lambda: state),
+        ):
+            for target in (home, state / "entry"):
+                (workspace / ".git").write_text(f"gitdir: {target}\n")
+                with self.assertRaisesRegex(ValueError, "protected|Unsafe"):
+                    vcs_access.inspect(workspace)
+
+    def test_absolute_pointer_through_host_alias_is_accepted(self):
+        workspace, gitdir = self.git_worktree()
+        alias = self.root.parent / f"{self.root.name}-alias"
+        alias.symlink_to(self.root)
+        self.addCleanup(alias.unlink)
+        aliased = alias / gitdir.relative_to(self.root)
+        (workspace / ".git").write_text(f"gitdir: {aliased}\n")
+        layout = vcs_access.inspect(workspace)
+        self.assertIn(
+            (gitdir, str(aliased)), [(m.source, m.target) for m in layout.mounts]
+        )
+
+    def test_mismatched_worktree_backref_is_rejected(self):
+        workspace, gitdir = self.git_worktree()
+        (gitdir / "gitdir").write_text(f"{self.root / 'other/.git'}\n")
+        with self.assertRaisesRegex(ValueError, "worktree repair"):
+            vcs_access.inspect(workspace)
+
+    def test_relative_jj_pointer_in_colocated_repository(self):
+        workspace, repo = self.jj_workspace()
+        pointer = workspace / ".jj/repo"
+        pointer.write_text(os.path.relpath(repo, pointer.parent) + "\n")
+        layout = vcs_access.inspect(workspace)
+        self.assertEqual(
+            {m.target: m.source for m in layout.mounts},
+            {
+                "/workspace/.jj": workspace / ".jj",
+                "/repo/.jj/repo": repo,
+                "/repo/.git": self.git,
+            },
+        )
 
     def test_hidden_omits_all_external_stores_and_uses_private_empty_sources(self):
         for factory, root_name, mask_name in (
@@ -557,6 +654,169 @@ class VcsAccessTests(TestCase):
                     if top.is_dir():
                         shutil.rmtree(top)
 
+    def test_cli_warns_when_overlapping_session_blocks_branch_capture(self):
+        from project_sandbox import repo_config
+
+        workspace, gitdir = self.git_worktree()
+        config = self.git / "config"
+        other = repo_config.Protection(
+            self.project, self.project, "other", container_cli.DOCKER
+        )
+        adopted = []
+        real_adopt = repo_config._adopt_entry
+
+        def adopt(project, state_path, entry):
+            adopted.append(entry)
+            real_adopt(project, state_path, entry)
+
+        def run(command, **kwargs):
+            kwargs["on_started"]()
+            config.write_text("[core]\n\tfsmonitor = /tmp/run\n")
+            return 0
+
+        other.start()
+        try:
+            with (
+                patch.object(
+                    cli,
+                    "read_identity",
+                    return_value=GitIdentity("Test", "test@example.com"),
+                ),
+                patch.object(
+                    cli.config_agents, "CREDENTIALS_ROOT", self.root / "credentials"
+                ),
+                patch.object(
+                    cli.container_cli,
+                    "select_runtime",
+                    return_value=container_cli.DOCKER,
+                ),
+                patch.object(
+                    cli.container_cli, "ensure_system_started", return_value=0
+                ),
+                patch.object(cli.container_cli, "build_image", return_value=0),
+                patch.object(cli.container_cli, "run", side_effect=run),
+                patch.object(
+                    cli.worktree_mod,
+                    "setup",
+                    return_value=worktree.Worktree(workspace, "task", entry=gitdir),
+                ),
+                patch.object(cli.worktree_mod, "finalize") as finalize,
+                patch.object(repo_config, "_adopt_entry", side_effect=adopt),
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                rc = cli.main(
+                    [
+                        "--runtime",
+                        "docker",
+                        "--agent",
+                        "bash",
+                        "--no-forward-credentials",
+                        "--no-token-refresh",
+                        "--force-build",
+                        "--branch",
+                        "task",
+                        str(self.project),
+                        "python:3.12-slim",
+                    ]
+                )
+        finally:
+            other.finish()
+        self.assertEqual(rc, 0)
+        self.assertEqual(adopted, [gitdir])
+        finalize.assert_not_called()
+        self.assertTrue(workspace.is_dir())
+        text = output.getvalue()
+        self.assertIn("[W] Another full-access session changed repository config", text)
+        self.assertIn(f"left {workspace} in place", text)
+        self.assertEqual(config.read_text(), "[core]\n")
+
+    def test_json_summary_keeps_launcher_fields_with_config_changes(self):
+        summary_path = self.root / "summary.json"
+
+        def run(command, **kwargs):
+            kwargs["on_started"]()
+            (self.project / ".mcp.json").write_text("{}")
+            (self.git / "config").write_text("[core]\n\tpager = run\n")
+            return 0
+
+        with (
+            patch.object(
+                cli, "read_identity", return_value=GitIdentity("Test", "t@example.com")
+            ),
+            patch.object(
+                cli.config_agents, "CREDENTIALS_ROOT", self.root / "credentials"
+            ),
+            patch.object(
+                cli.container_cli, "select_runtime", return_value=container_cli.DOCKER
+            ),
+            patch.object(cli.container_cli, "ensure_system_started", return_value=0),
+            patch.object(cli.container_cli, "build_image", return_value=0),
+            patch.object(cli.container_cli, "run", side_effect=run),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            rc = cli.main(
+                [
+                    "--runtime",
+                    "docker",
+                    "--agent",
+                    "bash",
+                    "--no-forward-credentials",
+                    "--no-token-refresh",
+                    "--force-build",
+                    "--json-summary",
+                    str(summary_path),
+                    str(self.project),
+                    "python:3.12-slim",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        summary = json.loads(summary_path.read_text())
+        for field in (
+            "session_id",
+            "caller_id",
+            "exit_code",
+            "capture",
+            "finalization_status",
+            "cleanup_errors",
+        ):
+            self.assertIn(field, summary)
+        changes = {c["path"]: c for c in summary["config_changes"]}
+        self.assertEqual(changes[".mcp.json"]["kind"], "added")
+        self.assertEqual(changes["config"]["exec_keys"], ["core.pager"])
+        self.assertIn("Host-executed config changes", output.getvalue())
+        self.assertEqual((self.git / "config").read_text(), "[core]\n")
+
+    def test_full_branch_capture_refuses_metadata_changed_by_session(self):
+        workspace, gitdir = self.git_worktree()
+        wt = worktree.Worktree(workspace, "task", entry=gitdir)
+        args = SimpleNamespace(keep_workspace=False, vcs_access="full")
+        other = self.root / "other"
+        other.mkdir()
+        for path, content in (
+            (workspace / ".git", f"gitdir: {other}\n"),
+            (gitdir / "commondir", f"{other}\n"),
+        ):
+            with self.subTest(path=path.name):
+                original = path.read_text()
+                path.write_text(content)
+                with (
+                    patch.object(cli.worktree_mod, "finalize") as finalize,
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                    self.assertRaises(ValueError),
+                ):
+                    cli._capture_worktree(
+                        args,
+                        project=self.project,
+                        workspace=workspace,
+                        wt=wt,
+                        layout=None,
+                        exit_code=0,
+                    )
+                finalize.assert_not_called()
+                self.assertIn("[W]", output.getvalue())
+                self.assertTrue(workspace.is_dir())
+                path.write_text(original)
+
 
 def test_in_place_metadata_checks_pointer_structure(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -619,6 +879,35 @@ def test_branch_dry_run_refuses_system_mount_targets(tmp_path, monkeypatch, mode
                 "python:3.12-slim",
             ]
         )
+
+
+def test_hidden_branch_dry_run_ignores_unmounted_system_targets(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        mount_storage, "storage_root", lambda: tmp_path / "state/mounts"
+    )
+    project = tmp_path / "opt"
+    (project / ".jj/repo/store").mkdir(parents=True)
+    result = cli.main(
+        [
+            "--dry-run",
+            "--runtime",
+            "docker",
+            "--branch",
+            "task",
+            "--agent",
+            "bash",
+            "--vcs-access",
+            "hidden",
+            str(project),
+            "python:3.12-slim",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert result in (0, None)
+    assert "Would use VCS access: hidden" in out
+    assert "/opt/.jj/repo" not in out
 
 
 def test_branch_gitfile_and_commondir_cannot_redirect(tmp_path, monkeypatch):

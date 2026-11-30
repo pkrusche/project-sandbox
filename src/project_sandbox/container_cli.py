@@ -847,6 +847,8 @@ def _run_quietable(cmd: list[str], *, verbose: bool, cwd: str | None = None) -> 
     surface it only if the command fails, so success stays silent but failures
     remain debuggable."""
     try:
+        if cwd is None:
+            cwd = str(host_tools.neutral_dir())
         if verbose:
             return subprocess.run(cmd, check=False, cwd=cwd).returncode
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=cwd)
@@ -855,7 +857,7 @@ def _run_quietable(cmd: list[str], *, verbose: bool, cwd: str | None = None) -> 
             sys.stderr.write(proc.stderr)
         return proc.returncode
     except FileNotFoundError:
-        print(f"{cmd[0]} CLI not found on PATH")
+        print(host_tools.missing_message(cmd[0]))
         return 127
 
 
@@ -874,11 +876,12 @@ def run(
         print(shlex.join(argv))
         return 0
     try:
+        cwd = host_tools.neutral_dir()
         if on_started is None:
             return subprocess.run(
-                argv, check=False, env=session.merged_env(env)
+                argv, check=False, env=session.merged_env(env), cwd=cwd
             ).returncode
-        with subprocess.Popen(argv, env=session.merged_env(env)) as child:
+        with subprocess.Popen(argv, env=session.merged_env(env), cwd=cwd) as child:
             try:
                 on_started()
                 return session.wait(child, on_poll=on_poll)
@@ -895,5 +898,5 @@ def run(
                     child.kill()
                 raise
     except FileNotFoundError:
-        print(f"{argv[0]} CLI not found on PATH")
+        print(host_tools.missing_message(argv[0]))
         return 127

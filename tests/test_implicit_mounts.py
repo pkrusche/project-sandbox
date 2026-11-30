@@ -178,6 +178,35 @@ class ImplicitMountTests(TestCase):
         self.assertIn(claude_mount, opted_in)
         self.assertTrue(shell.is_dir())
 
+    def test_headless_session_without_flag_mounts_no_history(self) -> None:
+        shell, claude = mount_storage.history_paths(self.project)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            command = self.command(headless=True, token="headless")
+        joined = " ".join(command)
+        self.assertNotIn(paths.HISTORY_SHELL_TARGET, joined)
+        self.assertNotIn(paths.HISTORY_CLAUDE_PROJECTS_TARGET, joined)
+        self.assertFalse(shell.exists())
+        self.assertFalse(claude.exists())
+        self.assertNotIn("Agent history is temporary", output.getvalue())
+        self.assertNotIn("Saved Claude history", output.getvalue())
+
+    def test_headless_dry_run_reports_history_mode(self) -> None:
+        for persist, status in (
+            (False, "Agent history would be temporary"),
+            (True, "Would persist Claude agent history"),
+        ):
+            with self.subTest(persist=persist):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    command = self.command(
+                        create=False, headless=True, persist_history=persist
+                    )
+                self.assertIn(status, output.getvalue())
+                self.assertNotIn(paths.HISTORY_SHELL_TARGET, " ".join(command))
+                self.assertEqual(
+                    paths.HISTORY_CLAUDE_PROJECTS_TARGET in " ".join(command), persist
+                )
+                self.assertFalse(self.root.exists())
+
     def test_history_dry_run_reports_mode_without_creating_storage(self) -> None:
         for persist, status in (
             (False, "Agent history would be temporary"),

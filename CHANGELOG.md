@@ -15,12 +15,18 @@ Notable changes to `project-sandbox` are documented here.
   workspace root. Host tools or editors could otherwise open that nested
   repository and run its configuration. See [VCS access](docs/vcs-access.md).
 - Host tool lookup ignores relative and project-local `PATH` entries and
-  `project-sandbox doctor` lists ignored matches for missing tools. Automatic
+  `project-sandbox doctor` lists ignored matches for missing tools. Run from a
+  linked worktree or secondary jj workspace, `doctor`, `sessions`, `colima`
+  and `project-sandbox-egress` also ignore entries in the main repository;
+  outside a repository they ignore entries under the current directory unless
+  it is your home directory or one of its parents. Automatic
   Git snapshots disable hooks and use `git commit --no-verify`.
 - Branch sessions derive Git and jj mount locations from the host checkout
   layout and validate metadata pointers before launch and capture. In-place
   read-only sessions support relative Git worktree and jj workspace pointers.
-- Full-access container sessions mount Git hooks and info directories read-only.
+- Full-access sessions, in containers and `chroot`, mount Git hooks and info
+  directories read-only, including the internal Git backend of a
+  non-colocated jj repository.
   The launcher locks config files in-session where supported and restores
   changed repository config from a private baseline. Watched project-config
   changes are reported for review and appear under `config_changes` in

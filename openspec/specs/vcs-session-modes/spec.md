@@ -76,8 +76,10 @@ workspace root.
 ### Requirement: Host Git finalization disables fsmonitor
 
 Git calls made by the host worktree implementation SHALL disable
-`core.fsmonitor`. Other Git hooks, filter drivers, and signing programs
-remain governed by the repository and host configuration.
+`core.fsmonitor` and repository hooks, and host commits SHALL skip commit
+verification hooks, as the host command execution specification requires.
+Filter and diff drivers and signing programs remain governed by the
+repository and host configuration.
 
 #### Scenario: The repository configures fsmonitor
 

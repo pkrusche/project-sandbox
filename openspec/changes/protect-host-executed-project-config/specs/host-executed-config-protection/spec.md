@@ -30,7 +30,7 @@ Every full-access session SHALL mount the repository's `.git/`, `.jj/` and `.jj/
 - **THEN** no mount exposes the main repository's `.git/hooks/` or `.git/info/` contents
 
 ### Requirement: Repository config files cannot be changed during a full-access session
-On platforms where the mechanism is available, a full-access session SHALL NOT be able to modify, replace or delete `.git/config`, any `.git/worktrees/*/config.worktree`, `.jj/repo/config-id`, `.jj/workspace-config-id` or a `.jj/repo/config.toml` that exists at launch. On other platforms, the launch SHALL state that these files are only restored afterwards.
+On platforms where the mechanism is available, a full-access session SHALL NOT be able to modify, replace or delete `.git/config`, `.git/config.worktree`, any `.git/worktrees/*/config.worktree`, `.jj/repo/config-id`, `.jj/workspace-config-id` or a `.jj/repo/config.toml` that exists at launch. On other platforms, the launch SHALL state that these files are only restored afterwards.
 
 #### Scenario: Agent sets core.sshCommand
 - **WHEN** a process in a full-access session runs `git config core.sshCommand evil` on a supported platform
@@ -40,9 +40,24 @@ On platforms where the mechanism is available, a full-access session SHALL NOT b
 - **WHEN** a process in a full-access session tries to rename another file over `.git/config` or `.jj/repo/config-id` on a supported platform
 - **THEN** the rename fails
 
+#### Scenario: Partial lock failure
+- **WHEN** the host can lock some protected files but not all of them
+- **THEN** it removes the locks it placed, and the launch prints that repository config is restored after the session
+
 #### Scenario: Unsupported platform
 - **WHEN** a full-access session starts on a platform without the mechanism
 - **THEN** the launch prints that repository config is restored after the session, not locked during it
+
+### Requirement: The internal Git backend of a non-colocated jj repository is protected
+When a jj repository keeps its Git backend at `.jj/repo/store/git`, full-access sessions SHALL protect that backend's `config` and `config.worktree` files like `.git/config`, and mount its `hooks/` and `info/` directories read-only like those of `.git`.
+
+#### Scenario: Non-colocated jj backend
+- **WHEN** a full-access session in a repository created with `jj git init --no-colocate` changes `.jj/repo/store/git/config`
+- **THEN** after the session the file has its pre-session contents, and the report names `repo/store/git/config` with any exec-capable keys the session added
+
+#### Scenario: Backend hooks
+- **WHEN** a process in a full-access session writes `.jj/repo/store/git/hooks/post-commit`
+- **THEN** the write fails
 
 ### Requirement: Host-side locks on config files are removed
 Any host-side lock the system places on the protected config files SHALL be removed when the session ends, and by the next launch for the repository if the session was killed.
@@ -53,6 +68,10 @@ Any host-side lock the system places on the protected config files SHALL be remo
 
 ### Requirement: Repository config files are restored after full-access sessions
 Before a full-access session's container starts, the system SHALL snapshot the config files that the session cannot change (listed above). After the container exits, before any other teardown step, a file that differs from its snapshot SHALL be moved aside without following links, to a name containing the session ID, and the snapshot SHALL be written back. A file that had no snapshot, including a new `.jj/repo/config.toml`, SHALL be moved aside.
+
+#### Scenario: Pre-existing exec-capable keys
+- **WHEN** `.git/config` already sets `core.hooksPath` and the session only adds `core.sshCommand`
+- **THEN** the report flags only `core.sshCommand` as exec-capable
 
 #### Scenario: Agent's change survives to the end
 - **WHEN** a full-access session on a restore-only platform runs `git config core.hooksPath .evil`
@@ -85,6 +104,14 @@ Full-access sessions that overlap on one repository SHALL share the snapshot the
 - **WHEN** two full-access sessions overlap on one repository on a restore-only platform, and the first changes `.git/config` before the second starts
 - **THEN** the second session does not snapshot the changed file, and after the last of the two ends `.git/config` equals its contents from before the first session
 
+#### Scenario: Git creates worktree config for a new branch session
+- **WHEN** a full-access session is running and a `--branch` launch's `git worktree add` creates `.git/worktrees/<entry>/config.worktree`
+- **THEN** the launcher records that file in the shared snapshot while it holds the repository lock, and the file is not moved aside when the sessions end
+
+#### Scenario: Branch capture skipped
+- **WHEN** a full-access `--branch` session ends while another full-access session that changed protected repository config is still running
+- **THEN** the launcher prints a warning that automatic capture was skipped and the workspace was left in place
+
 ### Requirement: Host-executed project config paths are watched
 The system SHALL compare these paths, the watched paths, before and after each session:
 - `.claude/settings.json` and `.claude/settings.local.json`;
@@ -99,6 +126,10 @@ The system SHALL compare these paths, the watched paths, before and after each s
 #### Scenario: Husky hooks
 - **WHEN** the project sets `core.hooksPath=.husky`, and a session modifies `.husky/pre-commit`
 - **THEN** the report names `.husky/pre-commit` as modified
+
+#### Scenario: hooksPath set in worktree config
+- **WHEN** `extensions.worktreeConfig` is enabled and the session checkout's `config.worktree` sets `core.hooksPath=.hooks`
+- **THEN** `.hooks` is watched
 
 #### Scenario: hooksPath outside the project
 - **WHEN** `core.hooksPath` points outside the project
@@ -122,6 +153,14 @@ Before and after each session, in every mode, the system SHALL record a manifest
 #### Scenario: No changes
 - **WHEN** a session changes none of the watched paths and no protected file
 - **THEN** no report is printed
+
+#### Scenario: Watched directory too large to enumerate
+- **WHEN** a watched directory has more than 2,000 entries before or after the session
+- **THEN** the report names only that directory, as changed (not enumerated), and only when its metadata fingerprint changed; its children are not reported as added or removed
+
+#### Scenario: Unreadable watched directory
+- **WHEN** a watched directory cannot be read after the session but could be before
+- **THEN** the report names only that directory, as changed (unreadable)
 
 ### Requirement: The report reaches launchers
 When `--json-summary` is given, the summary SHALL include a `config_changes` list. Each entry SHALL have a path relative to its tree, the change kind and, for restored files, the quarantine path and any exec-capable Git keys. The existing summary and session-record fields SHALL be unchanged.

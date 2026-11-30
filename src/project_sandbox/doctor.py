@@ -8,6 +8,7 @@ protection is recovered when a finished launcher left a baseline behind.
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import shlex
@@ -349,8 +350,14 @@ def check_jj_repo_config(directory: Path) -> Check | None:
         if not metadata.is_dir():
             continue
         store = metadata / "repo"
+        if store.is_file():
+            # A secondary workspace adopts config from the main repository.
+            try:
+                store = (store.parent / vcs_pointers.read(store)).resolve(strict=True)
+            except (OSError, RuntimeError, ValueError):
+                return None
         config = store / "config.toml"
-        if config.is_file() and not (store / "config-id").exists():
+        if os.path.lexists(config) and not os.path.lexists(store / "config-id"):
             return Check(
                 "vcs",
                 "jj repository config",
@@ -620,7 +627,8 @@ def check_colima(profile: str) -> list[Check]:
                     "colima",
                     "mounts",
                     INFO,
-                    "colima not on PATH; mount visibility not checked",
+                    f"{host_tools.missing_message('colima')}; "
+                    "mount visibility not checked",
                 )
             )
         elif missing:

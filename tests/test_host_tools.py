@@ -6,6 +6,7 @@ never run.
 """
 
 import contextlib
+import io
 import json
 import os
 import stat
@@ -20,15 +21,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from project_sandbox import (
     agent_proxy,
+    colima_mounts,
+    colima_profile,
     config_agents,
     container_cli,
     copilot_auth,
     doctor,
+    egress_sidecar,
     git_identity,
     host_tools,
     local_service_network,
     oauth_refresh,
+    session_stop,
 )
+
+# conftest replaces launch_endpoint for launches; keep the real probe here.
+_LAUNCH_ENDPOINT = session_stop.launch_endpoint
 
 RECORDER = """#!/bin/sh
 printf '%s\\t%s\\n' "$0" "$PWD" >> "{log}"
@@ -200,6 +208,113 @@ class ResolveTests(HostToolsCase):
             self.assertEqual(host_tools.resolve(str(stub)), str(stub))
 
 
+class CallerProjectTests(HostToolsCase):
+    def setUp(self) -> None:
+        super().setUp()
+        host_tools.reset()
+
+    def caller_roots(self, cwd: Path) -> tuple[Path, ...]:
+        with self.env(str(self.trusted), cwd=cwd):
+            host_tools.add_caller_project()
+        return host_tools.untrusted_roots()
+
+    def test_plain_directory_is_untrusted(self) -> None:
+        plain = self.root / "plain"
+        _executable(plain / "bin" / "git", TRAP.format(marker=self.marker))
+        self.assertEqual(self.caller_roots(plain), (plain,))
+        self.assertIsNone(host_tools.resolve(str(plain / "bin" / "git")))
+
+    def test_home_and_its_ancestors_stay_trusted(self) -> None:
+        home = self.root / "home"
+        home.mkdir()
+        with patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(self.caller_roots(home), ())
+            self.assertEqual(self.caller_roots(self.root), ())
+
+    def test_linked_git_worktree_distrusts_main_repository(self) -> None:
+        entry = self.project / ".git" / "worktrees" / "task"
+        entry.mkdir(parents=True)
+        workspace = self.root / "task"
+        (workspace / "src").mkdir(parents=True)
+        (workspace / ".git").write_text(
+            f"gitdir: {os.path.relpath(entry, workspace)}\n"
+        )
+        self.assertEqual(
+            self.caller_roots(workspace / "src"), (workspace, self.project)
+        )
+
+    def test_secondary_jj_workspace_distrusts_main_repository(self) -> None:
+        (self.project / ".jj" / "repo").mkdir(parents=True)
+        workspace = self.root / "task"
+        (workspace / ".jj").mkdir(parents=True)
+        (workspace / ".jj" / "repo").write_text(str(self.project / ".jj" / "repo"))
+        self.assertEqual(self.caller_roots(workspace), (workspace, self.project))
+
+
+class MissingToolReportTests(HostToolsCase):
+    def test_absolute_name_under_untrusted_root_is_reported_once(self) -> None:
+        trap = self.trap(self.project, "docker")
+        with self.env(".", str(self.project), str(self.trusted)):
+            self.assertEqual(
+                host_tools.skipped_matches(str(trap)),
+                [f"{trap} (inside the project or a session directory)"],
+            )
+            self.assertEqual(host_tools.skipped_matches(str(self.trusted / "x")), [])
+
+    def test_copilot_pass_names_ignored_entries(self) -> None:
+        self.trap(self.project, "pass")
+        with (
+            self.env(".", str(self.trusted)),
+            self.assertRaisesRegex(SystemExit, r"pass not found on PATH \(ignored: \."),
+        ):
+            copilot_auth.resolve_token("github.com", "copilot/token")
+        self.assertFalse(self.marker.exists())
+
+    def test_token_refresh_reports_ignored_entries_without_verbose(self) -> None:
+        home = self.root / "home"
+        (home / ".claude").mkdir(parents=True)
+        out = io.StringIO()
+        with self.env(str(self.trusted)), contextlib.redirect_stdout(out):
+            oauth_refresh.refresh_host_token("claude", home=home)
+        self.assertEqual(out.getvalue(), "")
+        self.trap(self.project, "claude")
+        with self.env(".", str(self.trusted)), contextlib.redirect_stdout(out):
+            oauth_refresh.refresh_host_token("claude", home=home)
+        self.assertIn(
+            "claude not found on PATH (ignored: . (relative))", out.getvalue()
+        )
+        self.assertFalse(self.marker.exists())
+
+    def test_doctor_colima_mount_check_names_ignored_entries(self) -> None:
+        self.trap(self.project, "colima")
+        with (
+            self.env("."),
+            patch.object(
+                host_tools,
+                "resolve",
+                side_effect=lambda name: (
+                    None if name == "colima" else f"/usr/bin/{name}"
+                ),
+            ),
+            patch.object(container_cli, "verify_colima_profile"),
+            patch.object(doctor, "_run", return_value=None),
+            patch.object(
+                doctor,
+                "_colima_resources",
+                return_value=doctor.Check("colima", "resources", doctor.INFO, ""),
+            ),
+            patch.object(colima_mounts, "required_state_dirs", return_value=[]),
+            patch.object(colima_mounts, "probe_path", side_effect=lambda path: path),
+        ):
+            checks = doctor.check_colima("fixture")
+        mounts = next(check for check in checks if check.name == "mounts")
+        self.assertEqual(
+            mounts.detail,
+            "colima not found on PATH (ignored: . (relative)); "
+            "mount visibility not checked",
+        )
+
+
 class RunTests(HostToolsCase):
     def test_run_uses_absolute_program_and_neutral_cwd(self) -> None:
         stub = self.stub("tool")
@@ -362,6 +477,56 @@ class CallSiteTests(HostToolsCase):
         self.assertFalse(self.marker.exists())
 
 
+class RuntimeCallSiteTests(HostToolsCase):
+    """Colima, sidecar and stop-endpoint call sites resolve through trusted PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("colima", "docker"):
+            self.trap(self.project, name)
+            self.trap(self.project / "bin", name)
+        self.path = (".", str(self.project / "bin"), str(self.trusted))
+
+    def assert_calls(self, name: str, count: int = 1) -> None:
+        calls = self.calls()
+        self.assertEqual(
+            [program for program, _ in calls], [str(self.trusted / name)] * count
+        )
+        for _, cwd in calls:
+            self.assert_neutral(cwd)
+        self.assertFalse(self.marker.exists())
+
+    def test_colima_mount_probe(self) -> None:
+        self.stub("colima")
+        runtime = container_cli.colima_runtime("fixture")
+        with self.env(*self.path):
+            self.assertEqual(colima_mounts.missing_in_vm(runtime, [self.root]), [])
+        self.assert_calls("colima")
+
+    def test_colima_profile_listing(self) -> None:
+        self.stub("colima", body='echo \'{"name":"fixture"}\'')
+        with self.env(*self.path):
+            self.assertEqual(colima_profile.profile_names(), ["fixture"])
+            colima_profile.start_help()
+        self.assert_calls("colima", 2)
+
+    def test_egress_sidecar_runner(self) -> None:
+        self.stub("docker", body="echo ok")
+        with self.env(*self.path):
+            result = egress_sidecar.default_runner(["docker", "ps"])
+        self.assertEqual(result.stdout.strip(), "ok")
+        self.assert_calls("docker")
+
+    def test_session_stop_endpoint_lookup(self) -> None:
+        self.stub("docker", body="echo tcp://localhost:2375")
+        with (
+            self.env(*self.path),
+            patch.dict(os.environ, {"DOCKER_HOST": "", "DOCKER_CONTEXT": ""}),
+        ):
+            self.assertIsNone(_LAUNCH_ENDPOINT(container_cli.DOCKER))
+        self.assert_calls("docker")
+
+
 class VcsInvocationTests(HostToolsCase):
     def test_jj_passes_overrides_and_repository_explicitly(self) -> None:
         jj = self.stub("jj")
@@ -379,3 +544,17 @@ class VcsInvocationTests(HostToolsCase):
         self.assertIn("--config=ui.paginate=never", argv)
         self.assertIn(f"--config=git.executable-path={json.dumps(str(git))}", argv)
         self.assert_neutral(str(run.call_args.kwargs["cwd"]))
+
+    def test_jj_without_git_points_at_an_unavailable_path(self) -> None:
+        self.stub("jj")
+        self.trap(self.project, "git")
+        with (
+            self.env(".", str(self.trusted)),
+            patch.object(host_tools.subprocess, "run") as run,
+        ):
+            host_tools.jj(None, ["status"])
+        missing = host_tools.neutral_dir() / "git-unavailable"
+        argv = run.call_args.args[0]
+        self.assertIn(f"--config=git.executable-path={json.dumps(str(missing))}", argv)
+        self.assertFalse(missing.exists())
+        self.assertFalse(self.marker.exists())

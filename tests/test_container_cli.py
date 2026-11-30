@@ -860,7 +860,7 @@ class ContainerCliTests(TestCase):
             with contextlib.redirect_stdout(out):
                 rc = _run_quietable(["container", "system", "start"], verbose=True)
         self.assertEqual(rc, 127)
-        self.assertIn("container CLI not found on PATH", out.getvalue())
+        self.assertIn("container not found on PATH", out.getvalue())
 
     def test_run_quietable_returns_127_when_container_not_on_path_quiet(self) -> None:
         out = io.StringIO()
@@ -870,7 +870,7 @@ class ContainerCliTests(TestCase):
                     ["container", "build", "-t", "x", "."], verbose=False
                 )
         self.assertEqual(rc, 127)
-        self.assertIn("container CLI not found on PATH", out.getvalue())
+        self.assertIn("container not found on PATH", out.getvalue())
 
     def test_build_stop_argv_uses_bounded_graceful_stop(self) -> None:
         argv = build_stop_argv(DOCKER, "project-sandbox-abc123")
@@ -893,7 +893,39 @@ class ContainerCliTests(TestCase):
             with contextlib.redirect_stdout(out):
                 rc = run(["container", "run", "--rm", "some-image", "cmd"])
         self.assertEqual(rc, 127)
-        self.assertIn("container CLI not found on PATH", out.getvalue())
+        self.assertIn("container not found on PATH", out.getvalue())
+
+    def test_run_helpers_use_neutral_cwd_and_report_ignored_path_entries(
+        self,
+    ) -> None:
+        from project_sandbox import host_tools
+
+        with patch("subprocess.run") as mock_run:
+            mock_run.return_value.returncode = 0
+            run(["docker", "run", "image"])
+            _run_quietable(["container", "system", "start"], verbose=True)
+            _run_quietable(["docker", "build", "."], verbose=False, cwd="/ctx")
+        cwds = [call.kwargs["cwd"] for call in mock_run.call_args_list]
+        self.assertEqual(
+            cwds,
+            [host_tools.neutral_dir(), str(host_tools.neutral_dir()), "/ctx"],
+        )
+        with patch("subprocess.Popen") as popen:
+            popen.return_value.__enter__.return_value.poll.return_value = 0
+            with patch("project_sandbox.session.wait", return_value=0):
+                run(["docker", "run", "image"], on_started=lambda: None)
+        self.assertEqual(popen.call_args.kwargs["cwd"], host_tools.neutral_dir())
+        out = io.StringIO()
+        with (
+            patch("subprocess.run", side_effect=FileNotFoundError),
+            patch.object(
+                host_tools, "missing_message", return_value="docker not found (ignored)"
+            ),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(run(["docker", "run", "image"]), 127)
+            self.assertEqual(_run_quietable(["docker", "x"], verbose=True), 127)
+        self.assertEqual(out.getvalue().count("docker not found (ignored)"), 2)
 
     def test_run_without_env_inherits_parent_environment(self) -> None:
         with patch("subprocess.run") as mock_run:

@@ -822,6 +822,7 @@ def _main_scoped(
                 planned_worktree,
                 preview=True,
                 restricted=args.vcs_access != "full",
+                mounted=args.vcs_access != "hidden",
             )
         except (OSError, ValueError) as exc:
             raise SystemExit(str(exc)) from exc
@@ -913,7 +914,11 @@ def _main_scoped(
         try:
             vcs_access.validate(
                 _vcs_layout_for_session(
-                    project, planned_workspace, planned_worktree, preview=True
+                    project,
+                    planned_workspace,
+                    planned_worktree,
+                    preview=True,
+                    mounted=args.vcs_access != "hidden",
                 ),
                 args.vcs_access,
                 validation_runtime,
@@ -1067,8 +1072,10 @@ def _main_scoped(
                 repo_config.branch_operation(project)
                 if args.branch
                 else contextlib.nullcontext()
-            ):
+            ) as adopt_entry:
                 wt, workspace = _setup_worktree(args, project)
+                if isinstance(wt, worktree_mod.Worktree) and wt.entry is not None:
+                    adopt_entry(wt.entry)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc)) from exc
     if wt is not None and wt.lease is not None:
@@ -1109,7 +1116,11 @@ def _main_scoped(
         if run_agent and args.vcs_access != "full":
             try:
                 vcs_layout = _vcs_layout_for_session(
-                    project, workspace, wt, preview=False
+                    project,
+                    workspace,
+                    wt,
+                    preview=False,
+                    mounted=args.vcs_access != "hidden",
                 )
                 # Dry runs returned above, so an agent run has a runtime.
                 assert runtime is not None
@@ -1802,6 +1813,12 @@ def _main_scoped(
             else:
                 changes, capture_safe = protected
                 invocation.config_changes.extend(changes)
+        if not capture_safe and wt is not None:
+            print(
+                "[W] Another full-access session changed repository config; "
+                f"skipped automatic capture and left {workspace} in place. "
+                "Review the repository config, then capture the workspace manually."
+            )
         if not capture_safe:
             invocation.legacy_change_id = None
         invocation.finalizing()
@@ -1917,7 +1934,12 @@ def _capture_worktree(args, *, project, workspace, wt, layout, exit_code):
             removing_entry=entry,
         ):
             _vcs_layout_for_session(
-                project, workspace, wt, preview=False, restricted=False
+                project,
+                workspace,
+                wt,
+                preview=False,
+                restricted=False,
+                mounted=getattr(args, "vcs_access", "full") != "hidden",
             )
             if layout is not None:
                 layout.check_roots()
@@ -4138,8 +4160,19 @@ def _mount_touches_path(mount_value: str, vcs_dir: Path) -> bool:
 
 
 def _vcs_layout_for_session(
-    project: Path, workspace: Path, worktree, *, preview: bool, restricted: bool = True
+    project: Path,
+    workspace: Path,
+    worktree,
+    *,
+    preview: bool,
+    restricted: bool = True,
+    mounted: bool = True,
 ) -> vcs_access.Layout:
+    """Derive the branch-session metadata layout.
+
+    ``mounted=False`` (``hidden`` mode) still validates the host pointers but
+    skips guest target checks for external stores that are never mounted.
+    """
     if worktree is None:
         return vcs_access.inspect(workspace)
 
@@ -4168,7 +4201,7 @@ def _vcs_layout_for_session(
             mounts.append(container_cli.MountSpec(entry, entry_target, True))
         files = frozenset((root,))
 
-    for mount in mounts:
+    for mount in mounts if mounted else ():
         vcs_access.check_target(mount.target)
         if Path(mount.target).is_relative_to("/workspace") and not Path(
             mount.target
@@ -4290,7 +4323,11 @@ def _build_session_command(
         try:
             if vcs_layout is None:
                 vcs_layout = _vcs_layout_for_session(
-                    project, workspace, worktree, preview=not create_prompt_files
+                    project,
+                    workspace,
+                    worktree,
+                    preview=not create_prompt_files,
+                    mounted=vcs_mode != "hidden",
                 )
             vcs_access.validate(vcs_layout, vcs_mode, runtime, list(args.extra_mounts))
             if vcs_mode == "hidden" and vcs_mask_dir is None:

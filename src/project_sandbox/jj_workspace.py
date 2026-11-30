@@ -75,7 +75,8 @@ def _setup_locked(
             f"omit --branch-start-at to reuse it."
         )
 
-    if ws_path.exists():
+    # lexists: a broken symlink at the path must not reach jj workspace add.
+    if os.path.lexists(ws_path):
         existing = _list_workspaces(repo)
         if str(ws_path) in existing or str(ws_path.resolve()) in existing:
             if _is_colocated(ws_path):

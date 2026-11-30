@@ -28,6 +28,8 @@ WATCHED_PATHS = (
     ".devcontainer",
 )
 MAX_ENTRIES = 2000
+# Larger trees get one metadata fingerprint instead of per-entry reporting.
+MAX_SUMMARY_ENTRIES = 100_000
 EXEC_KEYS = (
     "core.hookspath",
     "core.fsmonitor",
@@ -162,6 +164,42 @@ def _scan(parent: int, name: str, path: str, entries: Manifest) -> None:
         entries[path] = (f"special {kind}", 0, "")
 
 
+def _walk_error(error: OSError) -> None:
+    raise error
+
+
+def _summary(parent: int, name: str) -> Fingerprint:
+    """Fingerprint a tree too large to report entry by entry.
+
+    Change times cannot be set from inside a session, so any content or
+    metadata change below the root alters the digest without reading files.
+    An empty digest means the tree could not be verified.
+    """
+    digest = hashlib.sha256()
+    count = 0
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent)
+    try:
+        root = os.fstat(fd)
+        digest.update(f"{root.st_mode} {root.st_ctime_ns}\n".encode())
+        for path, dirs, files, directory in os.fwalk(
+            ".", dir_fd=fd, follow_symlinks=False, onerror=_walk_error
+        ):
+            dirs.sort()
+            for child in sorted(dirs + files):
+                info = os.stat(child, dir_fd=directory, follow_symlinks=False)
+                count += 1
+                if count > MAX_SUMMARY_ENTRIES:
+                    return "not enumerated", 0, ""
+                digest.update(os.fsencode(f"{path}/{child}") + b"\0")
+                digest.update(
+                    f"{info.st_mode} {info.st_size} {info.st_ino} "
+                    f"{info.st_mtime_ns} {info.st_ctime_ns}\n".encode()
+                )
+    finally:
+        os.close(fd)
+    return "not enumerated", count, digest.hexdigest()
+
+
 def _scan_watched(workspace: Path, relative: str, entries: Manifest) -> None:
     parts = Path(relative).parts
     with ExitStack() as stack:
@@ -174,12 +212,18 @@ def _scan_watched(workspace: Path, relative: str, entries: Manifest) -> None:
                 )
                 return
             if not stat.S_ISDIR(info.st_mode):
+                # For example, a regular file replacing the .claude directory.
+                entries[relative] = ("non-directory ancestor", 0, "")
                 return
             parent = os.open(
                 name, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent
             )
             stack.callback(os.close, parent)
-        _scan(parent, parts[-1], relative, entries)
+        try:
+            _scan(parent, parts[-1], relative, entries)
+        except EnumerationLimit:
+            entries.clear()
+            entries[relative] = _summary(parent, parts[-1])
 
 
 def manifest(workspace: Path, paths: tuple[str, ...]) -> Manifest:
@@ -198,12 +242,30 @@ def manifest(workspace: Path, paths: tuple[str, ...]) -> Manifest:
     return result
 
 
+_COLLAPSED = ("not enumerated", "unreadable")
+
+
 def difference(before: Manifest, after: Manifest) -> list[Change]:
+    # A watched root that one side could not enumerate replaces its whole
+    # subtree. Report the root once instead of every child as added/removed.
+    collapsed = {
+        path
+        for manifest in (before, after)
+        for path, item in manifest.items()
+        if item[0] in _COLLAPSED
+    }
     changes: list[Change] = []
     for path in sorted(before.keys() | after.keys()):
+        if any(path.startswith(f"{root}/") for root in collapsed):
+            continue
         old, new = before.get(path), after.get(path)
+        unverified = new is not None and new[0] == "not enumerated" and not new[2]
+        if old == new and not unverified:
+            continue
         if any(item and item[0] == "not enumerated" for item in (old, new)):
             kind = "changed (not enumerated)"
+        elif any(item and item[0] == "unreadable" for item in (old, new)):
+            kind = "changed (unreadable)"
         elif old is None:
             kind = "added"
         elif new is None:

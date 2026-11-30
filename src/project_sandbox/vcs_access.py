@@ -74,10 +74,13 @@ def check_pointer_source(
     workspace: Path, path: Path, source: Path, target: str, *, relative: bool = False
 ) -> None:
     check_target(target)
+    # An absolute pointer may spell the source through a host alias such as
+    # macOS /tmp -> /private/tmp; the guest sees the pointer's own spelling.
     if (
         not relative
         and not Path(target).is_relative_to("/workspace")
         and target != str(source)
+        and Path(os.path.realpath(target)) != source
     ):
         raise ValueError(f"Invalid VCS metadata mount target {target} from {path}")
     home = Path.home().resolve()
@@ -195,7 +198,12 @@ def inspect(workspace: Path) -> Layout:
         mounts[target] = MountSpec(source, target, True)
 
     def pointer(path: Path, guest_parent: str, *, gitfile=False) -> tuple[Path, str]:
-        raw = vcs_pointers.read(path, gitfile=gitfile)
+        try:
+            raw = vcs_pointers.read(path, gitfile=gitfile)
+        except OSError as exc:
+            raise ValueError(
+                f"Invalid VCS pointer {path}: {exc.strerror or exc}"
+            ) from exc
         relative = not Path(raw).is_absolute()
         host_path = path.parent / raw
         try:
@@ -267,7 +275,14 @@ def inspect(workspace: Path) -> Layout:
             backend = repo / "store" / "git_target"
             if os.path.lexists(backend):
                 source, target = pointer(backend, repo_target + "/store")
-                git_store(source, target, origin=backend)
+                if source.is_relative_to(repo.resolve()):
+                    # A non-colocated backend is already inside the store mount.
+                    if not _git_directory(source):
+                        raise ValueError(
+                            f"VCS pointer {backend} does not name a Git directory: {source}"
+                        )
+                else:
+                    git_store(source, target, origin=backend)
 
     check_metadata(workspace, tuple(mounts.values()))
     # Do not let a runtime create a missing root metadata mountpoint on the

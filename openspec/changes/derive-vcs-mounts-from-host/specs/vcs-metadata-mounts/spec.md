@@ -25,6 +25,10 @@ For `--branch` sessions, every Git or jj metadata mount SHALL have a source and 
 - **WHEN** the branch layout would mount a jj store at `/opt/.jj/repo`
 - **THEN** the launch is refused naming the target
 
+#### Scenario: Hidden session does not mount external stores
+- **WHEN** a `hidden` `--branch` session's layout would place a jj store at `/opt/.jj/repo`
+- **THEN** the launch proceeds, because hidden sessions mount no external store, and the host pointers are still checked
+
 ### Requirement: The jj Git backend must be the repository's own
 A jj store's `git_target` SHALL resolve to the main repository's own `.git` directory or name the internal `git` directory relative to `.jj/repo/store`. Other values SHALL refuse the launch before a container starts.
 

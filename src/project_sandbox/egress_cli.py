@@ -444,7 +444,11 @@ def cmd_log(ctx: Context, args) -> int:
                 ctx.out(kept)
         return 0
     process = ctx.popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=host_tools.neutral_dir(),
     )
     try:
         assert process.stdout is not None

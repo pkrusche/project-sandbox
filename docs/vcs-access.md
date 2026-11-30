@@ -19,8 +19,9 @@ project-sandbox --vcs-access hidden --branch task --agent claude /path/to/projec
 Choose the mode for the task and the level of access you want to grant:
 
 - Use `full` when the agent needs to stage, commit, or otherwise modify the
-  existing Git or jj metadata from inside the sandbox. Container runtimes mount
-  `.git/hooks/` and `.git/info/` read-only. The launcher protects repository
+  existing Git or jj metadata from inside the sandbox. Container runtimes and
+  `chroot` mount `.git/hooks/` and `.git/info/` read-only, and do the same for
+  the internal Git backend of a non-colocated jj repository. The launcher protects repository
   config with read-only file binds or immutable flags where supported and
   restores changed files from a private baseline when the last full session ends.
   See [repository config protection](security.md#repository-config-protection).
@@ -85,8 +86,11 @@ hints; the read-only mounts enforce the restriction.
 - Extra mounts cannot overlap the workspace, expose workspace/metadata aliases,
   or override protected mount targets. Mount forms the parser cannot fully
   inspect are rejected. Control characters in metadata mount paths are
-  unsupported; commas are supported on Docker and Podman but not on Apple
-  `container`.
+  unsupported. On Docker and Podman, a comma in a metadata mount path is
+  written as a quoted CSV field and the launcher checks that the argument
+  parses back to the same mount. No live roundtrip with a comma path has
+  been run, and a project whose own path contains a comma is refused. Apple
+  `container` rejects commas.
 
 Hidden mask sources are private directories outside the repository. The CLI
 removes them after the session.
@@ -101,11 +105,13 @@ can still modify shared metadata; restricted mounts do not provide a snapshot.
 `.gitattributes`, `.gitmodules`, `.gitignore`, hook/helper scripts in the working
 tree, and other tracked configuration remain visible and editable. In
 particular, `.gitattributes` can select an existing configured filter or diff
-driver, and a trusted hooks/filter configuration may reference a script the
-agent can edit. Host-side Git commands, including automatic finalization, can
-therefore still execute workspace-controlled code. Protecting metadata does
-not disable these helpers. Review such changes before ordinary host VCS
-operations.
+driver, and a trusted filter or diff driver may reference a script the agent
+can edit. Host Git commands run by project-sandbox, including automatic
+finalization, disable repository hooks and fsmonitor and commit with
+`--no-verify`, but filter and diff drivers and Git signing programs still run.
+Those commands can therefore still execute workspace-controlled code through
+such a driver. Your own host Git commands run hooks as usual. Review such
+changes before ordinary host VCS operations.
 
 Paths absent at launch are not created or reserved on the host. An agent can
 create new repositories in writable paths, including previously absent `.git`

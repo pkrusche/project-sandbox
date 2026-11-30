@@ -5,13 +5,14 @@ import contextlib
 import ctypes
 import json
 import os
+import posixpath
 import stat
 import sys
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
-from . import config_watch, generated_files, host_locks, mount_storage
+from . import config_watch, generated_files, host_locks, mount_storage, vcs_pointers
 from .container_cli import MountSpec, Runtime, parse_mount
 
 _STATE_LOCK = "repo-config"
@@ -43,6 +44,33 @@ def _save(path: Path, state: dict) -> None:
         )
 
 
+def _is_git_dir(path: Path) -> bool:
+    """Match a checkout's .git and the internal backend of a non-colocated jj store."""
+    return path.name == ".git" or (
+        path.name == "git"
+        and path.parent.name == "store"
+        and path.parent.parent.name == "repo"
+    )
+
+
+def _internal_backend(repo: Path) -> Path | None:
+    """Return the bare Git backend that ``jj git init --no-colocate`` keeps in the store.
+
+    Host ``jj git`` commands run Git against it, so its config and hooks are
+    host-executed even though the directory is already inside ``.jj/repo``.
+    """
+    store = repo / "store"
+    backend = store / "git"
+    for path in (store, backend):
+        if path.is_symlink():
+            raise ValueError(f"Symlinked VCS metadata directory: {path}")
+    if not backend.is_dir():
+        return None
+    with generated_files.directory(backend):
+        pass
+    return backend
+
+
 def _repo_dirs(project: Path, workspace: Path) -> list[Path]:
     paths = dict.fromkeys(
         (
@@ -64,26 +92,41 @@ def _repo_dirs(project: Path, workspace: Path) -> list[Path]:
             with generated_files.directory(path):
                 pass
             result.append(path)
+            if path == project / ".jj/repo" and (backend := _internal_backend(path)):
+                result.append(backend)
     return result
+
+
+def _git_files(directory: Path, prefix: str = "") -> dict[Path, tuple[str, str]]:
+    """List the config files Git reads from one Git directory."""
+    files = {
+        directory / name: ("git", f"{prefix}{name}")
+        for name in ("config", "config.worktree")
+    }
+    worktrees = directory / "worktrees"
+    try:
+        with (
+            generated_files.directory(worktrees) as parent,
+            os.scandir(parent) as children,
+        ):
+            for entry in children:
+                if entry.is_dir(follow_symlinks=False):
+                    path = f"worktrees/{entry.name}/config.worktree"
+                    files[directory / path] = ("git", f"{prefix}{path}")
+    except FileNotFoundError:
+        pass
+    return files
 
 
 def _files(project: Path, workspace: Path) -> dict[Path, tuple[str, str]]:
     files = {}
     for directory in _repo_dirs(project, workspace):
-        if directory.name == ".git":
-            files[directory / "config"] = ("git", "config")
-            worktrees = directory / "worktrees"
-            try:
-                with (
-                    generated_files.directory(worktrees) as parent,
-                    os.scandir(parent) as children,
-                ):
-                    for entry in children:
-                        if entry.is_dir(follow_symlinks=False):
-                            path = f"worktrees/{entry.name}/config.worktree"
-                            files[directory / path] = ("git", path)
-            except FileNotFoundError:
-                pass
+        if _is_git_dir(directory):
+            files.update(
+                _git_files(
+                    directory, "" if directory.name == ".git" else "repo/store/git/"
+                )
+            )
         elif directory.name == ".jj":
             files[directory / "workspace-config-id"] = ("jj", "workspace-config-id")
         else:
@@ -191,11 +234,22 @@ def _changes(
             }
             current = None
         if current is not None and record["tree"] == "git":
-            keys = config_watch.executable_keys(config_watch.git_config(current))
+            keys = _changed_exec_keys(data, current)
             if keys:
                 change["exec_keys"] = keys
         changes.append(change)
     return changes
+
+
+def _changed_exec_keys(baseline: bytes | None, current: bytes) -> list[str]:
+    """Report exec-capable keys the session added or changed, not pre-existing ones."""
+    config = config_watch.git_config(current)
+    before = config_watch.git_config(baseline) if baseline else {}
+    return [
+        key
+        for key in config_watch.executable_keys(config)
+        if config[key] != before.get(key)
+    ]
 
 
 def _fchflags(fd: int, flags: int) -> None:
@@ -223,17 +277,38 @@ def _flag_file(path: Path):
 
 
 def _set_flags(state_path: Path, state: dict, paths: list[Path]) -> bool:
+    """Lock all paths or none: a partial failure rolls back this call's flags."""
+    added: dict[str, list[int]] = {}
     try:
         for path in paths:
             with _flag_file(path) as (fd, info):
                 if info.st_flags & stat.UF_IMMUTABLE:
                     continue  # Preserve a flag the user set independently.
-                state["flags"][str(path)] = [info.st_dev, info.st_ino]
+                # Record before setting so that recovery can clear it after a crash.
+                added[str(path)] = state["flags"][str(path)] = [
+                    info.st_dev,
+                    info.st_ino,
+                ]
                 _save(state_path, state)
                 _fchflags(fd, info.st_flags | stat.UF_IMMUTABLE)
     except (OSError, AttributeError):
+        _rollback_flags(state_path, state, added)
         return False
     return True
+
+
+def _rollback_flags(state_path: Path, state: dict, added: dict[str, list[int]]) -> None:
+    for name, identity in added.items():
+        try:
+            _clear_flags({name: identity})
+        except (OSError, AttributeError, ValueError):
+            continue  # Keep the record so that recovery retries the clear.
+        state["flags"].pop(name, None)
+    if added:
+        try:
+            _save(state_path, state)
+        except (OSError, ValueError):
+            pass
 
 
 def _clear_flags(flags: dict[str, list[int]]) -> None:
@@ -307,23 +382,50 @@ def _recover(
     return changes
 
 
+def _adopt_entry(project: Path, state_path: Path, entry: Path) -> None:
+    """Baseline config files Git created in this process's new worktree entry.
+
+    Without this, a session starting while another full session runs treats
+    every new ``worktrees/*/config.worktree`` as session-created and
+    quarantines a file Git itself wrote during ``git worktree add``.
+    """
+    state = _read_state(state_path)
+    if not state["sessions"]:
+        return  # Protection.start() takes a normal snapshot.
+    entry = entry.resolve()
+    added = False
+    for path, (tree, label) in _git_files(project / ".git").items():
+        if str(path) not in state["files"] and path.parent.resolve() == entry:
+            state["files"][str(path)] = _snapshot(path, tree, label)
+            added = True
+    if added:
+        _save(state_path, state)
+
+
+def _no_adopt(entry: Path) -> None:
+    raise ValueError("Cannot adopt a worktree entry while removing a workspace")
+
+
 @contextlib.contextmanager
 def branch_operation(
     project: Path,
     *,
     removing_workspace: Path | None = None,
     removing_entry: Path | None = None,
-) -> Generator[None, None, None]:
-    """Serialize host branch operations with repository config recovery."""
+) -> Generator[Callable[[Path], None], None, None]:
+    """Serialize host branch operations with repository config recovery.
+
+    The yielded callable records a worktree entry this operation created.
+    """
     state_path = _state_path(project)
     with host_locks.path_lock(_STATE_LOCK, project):
         config_watch.print_changes(_recover(project, state_path, for_capture=True))
         if removing_workspace is None:
-            yield
+            yield lambda entry: _adopt_entry(project, state_path, entry)
             return
         state = _read_state(state_path)
         if not state["sessions"]:
-            yield
+            yield _no_adopt
             return
         roots = (
             (removing_workspace,)
@@ -337,7 +439,7 @@ def branch_operation(
         }
         try:
             _clear_flags(flags)
-            yield
+            yield _no_adopt
         finally:
             removed = [root for root in roots if not os.path.lexists(root)]
             retired = [
@@ -362,8 +464,17 @@ def branch_operation(
                 )
 
 
-def supports_file_binds(runtime: Runtime) -> bool:
-    return sys.platform.startswith("linux") and runtime.name in {"docker", "podman"}
+def supports_file_binds(runtime: Runtime, platform: str | None = None) -> bool:
+    """Native Linux Docker and Podman can bind single config files read-only."""
+    return (platform or sys.platform).startswith("linux") and runtime.name in {
+        "docker",
+        "podman",
+    }
+
+
+def supports_file_flags(runtime: Runtime, platform: str | None = None) -> bool:
+    """macOS hosts lock config with the user immutable flag, except under Colima."""
+    return (platform or sys.platform) == "darwin" and runtime.name != "colima"
 
 
 class Protection:
@@ -374,7 +485,7 @@ class Protection:
         self.state_path = _state_path(project)
         self.lease = contextlib.ExitStack()
         self.bind_files = supports_file_binds(runtime)
-        self.lock_files = sys.platform == "darwin" and runtime.name != "colima"
+        self.lock_files = supports_file_flags(runtime)
         self.active = False
         self.git_config: bytes | None = None
 
@@ -409,8 +520,7 @@ class Protection:
                         ):
                             baseline.update(data=None, mode=0)
                         state["files"][str(path)] = baseline
-                git_record = state["files"].get(str(self.project / ".git/config"))
-                self.git_config = _data(git_record) if git_record is not None else None
+                self.git_config = self._effective_git_config(state)
                 state["sessions"].append(self.session)
                 _save(self.state_path, state)
                 self.active = True
@@ -432,6 +542,35 @@ class Protection:
             if not self.active:
                 self.lease.close()
             raise
+
+    def _worktree_config(self) -> Path | None:
+        """Locate the config.worktree Git applies to this session's checkout."""
+        common = self.project / ".git"
+        if self.workspace == self.project:
+            return common / "config.worktree"
+        gitfile = self.workspace / ".git"
+        try:
+            entry = gitfile.parent / vcs_pointers.read(gitfile, gitfile=True)
+            expected = common / "worktrees" / entry.name
+            if entry.resolve() != expected.resolve():
+                return None
+        except (OSError, ValueError, RuntimeError):
+            return None
+        return expected / "config.worktree"
+
+    def _effective_git_config(self, state: dict) -> bytes | None:
+        """Return the baseline config Git uses for hooks, including config.worktree."""
+        record = state["files"].get(str(self.project / ".git/config"))
+        config = _data(record) if record is not None else None
+        if config is None:
+            return None
+        enabled = config_watch.git_config(config).get("extensions.worktreeconfig")
+        if not enabled or enabled[-1].lower() not in ("", "true", "yes", "on", "1"):
+            return config
+        path = self._worktree_config()
+        record = state["files"].get(str(path)) if path is not None else None
+        extra = _data(record) if record is not None else None
+        return config if extra is None else config + b"\n" + extra
 
     def finish(self) -> tuple[list[config_watch.Change], bool]:
         if not self.active:
@@ -486,13 +625,25 @@ def mounts(
         path: f"/workspace/{path.relative_to(workspace)}"
         for path in _repo_dirs(workspace, workspace)
     }
-    metadata.update((m.source, m.target) for m in external if m.source.is_dir())
+    for mount in external:
+        if mount.source.is_dir():
+            metadata[mount.source] = mount.target
+            if (
+                mount.source.name == "repo"
+                and mount.source.parent.name == ".jj"
+                and (backend := _internal_backend(mount.source))
+            ):
+                metadata[backend] = f"{mount.target}/store/git"
     anchored = {m.target for m in external}
     result = {}
     for path, target in metadata.items():
         if target not in anchored:
+            if path.name == "git" and _is_git_dir(path):
+                # Anchor .jj/repo/store so the backend cannot be renamed away.
+                store = posixpath.dirname(target)
+                result[store] = MountSpec(path.parent, store)
             result[target] = MountSpec(path, target)
-        if path.name == ".git":
+        if _is_git_dir(path):
             for name in ("hooks", "info"):
                 leaf = path / name
                 if create:
@@ -501,8 +652,7 @@ def mounts(
                 else:
                     generated_files.validate_dir(leaf)
                 result[f"{target}/{name}"] = MountSpec(leaf, f"{target}/{name}", True)
-            files = _files(path.parent, path.parent)
-            for leaf in files:
+            for leaf in _git_files(path):
                 if not leaf.is_relative_to(path) or not _regular_config(leaf):
                     continue
                 relative = leaf.relative_to(path)

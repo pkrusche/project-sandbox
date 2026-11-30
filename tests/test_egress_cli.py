@@ -391,8 +391,9 @@ class CommandTests(TestCase):
         seen = {}
 
         class FakeProcess:
-            def __init__(self, argv, **_kw):
+            def __init__(self, argv, **kw):
                 seen["argv"] = argv
+                seen["cwd"] = kw.get("cwd")
                 self.stdout = io.StringIO(CommandTests.LOG + "\n")
 
             def terminate(self):
@@ -412,6 +413,7 @@ class CommandTests(TestCase):
             rc = egress_cli.main(["log", "--follow", "--denied"], context=context)
         self.assertEqual(rc, 0)
         self.assertIn("--follow", seen["argv"])
+        self.assertEqual(seen["cwd"], egress_cli.host_tools.neutral_dir())
         self.assertTrue(seen["terminated"])
         self.assertEqual(len(self.lines), 2)
 

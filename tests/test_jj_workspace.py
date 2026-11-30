@@ -470,6 +470,16 @@ class JjWorkspaceSetupTests(unittest.TestCase):
         self.assertIn("not registered", msg)
         self.assertTrue(ws_path.is_dir())  # must not be auto-deleted
 
+    def test_setup_broken_symlink_at_workspace_path_raises(self) -> None:
+        ws_path = jj_workspace_mod.path_for(self.repo, "feat/dangling")
+        ws_path.parent.mkdir(parents=True, exist_ok=True)
+        ws_path.symlink_to(ws_path.parent / "missing-target")
+
+        with self.assertRaisesRegex(SystemExit, "not registered"):
+            jj_workspace_mod.setup(self.repo, "feat/dangling")
+        self.assertTrue(ws_path.is_symlink())
+        self.assertFalse((ws_path.parent / "missing-target").exists())
+
     def test_setup_reuses_existing_bookmark_starting_at_bookmark(self) -> None:
         """Retry after teardown leaves the bookmark but no workspace; the reused
         workspace must start at the bookmark's commit, not the default @."""

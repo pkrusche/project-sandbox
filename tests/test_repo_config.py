@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -227,7 +228,9 @@ def test_watched_paths_and_all_change_kinds(project, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(config_watch, "MAX_ENTRIES", 1)
     capped = config_watch.manifest(project, paths)
-    assert config_watch.difference(capped, capped) == [
+    assert config_watch.difference(capped, config_watch.manifest(project, paths)) == []
+    hook.write_text("changed again")
+    assert config_watch.difference(capped, config_watch.manifest(project, paths)) == [
         {"tree": "workspace", "path": ".husky", "kind": "changed (not enumerated)"}
     ]
 
@@ -256,6 +259,92 @@ def test_watched_config_detects_symlinked_ancestor(project, tmp_path, had_config
     ]
     (outside / watched.name).write_text("external edit")
     assert config_watch.manifest(project, (relative,)) == after
+
+
+def _kinds(before, after):
+    return {c["path"]: c["kind"] for c in config_watch.difference(before, after)}
+
+
+@pytest.mark.parametrize("grow", [True, False])
+def test_crossing_enumeration_limit_reports_only_the_root(project, monkeypatch, grow):
+    codex = project / ".codex"
+    codex.mkdir()
+    for index in range(3 if grow else 6):
+        (codex / f"file{index}").write_text("x")
+    monkeypatch.setattr(config_watch, "MAX_ENTRIES", 5)
+    before = config_watch.manifest(project, (".codex",))
+    for index in range(3, 6):
+        path = codex / f"file{index}"
+        if grow:
+            path.write_text("x")
+        else:
+            path.unlink()
+    after = config_watch.manifest(project, (".codex",))
+    assert _kinds(before, after) == {".codex": "changed (not enumerated)"}
+
+
+def test_summary_limit_is_reported_as_unverified(project, monkeypatch):
+    codex = project / ".codex"
+    codex.mkdir()
+    for index in range(4):
+        (codex / f"file{index}").write_text("x")
+    monkeypatch.setattr(config_watch, "MAX_ENTRIES", 1)
+    monkeypatch.setattr(config_watch, "MAX_SUMMARY_ENTRIES", 2)
+    capped = config_watch.manifest(project, (".codex",))
+    assert capped == {".codex": ("not enumerated", 0, "")}
+    assert _kinds(capped, capped) == {".codex": "changed (not enumerated)"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read mode 000 entries")
+def test_unreadable_watched_entry_collapses_children(project):
+    codex = project / ".codex"
+    (codex / "nested").mkdir(parents=True)
+    (codex / "nested/config.toml").write_text("x")
+    before = config_watch.manifest(project, (".codex",))
+    (codex / "nested").chmod(0)
+    try:
+        after = config_watch.manifest(project, (".codex",))
+        assert after == {".codex": ("unreadable", 0, "")}
+        assert _kinds(before, after) == {".codex": "changed (unreadable)"}
+        assert _kinds(after, config_watch.manifest(project, (".codex",))) == {}
+    finally:
+        (codex / "nested").chmod(0o755)
+
+
+@pytest.mark.parametrize("had_config", [True, False])
+def test_file_replacing_watched_ancestor_is_reported(project, had_config):
+    relative = ".claude/settings.json"
+    claude = project / ".claude"
+    if had_config:
+        claude.mkdir()
+        (claude / "settings.json").write_text("{}")
+    before = config_watch.manifest(project, (relative,))
+    if had_config:
+        shutil.rmtree(claude)
+    claude.write_text("not a directory")
+    after = config_watch.manifest(project, (relative,))
+    assert _kinds(before, after) == {
+        relative: "changed type" if had_config else "added"
+    }
+
+
+def test_special_files_are_recorded_without_opening(project):
+    codex = project / ".codex"
+    codex.mkdir()
+    os.mkfifo(codex / "pipe")
+    before = config_watch.manifest(project, (".codex",))
+    assert before[".codex/pipe"][0].startswith("special")
+    (codex / "pipe").unlink()
+    (codex / "pipe").write_text("now a file")
+    after = config_watch.manifest(project, (".codex",))
+    assert _kinds(before, after) == {".codex/pipe": "changed type"}
+
+
+def test_malformed_git_config_has_no_entries():
+    assert config_watch.git_config(b"[core\n\thooksPath = x\n") == {}
+    assert config_watch.watched_paths(Path("/tmp"), b"[broken") == (
+        config_watch.WATCHED_PATHS
+    )
 
 
 def test_watched_hooks_path_accepts_workspace_alias(project, tmp_path):
@@ -627,3 +716,412 @@ def test_prelaunch_failure_retires_discarded_jj_workspace_config(tmp_path, monke
         assert main.finish() == ([], True)
     finally:
         main.finish()
+
+
+@pytest.fixture
+def standalone(project):
+    """Turn the fixture into a non-colocated jj repository with an internal backend."""
+    shutil.rmtree(project / ".git")
+    backend = project / ".jj/repo/store/git"
+    backend.mkdir(parents=True)
+    (project / ".jj/repo/store/git_target").write_text("git")
+    (backend / "config").write_text("[core]\n\tbare = true\n")
+    return project
+
+
+def test_internal_git_backend_of_non_colocated_jj_is_restored(standalone):
+    config = standalone / ".jj/repo/store/git/config"
+    original = config.read_bytes()
+    protection = repo_config.Protection(
+        standalone, standalone, "test", container_cli.CHROOT
+    )
+    protection.start()
+    config.write_text("[core]\n\tbare = true\n\tfsmonitor = /tmp/run\n")
+    changes, safe = protection.finish()
+    assert safe
+    assert config.read_bytes() == original
+    assert [(c["tree"], c["path"], c["kind"], c["exec_keys"]) for c in changes] == [
+        ("git", "repo/store/git/config", "modified", ["core.fsmonitor"])
+    ]
+
+
+@pytest.mark.parametrize("native_bind", [True, False])
+def test_internal_git_backend_mounts_in_place_and_for_branches(
+    standalone, tmp_path, native_bind
+):
+    def model(mount_list):
+        return {m.target: (i, m.readonly) for i, m in enumerate(mount_list)}
+
+    in_place = model(
+        repo_config.mounts(
+            standalone, (), bind_files=native_bind, create=True, user_mounts=[]
+        )
+    )
+    base = "/workspace/.jj/repo/store"
+    assert in_place["/workspace/.jj/repo"][0] < in_place[base][0]
+    assert in_place[base][0] < in_place[f"{base}/git"][0]
+    assert in_place[f"{base}/git"][0] < in_place[f"{base}/git/hooks"][0]
+    assert in_place[f"{base}/git/hooks"][1] and in_place[f"{base}/git/info"][1]
+    assert (f"{base}/git/config" in in_place) is native_bind
+    assert (standalone / ".jj/repo/store/git/hooks").is_dir()
+
+    workspace = tmp_path / "branch"
+    (workspace / ".jj").mkdir(parents=True)
+    store = standalone / ".jj/repo"
+    branch = model(
+        repo_config.mounts(
+            workspace,
+            (container_cli.MountSpec(store, str(store)),),
+            bind_files=native_bind,
+            create=False,
+            user_mounts=[],
+        )
+    )
+    assert str(store) not in branch  # The session already mounts the store.
+    assert branch[f"{store}/store"][0] < branch[f"{store}/store/git"][0]
+    assert branch[f"{store}/store/git/hooks"][1]
+    assert (f"{store}/store/git/config" in branch) is native_bind
+    with pytest.raises(ValueError, match="overlaps protected repository config"):
+        repo_config.mounts(
+            workspace,
+            (container_cli.MountSpec(store, str(store)),),
+            bind_files=native_bind,
+            create=False,
+            user_mounts=[f"type=bind,source={store}/store/git/hooks,target=/hooks"],
+        )
+
+
+def test_symlinked_internal_git_backend_is_refused(standalone, tmp_path):
+    backend = standalone / ".jj/repo/store/git"
+    backend.rename(tmp_path / "moved")
+    backend.symlink_to(tmp_path / "moved")
+    protection = repo_config.Protection(
+        standalone, standalone, "test", container_cli.CHROOT
+    )
+    with pytest.raises(ValueError, match="Symlinked VCS metadata directory"):
+        protection.start()
+
+
+def test_git_branch_mounts_ignore_sibling_jj_directory(project, tmp_path):
+    shutil.rmtree(project / ".jj")
+    (tmp_path / "elsewhere").mkdir()
+    (project / ".jj").symlink_to(tmp_path / "elsewhere")
+    workspace = tmp_path / "branch"
+    workspace.mkdir()
+    (workspace / ".git").write_text("gitdir: unused\n")
+    mount_list = repo_config.mounts(
+        workspace,
+        (container_cli.MountSpec(project / ".git", str(project / ".git")),),
+        bind_files=True,
+        create=False,
+        user_mounts=[],
+    )
+    assert f"{project}/.git/config" in {m.target for m in mount_list}
+
+
+def test_exec_keys_report_only_session_changes(project):
+    config = project / ".git/config"
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    config.write_text(config.read_text() + "\tsshCommand = ssh -i key\n")
+    changes, _ = protection.finish()
+    assert changes[0]["exec_keys"] == ["core.sshcommand"]
+
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    config.write_text(config.read_text() + "[user]\n\tname = Agent\n")
+    changes, _ = protection.finish()
+    assert changes[0]["kind"] == "modified"
+    assert "exec_keys" not in changes[0]
+
+
+def test_worktree_config_contributes_hooks_path(project, tmp_path):
+    config = project / ".git/config"
+    config.write_text("[extensions]\n\tworktreeConfig = true\n")
+    (project / ".git/config.worktree").write_text("[core]\n\thooksPath = .hooks\n")
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    try:
+        assert ".hooks" in config_watch.watched_paths(project, protection.git_config)
+    finally:
+        protection.finish()
+
+    workspace = tmp_path / "branch"
+    workspace.mkdir()
+    entry = project / ".git/worktrees/branch"
+    entry.mkdir(parents=True)
+    (entry / "config.worktree").write_text("[core]\n\thooksPath = .branch-hooks\n")
+    (workspace / ".git").write_text(f"gitdir: {entry}\n")
+    protection = repo_config.Protection(
+        project, workspace, "branch", container_cli.CHROOT
+    )
+    protection.start()
+    try:
+        paths = config_watch.watched_paths(workspace, protection.git_config)
+        assert ".branch-hooks" in paths and ".hooks" not in paths
+    finally:
+        protection.finish()
+
+    config.write_text("[extensions]\n\tworktreeConfig = false\n")
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    try:
+        assert protection.git_config == config.read_bytes()
+    finally:
+        protection.finish()
+
+
+def test_main_worktree_config_is_restored(project):
+    path = project / ".git/config.worktree"
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    path.write_text("[core]\n\tfsmonitor = /tmp/run\n")
+    changes, _ = protection.finish()
+    assert not path.exists()
+    assert changes[0]["path"] == "config.worktree"
+    assert changes[0]["kind"] == "added"
+
+
+@pytest.mark.parametrize("adopt", [True, False])
+def test_git_created_worktree_config_survives_overlapping_session(
+    project, tmp_path, adopt
+):
+    main = repo_config.Protection(project, project, "main", container_cli.CHROOT)
+    main.start()
+    workspace = tmp_path / "branch"
+    entry = project / ".git/worktrees/branch"
+    config = entry / "config.worktree"
+    with repo_config.branch_operation(project) as adopt_entry:
+        # Stand-in for git worktree add writing the entry's config.worktree.
+        entry.mkdir(parents=True)
+        config.write_text("[core]\n\tsparseCheckout = true\n")
+        workspace.mkdir()
+        (workspace / ".git").write_text(f"gitdir: {entry}\n")
+        if adopt:
+            adopt_entry(entry)
+    branch = repo_config.Protection(project, workspace, "branch", container_cli.CHROOT)
+    branch.start()
+    try:
+        # Without adoption, Git's own file looks like a session change.
+        early, safe = branch.finish()
+        assert safe is adopt and bool(early) is not adopt
+        changes, _ = main.finish()
+        assert config.exists() is adopt
+        assert bool(changes) is not adopt
+    finally:
+        branch.finish()
+        main.finish()
+
+
+def test_partial_flag_failure_rolls_back_earlier_flags(project, monkeypatch):
+    first = project / ".git/config"
+    second = project / ".jj/repo/config-id"
+    flags = {}
+    for path in (first, second):
+        info = path.stat()
+        flags[path] = SimpleNamespace(
+            st_flags=0, st_dev=info.st_dev, st_ino=info.st_ino
+        )
+
+    @contextlib.contextmanager
+    def flag_file(path):
+        yield path, flags[path]
+
+    def fchflags(path, value):
+        if path == second and value:
+            raise OSError(1, "Operation not permitted")
+        flags[path].st_flags = value
+
+    real_stat = repo_config.os.stat
+
+    def stat_with_flags(name, **kwargs):
+        info = real_stat(name, **kwargs)
+        for path, flag in flags.items():
+            if name == path.name and (info.st_dev, info.st_ino) == (
+                flag.st_dev,
+                flag.st_ino,
+            ):
+                return SimpleNamespace(
+                    st_flags=flag.st_flags,
+                    **{
+                        attr: getattr(info, attr)
+                        for attr in ("st_dev", "st_ino", "st_mode", "st_nlink")
+                    },
+                )
+        return info
+
+    monkeypatch.setattr(repo_config, "_flag_file", flag_file)
+    monkeypatch.setattr(repo_config, "_fchflags", fchflags)
+    monkeypatch.setattr(repo_config.os, "stat", stat_with_flags)
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.lock_files = True  # As on macOS with Docker or Apple container.
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        protection.start()
+    try:
+        assert not protection.lock_files
+        assert flags[first].st_flags == 0
+        state = repo_config._read_state(repo_config._state_path(project))
+        assert state["flags"] == {}
+        assert "[W] Repository config is restored after the session" in (
+            output.getvalue()
+        )
+    finally:
+        protection.finish()
+
+
+def _session_mounts(project, runtime, *, vcs_access="full", extra_mounts=()):
+    from project_sandbox.git_identity import GitIdentity
+
+    context = project / ".project-sandbox"
+    context.mkdir(exist_ok=True)
+    args = cli.build_parser().parse_args(
+        [
+            "--no-forward-credentials",
+            "--no-build",
+            "--vcs-access",
+            vcs_access,
+            str(project),
+            "debian:bookworm",
+        ]
+    )
+    args.image_tag = "project-sandbox:test"
+    args.extra_mounts = list(extra_mounts)
+    args.prompt_text = None
+    masks = None
+    if vcs_access == "hidden":
+        masks = tempfile.mkdtemp()
+        (Path(masks) / "directory").mkdir()
+        (Path(masks) / "file").touch()
+    protection = (
+        repo_config.Protection(project, project, "session", runtime)
+        if vcs_access == "full"
+        else None
+    )
+    with contextlib.redirect_stdout(io.StringIO()):
+        command = cli._build_session_command(
+            args,
+            project=project,
+            context_dir=context,
+            workspace=project,
+            worktree=None,
+            identity=GitIdentity(None, None),
+            run_agent="bash",
+            claude_cfg=context / "claude/settings.json",
+            credential_dirs={},
+            codex_cfg=context / "codex/config.toml",
+            runtime=runtime,
+            create_prompt_files=True,
+            session_id="session",
+            vcs_mask_dir=Path(masks) if masks else None,
+            config_protection=protection,
+        )[0]
+    if masks:
+        shutil.rmtree(masks)
+    return [
+        container_cli.parse_mount(command[i + 1])
+        for i, arg in enumerate(command)
+        if arg == "--mount"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("runtime", "native"),
+    [
+        (container_cli.DOCKER, True),
+        (container_cli.PODMAN, True),
+        (container_cli.APPLE_CONTAINER, False),
+        (container_cli.colima_runtime("fixture"), False),
+    ],
+    ids=["docker", "podman", "apple", "colima"],
+)
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="native file binds are Linux-only"
+)
+def test_full_session_argv_protects_metadata_after_workspace(project, runtime, native):
+    (project / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    (project / ".git/objects").mkdir()
+    mounts = _session_mounts(project, runtime)
+    targets = [mount.target for mount in mounts]
+    workspace = targets.index("/workspace")
+    protected = {
+        "/workspace/.git": False,
+        "/workspace/.git/hooks": True,
+        "/workspace/.git/info": True,
+        "/workspace/.jj": False,
+        "/workspace/.jj/repo": False,
+    }
+    for target, readonly in protected.items():
+        assert targets.index(target) > workspace
+        assert mounts[targets.index(target)].readonly is readonly
+    assert targets.index("/workspace/.git") < targets.index("/workspace/.git/hooks")
+    assert ("/workspace/.git/config" in targets) is native
+    assert ("/workspace/.jj/repo/config-id" in targets) is native
+
+    for mode in ("read-only", "hidden"):
+        restricted = [
+            m.target for m in _session_mounts(project, runtime, vcs_access=mode)
+        ]
+        assert "/workspace/.git/hooks" not in restricted
+        assert "/workspace/.git/config" not in restricted
+
+
+def test_full_session_argv_rejects_user_mount_overlapping_metadata(project):
+    (project / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    for mount in (
+        f"type=bind,source={project / '.git'},target=/elsewhere",
+        f"type=bind,source={project.parent},target=/workspace/.git/hooks",
+    ):
+        with pytest.raises(SystemExit, match="overlap|conflict|protected"):
+            _session_mounts(project, container_cli.DOCKER, extra_mounts=[mount])
+
+
+@pytest.mark.parametrize("name", [".git", ".jj"])
+def test_symlinked_metadata_directory_is_refused(project, tmp_path, name):
+    moved = tmp_path / f"moved{name}"
+    (project / name).rename(moved)
+    (project / name).symlink_to(moved)
+    with pytest.raises(ValueError, match="Symlinked VCS metadata directory"):
+        repo_config.mounts(project, (), bind_files=True, create=False, user_mounts=[])
+
+
+@pytest.mark.parametrize("kind", ["hardlink", "fifo"])
+def test_unsafe_git_config_is_refused_at_launch(project, tmp_path, kind):
+    config = project / ".git/config"
+    if kind == "hardlink":
+        os.link(config, tmp_path / "alias")
+    else:
+        config.unlink()
+        os.mkfifo(config)
+    with pytest.raises(ValueError, match="regular, single-link|Unsafe"):
+        repo_config.Protection(project, project, "s", container_cli.DOCKER).start()
+    with pytest.raises(ValueError, match="Unsafe repository config bind source"):
+        repo_config.mounts(project, (), bind_files=True, create=False, user_mounts=[])
+
+
+@pytest.mark.parametrize(
+    ("platform", "runtime", "locks", "notice"),
+    [
+        ("linux", container_cli.DOCKER, False, False),
+        ("linux", container_cli.PODMAN, False, False),
+        ("linux", container_cli.CHROOT, False, True),
+        ("darwin", container_cli.colima_runtime("fixture"), False, True),
+        ("darwin", container_cli.DOCKER, True, False),
+        ("darwin", container_cli.APPLE_CONTAINER, True, False),
+    ],
+    ids=["docker", "podman", "chroot", "colima", "macos-docker", "macos-apple"],
+)
+def test_restore_only_notice_matches_runtime(
+    project, monkeypatch, capsys, platform, runtime, locks, notice
+):
+    monkeypatch.setattr(repo_config, "_set_flags", lambda *_args: True)
+    protection = repo_config.Protection(project, project, "s", runtime)
+    protection.bind_files = repo_config.supports_file_binds(runtime, platform)
+    protection.lock_files = repo_config.supports_file_flags(runtime, platform)
+    assert protection.lock_files is locks
+    protection.start()
+    try:
+        output = capsys.readouterr().out
+        assert ("Repository config is restored after the session" in output) is notice
+    finally:
+        protection.finish()
