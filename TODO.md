@@ -206,3 +206,200 @@ host/runtime combinations without LLM calls.
   `ROADMAP.md`, `LICENSE`) in the same section. Use one style consistently
   (absolute GitHub URLs if targeting PyPI rendering, or relative links).
 
+## Follow-up critical review of `main..update-specs`
+
+### Code, logic, and security findings
+
+- [ ] **Protect the internal Git backend of non-colocated jj repositories**
+  (`src/project_sandbox/repo_config.py`):
+  `jj_workspace._backend_source` accepts non-colocated jj repositories
+  (`git_target` pointing to `.jj/repo/store/git`), exposing that bare Git
+  repository read-write inside `.jj/repo` during `full` sessions (in-place and
+  `--branch`). `repo_config._repo_dirs`, `_files`, and `mounts` only inspect
+  `<project>/.git`, `<project>/.jj`, `<project>/.jj/repo`, and
+  `<workspace>/.jj`, leaving `.jj/repo/store/git/{config,hooks,info}` completely
+  unprotected, unlocked, unrestored, and unreported even though host `jj git`
+  commands execute Git against it.
+- [ ] **Fix spurious `removed`/`added` entries when `config_watch` crosses
+  `MAX_ENTRIES` or encounters an unreadable entry**
+  (`src/project_sandbox/config_watch.py`):
+  When a watched directory (e.g. `.codex/`) had enumerated children before the
+  session and hits `MAX_ENTRIES` (or `PermissionError` -> `("unreadable", ...)`)
+  after the session, `difference()` replaces the subtree with a single root
+  entry and falsely reports every previously enumerated child as `removed`
+  alongside `changed (not enumerated)` (and vice versa emits up to 1,999 false
+  `added` entries when shrinking below `MAX_ENTRIES`). In addition, a large
+  untouched directory (`>= MAX_ENTRIES`) reports `changed (not enumerated)` on
+  every session even when nothing changed.
+- [ ] **Do not reject `--vcs-access hidden --branch` on external targets it
+  never mounts** (`src/project_sandbox/cli.py`):
+  `_vcs_layout_for_session` runs `vcs_access.check_target` on external metadata
+  mounts even when `args.vcs_access == "hidden"`, which only masks
+  `/workspace/.git` or `/workspace/.jj` and mounts no external stores. A jj
+  repository named like a container system directory (e.g. `opt`) is therefore
+  refused with `Protected VCS metadata mount target: /opt/.jj/repo` even in
+  `hidden --branch` mode.
+- [ ] **Roll back partial immutable flags and clean up `state["flags"]` when
+  `repo_config._set_flags` fails mid-way** (`src/project_sandbox/repo_config.py`):
+  `_set_flags` persists each file's `[st_dev, st_ino]` to `baseline.json` before
+  calling `_fchflags`. If `_fchflags` raises `OSError` on the second or later
+  file, earlier files remain `UF_IMMUTABLE` and the failed file remains recorded
+  in `state["flags"]`, while `Protection.start()` sets `self.lock_files = False`
+  and prints the restore-only warning claiming files are not locked.
+- [ ] **Wrap pointer-read `OSError`s and clean up edge cases in
+  `vcs_access.inspect`** (`src/project_sandbox/vcs_access.py`):
+  - `pointer()` calls `vcs_pointers.read(path, ...)` outside a `try/except`, so
+    a symlinked or directory `commondir` / `git_target` raises raw
+    `OSError(ELOOP, ..., 'git_target')` or `IsADirectoryError` naming only the
+    basename rather than a `ValueError` naming the full pointer path.
+  - On a non-colocated jj repository (`git_target = "git"`), `inspect()` adds a
+    redundant nested read-only mount `/workspace/.jj/repo/store/git` inside
+    `/workspace/.jj`.
+  - In `check_pointer_source`, an absolute pointer containing a host symlink
+    alias (e.g. `/tmp/repo/.git` on macOS where `/tmp -> /private/tmp`) fails
+    `target != str(source)`.
+- [ ] **Warn when `config_protection.finish()` skips branch capture**
+  (`src/project_sandbox/cli.py`):
+  When an overlapping `full --branch` session finishes while another full
+  session has modified protected repository config, `config_protection.finish()`
+  returns `(changes, False)` and `cli.py` skips `_capture_worktree` silently
+  without printing any warning that automatic capture was skipped and the
+  worktree/workspace was left in place (unlike `_capture_worktree`, which prints
+  `[W] ...`).
+- [ ] **Close remaining `host-command-execution` gaps**
+  (`src/project_sandbox/host_tools.py`, `copilot_auth.py`, `oauth_refresh.py`,
+  `doctor.py`, `egress_cli.py`, `container_cli.py`):
+  - `host_tools.skipped_matches(name)` passes `name` to `shutil.which(name,
+    path=entry)` for every `PATH` entry; for an absolute `name` inside an
+    untrusted root, `shutil.which` ignores `path` and repeats the skip reason
+    once per `PATH` entry.
+  - `copilot_auth._pass_token` catches `FileNotFoundError` and discards
+    `exc.strerror`, printing `"the pass command is not installed"` instead of
+    naming ignored `PATH` entries; `oauth_refresh.refresh_host_token` only logs
+    `host_tools.missing_message(command[0])` when `verbose=True`;
+    `doctor.check_colima` hardcodes `"colima not on PATH; mount visibility not
+    checked"` instead of `host_tools.missing_message("colima")`.
+  - `host_tools.add_caller_project()` does nothing when `cwd` has no `.git`/`.jj`
+    ancestor (leaving `<cwd>/bin` trusted for `doctor`, `colima`, `sessions`,
+    and `project-sandbox-egress`), and when run inside a linked Git worktree or
+    secondary jj workspace it does not add the main repository to
+    `untrusted_roots`.
+  - `egress_cli.cmd_log --follow` (`ctx.popen`) and
+    `container_cli._run_quietable` / `container_cli.run` do not set
+    `cwd=host_tools.neutral_dir()`, and `_run_quietable` / `run` do not use
+    `host_tools.missing_message` on `FileNotFoundError`.
+- [ ] **Check main-repo adoptable `config.toml` from secondary jj workspaces in
+  `doctor`** (`src/project_sandbox/doctor.py`):
+  `doctor.run_checks` resolves linked worktrees and secondary jj workspaces via
+  `_recovery_project(cwd)` for stale config recovery, but `check_jj_repo_config`
+  still inspects only `root / ".jj/repo/config.toml"`, missing an adoptable
+  `config.toml` in the main repository when `doctor` runs inside a secondary jj
+  workspace.
+- [ ] **Resolve remaining minor edge cases in `jj_workspace`, `repo_config`, and
+  `config_watch`**:
+  - `jj_workspace._setup_locked` checks `ws_path.exists()` instead of
+    `os.path.lexists(ws_path)` (unlike `worktree._setup_locked`), letting a
+    broken symlink at `ws_path` slip past the existing-path check.
+  - `repo_config._changes` flags every exec-capable key present in the
+    quarantined `.git/config`, including pre-existing keys (such as the user's
+    own `core.hooksPath`) that the session did not add or modify; also
+    `Protection.start()` reads `core.hooksPath` only from `.git/config` and
+    ignores `config.worktree` when `extensions.worktreeConfig` is enabled.
+  - `repo_config.Protection.start()` forces `data=None, mode=0` for any newly
+    seen `worktrees/*/config.worktree` while another full session is active; if
+    Git itself creates `config.worktree` during a concurrent `worktree add`
+    (e.g. with `extensions.worktreeConfig`), teardown quarantines Git's file.
+  - `repo_config.mounts()` calls `_files(path.parent, path.parent)` when
+    building `.git` mounts, which also validates a sibling `.jj` directory and
+    rejects a symlinked `.jj` even in a Git-only `--branch` session.
+
+### Spec and documentation inconsistencies
+
+- [ ] **Reconcile conflicting OpenSpec specifications**:
+  - `openspec/specs/vcs-session-modes/spec.md` (lines 76–80) still states that
+    `"Other Git hooks, filter drivers, and signing programs remain governed by
+    the repository and host configuration"`, contradicting the already-archived
+    `openspec/specs/host-command-execution/spec.md` (which disables repository
+    hooks and requires `--no-verify` on every host Git commit).
+  - `openspec/specs/host-state-storage/spec.md` (lines 74–78) still requires
+    interactive sessions to receive `"writable shell and Claude project history
+    mounts"`, while `openspec/changes/opt-in-agent-history/` defines only a new
+    `session-history/spec.md` without a delta updating `host-state-storage`.
+  - `openspec/specs/vcs-session-modes/spec.md` (`Full mode` scenario) still
+    describes unmodified read/write metadata access; add a delta before
+    archiving `protect-host-executed-project-config`.
+- [ ] **Fix stale and contradictory documentation statements**:
+  - `docs/vcs-access.md` (lines 97–100) still says a trusted `hooks`
+    configuration can execute workspace-controlled code during automatic
+    finalization, contradicting `docs/security.md` and `host_tools.git` (hooks
+    are disabled and `--no-verify` is passed; only filter/diff drivers and Git
+    signing still run).
+  - `docs/vcs-access.md` (line 21) and `CHANGELOG.md` (`[Unreleased]`) say
+    `"Container runtimes"` / `"Full-access container sessions"` mount
+    `.git/hooks/` and `.git/info/` read-only, omitting that `chroot` applies the
+    same read-only mounts.
+  - Reconcile comma-path support between `docs/security.md` (line 334) /
+    `docs/vcs-access.md` (line 84), which state Docker and Podman accept
+    comma-containing bind paths via quoted CSV fields, and `TODO.md` (line 7),
+    which states Docker and rootless Podman refuse comma paths until a positive
+    roundtrip test exists.
+  - Add the post-upgrade `git config --list --show-origin` review suggestion
+    promised by `openspec/changes/protect-host-executed-project-config/design.md`
+    (Migration Plan) to `docs/security.md` or `docs/usage.md`, or drop it from
+    the design doc.
+
+### Test coverage gaps (to spec and unexpected inputs)
+
+- [ ] **`protect-host-executed-project-config` coverage**:
+  - Add CLI/argv tests verifying full-mode `repo_config.mounts` per runtime
+    (Docker, Podman, Apple `container`, Colima, chroot) including mount order
+    after `/workspace`, and asserting that `read-only` and `hidden` sessions
+    emit none of those mounts (checked off in `tasks.md` 2.1 without CLI argv
+    coverage).
+  - Add unit tests for the restore-only launch notice (`"[W] Repository config
+    is restored after the session..."`) on fallback runtimes (Colima, chroot,
+    and `_fchflags` failure) and its absence on Linux Docker/Podman and working
+    macOS `fchflags`.
+  - Add a CLI test asserting that `Host-executed config changes` is printed
+    after the egress-denial summary, and that `--json-summary` preserves all
+    existing launcher fields (`session_id`, `caller_id`, `capture`,
+    `finalization_status`, `cleanup_errors`) alongside `config_changes`.
+  - Add negative tests for `repo_config.mounts()` rejecting overlapping user
+    `--mount` specs (source or target), symlinked `.git`/`.jj` directories, and
+    non-regular or hard-linked `.git/config` files at launch.
+  - Extend the opt-in container test
+    (`test_container_keeps_existing_hooks_but_blocks_metadata_edits`) to verify
+    the spec scenarios for renaming `.git`/`.jj`/`.jj/repo` away and blocking
+    `git config core.sshCommand` / rename-over on `.git/config`.
+  - Add `config_watch` edge-case tests for crossing `MAX_ENTRIES` between
+    `before` and `after`, unreadable (`chmod 000`) watched entries, a regular
+    file replacing a watched ancestor directory (e.g. `.claude`), special
+    files/FIFOs, and malformed Git config passed to `git_config()`.
+  - Add tests for partial `_set_flags` failure rollback and overlapping
+    `--branch` sessions with pre-existing vs newly created `config.worktree`.
+- [ ] **`derive-vcs-mounts-from-host` coverage**:
+  - Add `vcs_access.inspect()` negative tests for symlinked `commondir` /
+    `git_target`, directory at `git_target`, control characters or NUL/newline
+    bytes in pointer files, hard-linked pointer files, `$HOME` itself, and
+    private state tree targets.
+  - Add tests for a relative jj workspace pointer in a **colocated** repository,
+    a linked Git worktree with a mismatched `gitdir` back-reference, and
+    same-session `full --branch` teardown (`_capture_worktree`) refusing capture
+    when the session altered `.git` or `.jj/repo`.
+- [ ] **`host-command-execution` coverage**:
+  - Add `CallSiteTests` coverage in `tests/test_host_tools.py` for
+    `colima_mounts`, `colima_profile`, `egress_sidecar`, and `session_stop`
+    (verifying absolute `argv[0]`, `neutral_dir()` cwd, and ignoring project
+    look-alikes).
+  - Add tests for `host_tools.jj` when `git` is missing from `PATH`,
+    `host_tools.skipped_matches` with an absolute path under an untrusted root,
+    ignored-`PATH` reporting in `copilot_auth` / `oauth_refresh` /
+    `doctor.check_colima`, and `doctor.check_jj_repo_config` inside a secondary
+    jj workspace or with a symlinked `config.toml`.
+- [ ] **`opt-in-agent-history` coverage**:
+  - Add CLI tests for headless runs **without** `--persist-agent-history`
+    (asserting neither shell nor Claude history is mounted and no interactive
+    temporary-history notice is printed) and for headless `--dry-run` with and
+    without `--persist-agent-history`.
+
+
