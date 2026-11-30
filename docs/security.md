@@ -10,7 +10,7 @@ below remain until their fixes and live verification are complete.
 
 - [Generated files](#generated-files) and [Implicit history and mask mounts](#implicit-history-and-mask-mounts)
 - [Credential Isolation](#credential-isolation), [Private session inputs](#private-session-inputs), and [Host locks](#host-locks)
-- [GitHub Copilot token](#github-copilot-token), [Unsupervised session history](#unsupervised-session-history), and [OAuth Token Lifetime](#oauth-token-lifetime)
+- [GitHub Copilot token](#github-copilot-token), [Session history](#session-history), and [OAuth Token Lifetime](#oauth-token-lifetime)
 - [Generated build inputs](#generated-build-inputs) and [VCS metadata access](#vcs-metadata-access)
 - [Network Firewall](#network-firewall) and [Node.js + npm images (`--node-npm`)](#nodejs--npm-images---node-npm)
 - [Threat Model](#threat-model), [Troubleshooting](#troubleshooting), and [Limitations](#limitations)
@@ -174,11 +174,16 @@ tracking for Copilot.
 - **Built-in MCP servers are disabled** (`--disable-builtin-mcps`), because the
   built-in GitHub MCP server would use the same token to act on GitHub.
 
-## Unsupervised session history
+## Session history
+
+Interactive sessions persist Bash history. Claude transcripts and project
+memory are temporary by default. `--persist-agent-history` mounts the existing
+Claude history read-write and saves new history for later opted-in sessions.
+The flag works in both interactive and headless sessions. Existing saved
+history stays on the host when the flag is omitted.
 
 A run with `--prompt` or `--prompt-text` is unsupervised. These runs retain the
-agent settings needed to execute the task, but omit persistent shell history
-and Claude conversation-history mounts. OpenCode staging keeps its
+agent settings needed to execute the task. OpenCode staging keeps its
 `opencode.json` / `opencode.jsonc` configuration and only the provider credentials
 in `.local/share/opencode/auth.json`; it excludes session databases, logs,
 caches, and all `.local/state/opencode` files. This authentication file location

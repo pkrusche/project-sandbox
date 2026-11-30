@@ -27,10 +27,12 @@ WORKSPACE_CARGO_TARGET = "/workspace/target"
 WORKSPACE_NODE_MODULES_TARGET = "/workspace/node_modules"
 
 
-def ensure_history_paths(project: Path, *, create: bool = True) -> tuple[Path, Path]:
+def ensure_history_paths(
+    project: Path, *, create: bool, shell: bool, claude: bool
+) -> tuple[Path, Path]:
     """Return persistent history roots in private host storage outside the repo."""
     if create:
-        return mount_storage.prepare_history(project)
+        return mount_storage.prepare_history(project, shell=shell, claude=claude)
     return mount_storage.history_paths(project)
 
 

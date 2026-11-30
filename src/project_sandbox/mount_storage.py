@@ -161,13 +161,16 @@ def directory(
         os.close(fd)
 
 
-def prepare_history(project: Path, *, root: Path | None = None) -> tuple[Path, Path]:
+def prepare_history(
+    project: Path, *, root: Path | None = None, shell: bool = True, claude: bool = True
+) -> tuple[Path, Path]:
     root = root if root is not None else storage_root()
     check_exposure(root, [project])
     paths = history_paths(project, root=root)
-    for path in paths:
-        with directory(path, root=root, create=True):
-            pass
+    for path, enabled in zip(paths, (shell, claude), strict=True):
+        if enabled:
+            with directory(path, root=root, create=True):
+                pass
     # Do not inspect, rewrite, or chmod history contents. They are writable by
     # the agent and may contain links; the host only manages their parent roots.
     return paths

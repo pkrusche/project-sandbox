@@ -6,6 +6,10 @@ Notable changes to `project-sandbox` are documented here.
 
 ### Changed
 
+- **BREAKING** Claude transcripts and project memory are now temporary by
+  default. Use `--persist-agent-history` to use and update saved history in
+  interactive or headless sessions. Existing saved history stays on the host.
+
 - `--vcs-access read-only|hidden` with `--branch` skips automatic capture, and keeps the
   workspace for inspection, when the agent left a `.git` or `.jj` below the
   workspace root. Host tools or editors could otherwise open that nested

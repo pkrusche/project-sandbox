@@ -178,12 +178,8 @@ Items still to be considered:
   preserving explicitly user-selected output paths. Migrate legacy files
   safely; there are no live legacy sessions to accommodate. Reap
   abandoned session inputs only after checking whether a surviving container
-  still needs them. Make persisted Claude conversation history an explicit
-  flag-based opt-in in both interactive and headless sessions. Without the
-  flag, do not expose prior persisted Claude history or persist new history.
-  Interactive sessions currently mount persistent history by default; document
-  the change and preserve existing data for users who opt in. Proposed in
-  [opt-in-agent-history](openspec/changes/opt-in-agent-history/proposal.md).
+  still needs them. Claude transcripts and project memory now persist only
+  with `--persist-agent-history`. See [Session history](docs/security.md#session-history).
 - **Firewall and sidecar policy:** Scope default firewall destinations to
   the selected agent and intended port, with ordinary destinations limited to
   public addresses. Retain the documented sidecar wildcard, plain HTTP,

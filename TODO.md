@@ -12,7 +12,7 @@
 | [Harden host command execution](openspec/changes/archive/2026-11-30-harden-host-command-execution/proposal.md) | Complete. Host tool resolution, neutral working directory, Git and jj overrides, and the doctor check are in place. | Unit tests and the Git/jj chroot workflows passed. |
 | [Derive VCS mounts from host-known paths](openspec/changes/derive-vcs-mounts-from-host/proposal.md) | Branch mounts use the main repository and registered worktree layout. In-place read-only sessions check metadata structure, back-references and protected paths. | Git and jj chroot branch workflows passed. Run the pointer-refusal security e2e on Docker and Apple `container`. |
 | [Protect host-executed project config](openspec/changes/protect-host-executed-project-config/proposal.md) | Full-session metadata binds, shared config restoration and quarantine, and watched-path reporting are implemented. | Linux/chroot fixtures cover restoration and reports. Verify live binds on Docker, Podman and Apple `container`, macOS flag recovery, and the Colima immutable-flag spike. Colima uses restoration until verified. |
-| [Opt-in agent history](openspec/changes/opt-in-agent-history/proposal.md) | Not started. Interactive sessions still mount persisted Claude history read-write. | Replaces the v0.5.x `read-only-agent-history` draft with the P2 rule below: no history without `--persist-agent-history`. BREAKING for interactive sessions. |
+| [Opt-in agent history](openspec/changes/opt-in-agent-history/proposal.md) | Claude history is temporary by default. The flag restores the read-write mount for interactive and headless sessions. | Verify isolation and persistence in live Docker and Podman sessions. |
 
 ### Decisions and verification blockers
 
@@ -40,7 +40,7 @@
 
 | Priority / Area | Decision |
 | --- | --- |
-| P2 state and history | Move all default-managed logs, generated build inputs and bookkeeping outside the project into private state storage; preserve explicitly user-selected output paths. There are no live legacy sessions to accommodate. The Claude history-persistence flag is proposed in [opt-in-agent-history](openspec/changes/opt-in-agent-history/proposal.md). These are future changes, not current behavior. |
+| P2 state and history | Move all default-managed logs, generated build inputs and bookkeeping outside the project into private state storage; preserve explicitly user-selected output paths. There are no live legacy sessions to accommodate. Claude history now requires `--persist-agent-history`. |
 | P2 sidecar operations | Detect a changed `egress.toml` before a CLI edit is written; abort without overwriting and ask the user to retry. External editors do not participate in the lock, so detection alone cannot eliminate every race. Revocation that must end existing tunnels can use a sidecar and session restart; immediate tunnel termination is not required. Target private, owner-accessible shared sidecar logs retained until user removal across runtimes; assess expiry or a purge command as a follow-up. |
 
 ## Disposition of earlier security drafts

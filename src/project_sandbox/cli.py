@@ -439,6 +439,11 @@ def build_parser() -> ArgumentParser:
             "--branch run on the same branch can reuse it."
         ),
     )
+    p.add_argument(
+        "--persist-agent-history",
+        action="store_true",
+        help="Mount and update saved Claude transcripts and memory for this project.",
+    )
     p.add_argument("--prompt")
     p.add_argument("--prompt-text")
     p.add_argument(
@@ -4487,17 +4492,40 @@ def _build_session_command(
                 f"PROJECT_SANDBOX_PROMPT_FILE={PROMPT_MOUNT_TARGET}/prompt.txt"
             )
 
-    if not unsupervised:
+    persist_agent_history = getattr(args, "persist_agent_history", False)
+    if not create_prompt_files:
+        print(
+            "Would persist Claude agent history."
+            if persist_agent_history
+            else "Agent history would be temporary."
+        )
+    if not unsupervised or persist_agent_history:
         shell_dir, claude_projects = ensure_history_paths(
-            project, create=create_prompt_files
+            project,
+            create=create_prompt_files,
+            shell=not unsupervised,
+            claude=persist_agent_history,
         )
-        extra_mounts.append(
-            f"type=bind,source={shell_dir},target={HISTORY_SHELL_TARGET}"
-        )
-        extra_mounts.append(
-            f"type=bind,source={claude_projects},target={HISTORY_CLAUDE_PROJECTS_TARGET}"
-        )
-        extra_env.append(f"HISTFILE={HISTORY_HISTFILE}")
+        if not unsupervised:
+            extra_mounts.append(
+                f"type=bind,source={shell_dir},target={HISTORY_SHELL_TARGET}"
+            )
+            extra_env.append(f"HISTFILE={HISTORY_HISTFILE}")
+        if persist_agent_history:
+            extra_mounts.append(
+                f"type=bind,source={claude_projects},target={HISTORY_CLAUDE_PROJECTS_TARGET}"
+            )
+        elif create_prompt_files:
+            saved = (
+                " Saved Claude history stays on the host."
+                if claude_projects.exists()
+                else ""
+            )
+            print(
+                "Agent history is temporary."
+                + saved
+                + " Use --persist-agent-history to keep Claude history across sessions."
+            )
 
     workspace_mask = ensure_workspace_sandbox_mask(
         project,

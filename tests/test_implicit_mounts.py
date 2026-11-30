@@ -39,6 +39,7 @@ class ImplicitMountTests(TestCase):
         runtime=container_cli.DOCKER,
         create=True,
         headless=False,
+        persist_history=False,
         token="session-a",
         extra_mounts=(),
     ):
@@ -46,6 +47,7 @@ class ImplicitMountTests(TestCase):
             [
                 "--no-forward-credentials",
                 "--no-build",
+                *(["--persist-agent-history"] if persist_history else []),
                 str(self.project),
                 "debian:bookworm",
             ]
@@ -95,7 +97,7 @@ class ImplicitMountTests(TestCase):
                             paths.WORKSPACE_SANDBOX_TARGET,
                         )
                     ]
-                    self.assertEqual(len(implicit), 1 if headless else 3)
+                    self.assertEqual(len(implicit), 1 if headless else 2)
                     for mount in implicit:
                         self.assertTrue(mount.source.is_relative_to(self.root))
                         self.assertFalse(mount.source.is_relative_to(self.project))
@@ -112,8 +114,8 @@ class ImplicitMountTests(TestCase):
         history.mkdir()
         original = paths.ensure_history_paths
 
-        def swap(project, *, create):
-            result = original(project, create=create)
+        def swap(project, **kwargs):
+            result = original(project, **kwargs)
             history.rmdir()
             history.symlink_to(self.outside)
             (self.context / "workspace-mask").symlink_to(self.outside)
@@ -145,6 +147,47 @@ class ImplicitMountTests(TestCase):
         self.assertFalse(first.exists())
         self.assertTrue(second.is_dir())
         self.assertEqual((self.outside / "keep").read_text(), "untouched")
+
+    def test_claude_history_is_opt_in_for_interactive_and_headless_sessions(
+        self,
+    ) -> None:
+        shell, claude = mount_storage.history_paths(self.project)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            headless = self.command(
+                headless=True, persist_history=True, token="headless"
+            )
+        self.assertTrue(claude.is_dir())
+        self.assertFalse(shell.exists())
+        self.assertNotIn(paths.HISTORY_SHELL_TARGET, " ".join(headless))
+        claude_mount = (
+            f"type=bind,source={claude},target={paths.HISTORY_CLAUDE_PROJECTS_TARGET}"
+        )
+        self.assertIn(claude_mount, headless)
+        self.assertNotIn("Agent history is temporary", output.getvalue())
+        transcript = claude / "saved.jsonl"
+        transcript.write_bytes(b'{"session":"prior"}\n')
+
+        with contextlib.redirect_stdout(io.StringIO()) as notice:
+            default = self.command(token="default")
+            self.assertNotIn(paths.HISTORY_CLAUDE_PROJECTS_TARGET, " ".join(default))
+        self.assertIn("Saved Claude history stays on the host", notice.getvalue())
+        self.assertIn("--persist-agent-history", notice.getvalue())
+        self.assertEqual(transcript.read_bytes(), b'{"session":"prior"}\n')
+        opted_in = self.command(persist_history=True, token="interactive")
+        self.assertIn(claude_mount, opted_in)
+        self.assertTrue(shell.is_dir())
+
+    def test_history_dry_run_reports_mode_without_creating_storage(self) -> None:
+        for persist, status in (
+            (False, "Agent history would be temporary"),
+            (True, "Would persist Claude agent history"),
+        ):
+            with self.subTest(persist=persist):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.command(create=False, persist_history=persist)
+                self.assertIn(status, output.getvalue())
+                self.assertFalse(self.root.exists())
 
     def test_storage_directories_reject_symlinks_and_unsafe_permissions(self) -> None:
         for component in (

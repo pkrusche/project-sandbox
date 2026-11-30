@@ -261,8 +261,14 @@ project-sandbox --agent codex --prompt-text "Fix the failing test" /path/to/repo
 
 A prompt makes the session unsupervised: no TTY, agents run without permission
 prompts (Claude `--dangerously-skip-permissions`, Codex `approval_policy =
-"never"`, Pi `--approve`), output goes to a log, and no shell or Claude history
-is mounted.
+"never"`, Pi `--approve`), and output goes to a log. Bash history persists
+only in interactive sessions.
+
+Claude transcripts and project memory stay in the session by default.
+Existing saved history stays on the host. Pass `--persist-agent-history`
+in an interactive or headless session to mount that history read-write
+and retain new transcripts and memory for future opted-in sessions.
+`--dry-run` shows the selected history mode.
 
 - A prompt starting with `-` (such as `--help` or a Markdown list) is staged
   with one leading space so the agent CLI doesn't read it as an option. On the

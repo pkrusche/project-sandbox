@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import ROOT, git, init_git, run, wait_for
 
-from project_sandbox import container_cli
+from project_sandbox import container_cli, mount_storage
 
 
 @pytest.mark.parametrize("suite", ["firewall", "vcs-access"])
@@ -445,3 +445,34 @@ pointer.write_text("/invalid-store")'""",
         assert sandbox.finish(proc, ok=False) != 0
         assert f"Unexpected VCS pointer {expected}" in proc.audit_log.read_text()
         workspace_pointer.write_text(str(project / ".jj/repo"))
+
+
+@pytest.mark.shared_image
+def test_claude_history_is_temporary_until_opted_in(sandbox):
+    project = sandbox.project()
+    history = "/home/agent/.claude/projects"
+    seed = "saved history"
+    opt_in = ["--persist-agent-history"]
+    sandbox.session(
+        project,
+        f"mkdir -p {history} && printf '{seed}' > {history}/earlier",
+        build=True,
+        extra=opt_in,
+    )
+    _, stored = mount_storage.history_paths(
+        project, root=sandbox.directory / "state/project-sandbox/mounts"
+    )
+    assert (stored / "earlier").read_bytes() == seed.encode()
+    sandbox.session(
+        project,
+        f"test ! -e {history}/earlier && mkdir -p {history} && printf ephemeral > {history}/temporary",
+    )
+    assert {path.name: path.read_bytes() for path in stored.iterdir()} == {
+        "earlier": seed.encode(),
+    }
+    sandbox.session(
+        project,
+        f'test "$(cat {history}/earlier)" = "{seed}" && printf persistent > {history}/later',
+        extra=opt_in,
+    )
+    assert (stored / "later").read_bytes() == b"persistent"

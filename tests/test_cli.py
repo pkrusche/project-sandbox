@@ -2228,7 +2228,7 @@ class CliTests(TestCase):
                     # The user's own prompt file is never modified.
                     self.assertEqual(prompt_path.read_text(encoding="utf-8"), prompt)
 
-    def test_interactive_session_mounts_history_files(self) -> None:
+    def test_interactive_session_mounts_only_shell_history_by_default(self) -> None:
         import argparse
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2271,10 +2271,8 @@ class CliTests(TestCase):
 
             self.assertFalse(unsupervised)
             self.assertIsNone(log_path)
-            # history dirs must be created (both sources are directories so the
-            # mounts work on apple/container, which rejects file bind mounts)
             self.assertTrue(shell_dir.is_dir())
-            self.assertTrue(claude_projects.is_dir())
+            self.assertFalse(claude_projects.exists())
             # shell history dir mounted at /home/agent/.bash_history.d ...
             self.assertIn(
                 f"type=bind,source={shell_dir.resolve()},target=/home/agent/.bash_history.d",
@@ -2282,8 +2280,7 @@ class CliTests(TestCase):
             )
             # ... with HISTFILE pointing at a file inside it
             self.assertIn("HISTFILE=/home/agent/.bash_history.d/bash_history", cmd)
-            # claude_projects dir must be mounted at /home/agent/.claude/projects
-            self.assertIn(
+            self.assertNotIn(
                 f"type=bind,source={claude_projects.resolve()},target=/home/agent/.claude/projects",
                 cmd,
             )
