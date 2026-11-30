@@ -26,6 +26,7 @@ from . import (
     colima_network,
     colima_profile,
     config_agents,
+    config_watch,
     container_cli,
     copilot_auth,
     dockerfile,
@@ -46,6 +47,7 @@ from . import (
     mount_storage,
     oauth_refresh,
     observability,
+    repo_config,
     session,
     session_inputs,
     session_lifecycle,
@@ -1060,6 +1062,13 @@ def _main_scoped(
     _warn_pi_ollama_no_firewall(args, pi_ollama_enabled)
 
     invocation.check_stop()
+    if run_agent:
+        try:
+            config_watch.print_changes(
+                repo_config.recover(project, for_capture=bool(args.branch))
+            )
+        except (ValueError, OSError) as exc:
+            raise SystemExit(str(exc)) from exc
     wt, workspace = _setup_worktree(args, project) if run_agent else (None, project)
     if wt is not None and wt.lease is not None:
         # Fallback release also covers build failures, skipped capture, and
@@ -1083,6 +1092,9 @@ def _main_scoped(
     vcs_layout = None
     vcs_masks = None
     context_owned = True
+    config_protection = None
+    config_baseline = None
+    watched_paths = config_watch.WATCHED_PATHS
     try:
         if wt is not None:
             invocation.update(workspace_path=str(workspace.resolve()))
@@ -1604,6 +1616,23 @@ def _main_scoped(
                 ),
             )
 
+        try:
+            if args.vcs_access == "full":
+                assert session_id is not None
+                config_protection = repo_config.Protection(
+                    project, workspace, session_id, runtime
+                )
+                config_protection.start()
+            git_config = (
+                config_protection.git_config
+                if config_protection is not None
+                else repo_config.read_git_config(project)
+            )
+            watched_paths = config_watch.watched_paths(workspace, git_config)
+            config_baseline = config_watch.manifest(workspace, watched_paths)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot protect repository config: {exc}") from exc
+
         cmd, log_path, unsupervised, container_stop_argv = _build_session_command(
             args,
             project=project,
@@ -1624,6 +1653,7 @@ def _main_scoped(
             image_reference=image_reference,
             vcs_layout=vcs_layout,
             vcs_mask_dir=vcs_masks,
+            config_protection=config_protection,
             api_key_values=api_key_values,
             ollama_add_hosts=list(
                 dict.fromkeys(p.add_host for p in forwarding_plans if p.add_host)
@@ -1762,8 +1792,18 @@ def _main_scoped(
             invocation.failed(exc)
         raise
     finally:
-        invocation.finalizing()
         cleanup = invocation.cleanup
+        capture_safe = True
+        if config_protection is not None:
+            protected = cleanup("restore repository config", config_protection.finish)
+            if protected is None:
+                capture_safe = False
+            else:
+                changes, capture_safe = protected
+                invocation.config_changes.extend(changes)
+        if not capture_safe:
+            invocation.legacy_change_id = None
+        invocation.finalizing()
         cleanup("remove private session inputs", egress_stack.close)
         if vcs_masks is not None:
             cleanup(
@@ -1778,6 +1818,12 @@ def _main_scoped(
                 egress_state,
                 started_at=egress_started_at,
             )
+        if config_baseline is not None and invocation.started_at is not None:
+            latest = config_watch.manifest(workspace, watched_paths)
+            invocation.config_changes.extend(
+                config_watch.difference(config_baseline, latest)
+            )
+        config_watch.print_changes(invocation.config_changes)
         if invocation.started_at is not None and args.agent_proxy:
             print(
                 f"Gateway usage for this session: uv run agw sessions {session_id} "
@@ -1824,7 +1870,7 @@ def _main_scoped(
         if wt is not None:
             if invocation.started_at is not None:
                 invocation.capture = observability.CaptureResult("failed")
-                if cleanup(
+                if capture_safe and cleanup(
                     "verify workspace metadata",
                     _check_capture_metadata,
                     project,
@@ -1844,7 +1890,9 @@ def _main_scoped(
                         invocation.capture = captured
                         if captured.cleanup_error:
                             invocation.cleanup_failed(captured.cleanup_error)
-            elif isinstance(wt, jj_workspace_mod.JjWorkspace):
+                else:
+                    invocation.legacy_change_id = None
+            elif capture_safe and isinstance(wt, jj_workspace_mod.JjWorkspace):
                 errors = cleanup(
                     "discard unused jj workspace", jj_workspace_mod.remove, project, wt
                 )
@@ -4200,6 +4248,7 @@ def _build_session_command(
     firewall_mount: str | None = None,
     vcs_layout: vcs_access.Layout | None = None,
     vcs_mask_dir: Path | None = None,
+    config_protection: repo_config.Protection | None = None,
     sandbox_firewall: bool | None = None,
 ) -> tuple[list[str], Path | None, bool, list[str] | None]:
     inputs_dir = inputs_dir or context_dir
@@ -4229,6 +4278,7 @@ def _build_session_command(
             "target=/project-sandbox-config/opencode,readonly"
         )
     vcs_mode = getattr(args, "vcs_access", "full")
+    external_metadata: tuple[container_cli.MountSpec, ...] = ()
     if vcs_mode != "full":
         try:
             if vcs_layout is None:
@@ -4266,6 +4316,7 @@ def _build_session_command(
                 preview=not create_prompt_files,
                 restricted=False,
             )
+            external_metadata = layout.mounts
             managed = project / layout.roots[0].name
             for path in (
                 managed,
@@ -4287,6 +4338,24 @@ def _build_session_command(
                 )
                 for mount in layout.mounts
             )
+        except (ValueError, OSError) as exc:
+            raise SystemExit(str(exc)) from exc
+    if vcs_mode == "full" and (
+        config_protection is not None or not create_prompt_files
+    ):
+        try:
+            protected_mounts = repo_config.mounts(
+                workspace,
+                external_metadata,
+                bind_files=(
+                    config_protection.bind_files
+                    if config_protection is not None
+                    else repo_config.supports_file_binds(runtime)
+                ),
+                create=create_prompt_files,
+                user_mounts=list(args.extra_mounts),
+            )
+            extra_mounts.extend(container_cli._mount_arg(m) for m in protected_mounts)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc)) from exc
     extra_env: list[str] = []

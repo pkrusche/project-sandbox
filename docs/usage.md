@@ -17,7 +17,8 @@ project-sandbox doctor               # check runtimes, git and jj
 
 From a source checkout: `uv sync`, then `uv run project-sandbox …`.
 
-`project-sandbox doctor` is read-only (each probe times out after 10 s) and
+Each `project-sandbox doctor` probe times out after 10 s. The command also
+recovers any stale config protection for the repository it is run in. It
 exits `1` only when a check fails; `--json` prints the same report for scripts.
 It checks Python ≥ 3.11; Apple `container` (version, system service and the
 [`host.docker.internal` alias](apple-container-dns.md)); Docker (client and
@@ -237,6 +238,19 @@ subscription (no `--agent-proxy`, no `--fast`).
   `--allow-all --no-auto-update --disable-builtin-mcps`; the folder-trust
   prompt is pre-answered. `--agent copilot` opens GitHub network access in
   firewall mode; with `--egress sidecar` it needs the Copilot profile.
+
+### Repository config changes
+
+Full-access sessions protect Git hooks and repository config. Where the runtime
+supports in-session config locking, Git and jj config updates can fail while
+the session is active. At teardown, replaced configs are quarantined beside
+the original path. See [repository config protection](security.md#repository-config-protection).
+
+In every VCS mode, the launcher reports edits to watched agent and IDE config
+in the session checkout. The optional JSON summary has a `config_changes`
+list. Each entry has a `tree` (`workspace`, `git`, or `jj`), a relative
+`path`, and a `kind`. Restored entries may also have a `quarantine` path
+and `exec_keys` found in the saved Git config.
 
 ## Headless sessions
 

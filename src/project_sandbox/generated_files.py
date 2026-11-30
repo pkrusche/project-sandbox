@@ -83,12 +83,17 @@ def _temporary(parent: int, *, mode: int) -> Generator[tuple[int, str], None, No
             pass
 
 
-def write_bytes(path: Path, data: bytes, *, mode: int = 0o644) -> None:
-    with directory(path.parent) as parent, _temporary(parent, mode=0o600) as (fd, name):
+def write_bytes_at(parent: int, name: str, data: bytes, *, mode: int) -> None:
+    with _temporary(parent, mode=0o600) as (fd, temporary):
         with os.fdopen(os.dup(fd), "wb") as handle:
             handle.write(data)
         os.fchmod(fd, mode)
-        os.replace(name, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+        os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+
+
+def write_bytes(path: Path, data: bytes, *, mode: int = 0o644) -> None:
+    with directory(path.parent) as parent:
+        write_bytes_at(parent, path.name, data, mode=mode)
 
 
 def write_text(

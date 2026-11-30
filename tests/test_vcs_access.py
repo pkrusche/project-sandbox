@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import shutil
 import stat
@@ -430,6 +431,7 @@ class VcsAccessTests(TestCase):
                     *,
                     events=events,
                     mode=mode,
+                    branch=branch,
                     runtime_masks=runtime_masks,
                     active=active,
                     inject_metadata=inject_metadata,
@@ -452,6 +454,8 @@ class VcsAccessTests(TestCase):
                                         )
                                     runtime_masks.append(spec.source.parent)
                     (active / "source.py").write_text("agent edit\n")
+                    if branch and mode == "hidden":
+                        (active / ".mcp.json").write_text("{}")
                     if inject_metadata:
                         (active / inject_metadata).mkdir(parents=True)
                     return 0
@@ -504,11 +508,26 @@ class VcsAccessTests(TestCase):
                             "--no-token-refresh",
                             "--force-build",
                             *(["--branch", "task"] if branch else []),
+                            "--json-summary",
+                            str(self.root / "summary.json"),
                             str(self.project),
                             "python:3.12-slim",
                         ]
                     )
                 self.assertEqual(rc, 0)
+                summary = json.loads((self.root / "summary.json").read_text())
+                self.assertEqual(summary["exit_code"], 0)
+                if branch and mode == "hidden":
+                    self.assertEqual(
+                        summary["config_changes"],
+                        [
+                            {"path": ".mcp.json", "tree": "workspace", "kind": "added"},
+                        ],
+                    )
+                    (active / ".mcp.json").unlink()
+                else:
+                    self.assertEqual(summary["config_changes"], [])
+                    self.assertNotIn("Host-executed config changes", output.getvalue())
                 self.assertEqual(
                     events,
                     ["task", "capture"] if branch and not refused else ["task"],

@@ -1,7 +1,8 @@
 """Host prerequisite checks for ``project-sandbox doctor``.
 
 Every probe is read-only: it inspects PATH, asks each tool for its version or
-status, and never starts services, builds images, or writes files.
+status, and never starts services or builds images. Stale repository config
+protection is recovered when a finished launcher left a baseline behind.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from . import (
     egress_sidecar,
     host_tools,
     local_service_network,
+    repo_config,
 )
 
 OK = "ok"
@@ -752,7 +754,30 @@ def run_checks(colima_profile: str | None = None) -> list[Check]:
     checks.append(auto_runtime_check(checks))
     checks += check_git()
     checks.append(check_jj())
-    if warning := check_jj_repo_config(Path.cwd()):
+    cwd = Path.cwd()
+    project = next(
+        (
+            path
+            for path in (cwd, *cwd.parents)
+            if (path / ".git").is_dir() or (path / ".jj").is_dir()
+        ),
+        cwd,
+    )
+    try:
+        recovered = repo_config.recover(project)
+    except (OSError, ValueError) as exc:
+        checks.append(Check("vcs", "repository config recovery", WARN, str(exc)))
+    else:
+        if recovered:
+            checks.append(
+                Check(
+                    "vcs",
+                    "repository config recovery",
+                    INFO,
+                    f"Restored config after an ended session in {project}",
+                )
+            )
+    if warning := check_jj_repo_config(cwd):
         checks.append(warning)
     checks += check_egress_sidecars(checks)
     # Colima is opt-in: shown when asked for by name or when colima is installed.

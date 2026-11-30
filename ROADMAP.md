@@ -50,9 +50,9 @@ accepted for this release and need future work:
   sandbox-side capture and trusted object import remain a possible way to
   isolate this. [Host command execution](openspec/specs/host-command-execution/spec.md)
 
-  [Derive VCS metadata mounts from host paths](openspec/changes/derive-vcs-mounts-from-host/proposal.md)
-  and [protect host-executed config](openspec/changes/protect-host-executed-project-config/proposal.md)
-  cover metadata mounts and repo-level configuration.
+  Branch mounts now validate pointers against host-known repo paths. Full
+  sessions protect repo config and quarantine changes before host capture.
+  Runtime checks remain in [TODO](TODO.md#openspec-implementation-status).
 
   The v0.5.x `isolated-vcs-access` draft (private throwaway repositories) was
   not ported: `hidden --branch` already keeps the main metadata away from the

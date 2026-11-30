@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import generated_files, observability, session_stop
+from . import config_watch, generated_files, observability, session_stop
 
 
 class Terminated(SystemExit):
@@ -29,6 +29,7 @@ class Invocation:
         self.exit_code: int | None = None
         self.capture = observability.CaptureResult()
         self.cleanup_errors: list[str] = []
+        self.config_changes: list[config_watch.Change] = []
         self.legacy_change_id: Callable[[], str | None] | None = None
         self.summary: str | None = None
         self.stop_requested = False
@@ -210,6 +211,7 @@ class Invocation:
                 else None,
                 ended_at=observability.timestamp(),
                 jj_change_id=change_id,
+                config_changes=self.config_changes,
                 **self.result_fields(),
                 **finalization,
             )

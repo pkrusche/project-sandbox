@@ -284,6 +284,36 @@ The current `full` default and host-side capture workflow remain in place;
 stronger capture isolation is discussed in the
 [VCS roadmap](../ROADMAP.md#vcs-defaults-and-isolated-host-capture).
 
+### Repository config protection
+
+Full-access launches anchor the existing Git and jj metadata directories as
+bind mounts. Git's `hooks/` and `info/` directories are mounted read-only.
+Existing hooks still run for Git commands issued inside the sandbox.
+
+Native Linux Docker and Podman also bind existing repository config files
+read-only. On macOS, Apple `container`, Docker Desktop, and Podman machine use
+the host's user immutable flag. While the flag is set, host tools also need to
+wait to update these files. Colima and chroot use the restoration step, as do
+macOS filesystems that cannot set the flag.
+
+Full sessions share a private baseline of `.git/config`, worktree
+`config.worktree` files, jj `config-id` and `workspace-config-id` pointers,
+and the legacy jj `repo/config.toml`. After the last full session ends, the
+launcher moves modified or newly added files to sibling names with a
+`.project-sandbox-<session-id>` suffix, then restores the original files.
+A symlink at one of those paths is moved as a link. Git config changes report
+exec-capable keys found in the quarantined file. If a launcher dies, the
+next launch or `project-sandbox doctor` in the repository recovers its
+baseline after the last lease ends. To clear a stale flag manually after
+confirming the session has ended, run `chflags nouchg <protected-file>` on
+macOS.
+
+Every session also reports changes to watched agent and IDE paths, including
+Claude settings, MCP config, Codex, Pi, OpenCode, VS Code, JetBrains and
+devcontainer config, plus a project-local `core.hooksPath` directory.
+Watched changes are for review. They stay in the working tree or branch.
+The report runs before branch capture and appears in `--json-summary`.
+
 ## Explicit bind mounts
 
 The launcher rejects binds that expose the private launcher state directory or
