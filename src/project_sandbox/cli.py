@@ -90,6 +90,10 @@ EGRESS_SIDECAR = "sidecar"
 EGRESS_MODES = (EGRESS_FIREWALL, EGRESS_SIDECAR)
 
 
+def _ignore_entry(_entry: Path) -> None:
+    """No-op entry adopter used when no branch operation is active."""
+
+
 def _default_image_tag(project: Path) -> str:
     resolved = project.resolve()
     # An OCI name component is alphanumeric runs joined by single separators
@@ -1071,7 +1075,7 @@ def _main_scoped(
             with (
                 repo_config.branch_operation(project)
                 if args.branch
-                else contextlib.nullcontext()
+                else contextlib.nullcontext(_ignore_entry)
             ) as adopt_entry:
                 wt, workspace = _setup_worktree(args, project)
                 if isinstance(wt, worktree_mod.Worktree) and wt.entry is not None:
