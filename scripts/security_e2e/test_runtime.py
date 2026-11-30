@@ -419,3 +419,29 @@ def test_flavor_build_applies_project_ignore_rules(sandbox):
     excluded.add("podman-only.txt" if podman else "docker-only.txt")
     assert expected <= present, (expected - present, present)
     assert not excluded & present, (excluded & present, present)
+
+
+def test_jj_branch_rejects_changed_metadata_pointers(sandbox):
+    if shutil.which("jj") is None:
+        pytest.skip("requires host jj")
+    project = sandbox.project()
+    run(["jj", "git", "init", "--colocate", project], env=sandbox.env)
+    branch = ["--branch", "checked-layout", "--keep-workspace"]
+    workspace = project.parent / f"{project.name}-workspaces/checked-layout"
+    # Resolve the store while the original workspace pointer is still present.
+    sandbox.session(
+        project,
+        """python3 -c 'from pathlib import Path
+pointer = Path(".jj/repo")
+store = (pointer.parent / pointer.read_text().strip()).resolve()
+(store / "store/git_target").write_text("/invalid-backend")
+pointer.write_text("/invalid-store")'""",
+        build=True,
+        extra=branch,
+    )
+    workspace_pointer = workspace / ".jj/repo"
+    for expected in (workspace_pointer, project / ".jj/repo/store/git_target"):
+        proc = sandbox.start(sandbox.argv(project, "exit 0", extra=branch))
+        assert sandbox.finish(proc, ok=False) != 0
+        assert f"Unexpected VCS pointer {expected}" in proc.audit_log.read_text()
+        workspace_pointer.write_text(str(project / ".jj/repo"))

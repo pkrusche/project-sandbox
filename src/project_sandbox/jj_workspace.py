@@ -3,7 +3,6 @@ from __future__ import annotations
 import functools
 import hashlib
 import os
-import posixpath
 import shlex
 import shutil
 import subprocess
@@ -12,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import host_locks, host_tools
+from . import generated_files, host_locks, host_tools, vcs_pointers
 from .observability import CaptureResult
 from .workspace_lease import WorkspaceLease
 
@@ -48,6 +47,9 @@ def setup(
             ws = _setup_locked(repo, bookmark, start_at, workspace_dir)
             ws.lease = lease
             return ws
+    except (ValueError, OSError) as exc:
+        lease.close()
+        raise SystemExit(str(exc)) from exc
     except BaseException:
         lease.close()
         raise
@@ -61,6 +63,8 @@ def _setup_locked(
 ) -> JjWorkspace:
     ws_path = path_for(repo, bookmark, workspace_dir=workspace_dir)
 
+    # Check a kept workspace and the shared backend before invoking jj.
+    _backend_source(repo)
     bookmark_exists = _bookmark_exists(repo, bookmark)
 
     # --branch-start-at pins the starting point for a NEW bookmark only; reusing
@@ -86,6 +90,7 @@ def _setup_locked(
                     f"    jj workspace forget {shlex.quote(ws_path.name)}\n"
                     f"  Remove the directory and retry."
                 )
+            repo_store_mount(repo, ws_path)
             # Reusing a kept workspace and its bookmark; created nothing.
             return JjWorkspace(path=ws_path, bookmark=bookmark)
         raise SystemExit(
@@ -192,60 +197,64 @@ def change_id(repo: Path, bookmark: str) -> str | None:
     return value.strip() or None
 
 
-def repo_store_mount(repo: Path, ws_path: Path) -> tuple[Path, str]:
-    """Return the shared jj repo store source and its container target path."""
-    source = (repo.resolve() / ".jj" / "repo").resolve()
-    pointer = ws_path / ".jj" / "repo"
-    if pointer.is_file():
-        raw_target = pointer.read_text(encoding="utf-8").strip()
-    else:
-        raw_target = os.path.relpath(source, start=(ws_path.resolve() / ".jj"))
-
-    if raw_target.startswith("/"):
-        target = raw_target
-    else:
-        target = posixpath.normpath(
-            posixpath.join("/workspace", ".jj", raw_target.replace(os.sep, "/"))
+def repo_store_mount(
+    repo: Path, ws_path: Path, *, preview: bool = False
+) -> tuple[Path, str]:
+    """Use only the main repository's own store, even for a kept workspace."""
+    source = repo.resolve() / ".jj" / "repo"
+    workspace = ws_path.parent.resolve() / ws_path.name
+    metadata = workspace / ".jj"
+    absolute = False
+    generated_files.validate_dir(source)
+    if not preview or os.path.lexists(workspace):
+        absolute = vcs_pointers.check(
+            metadata / "repo",
+            source,
+            recovery=(
+                f"Review the workspace and run jj -R {shlex.quote(str(repo))} "
+                f"workspace forget {shlex.quote(workspace.name)}, then move the "
+                "workspace directory aside and retry."
+            ),
         )
-    return source, target
+    return source, vcs_pointers.target(source, metadata, "/workspace/.jj", absolute)
 
 
-def git_backend_mount(repo: Path, ws_path: Path) -> tuple[Path, str] | None:
-    """Return the git backend source and its container target for a jj session.
-
-    A jj repo's git backend lives outside ``.jj/repo`` — the store records its
-    location in ``.jj/repo/store/git_target`` (typically ``../../../.git``).
-    When the agent runs in the *default* workspace the backend is reachable via
-    the ``/workspace`` mount, but an additional workspace's store points back at
-    the *main* repo's git dir, which is not otherwise mounted; without it every
-    in-container ``jj`` command fails to open the repository.
-
-    Returns ``None`` when the store has no git backend or its target cannot be
-    located, so callers can simply skip the extra mount.
-    """
-    store_source = (repo.resolve() / ".jj" / "repo" / "store").resolve()
-    git_target_file = store_source / "git_target"
-    if not git_target_file.is_file():
+def git_backend_mount(
+    repo: Path, ws_path: Path, *, preview: bool = False
+) -> tuple[Path, str] | None:
+    """Mount the main checkout's .git only when it is the proven Git backend."""
+    repo = repo.resolve()
+    store_source, store_target = repo_store_mount(repo, ws_path, preview=preview)
+    backend = _backend_source(repo)
+    if backend is None:
         return None
-    raw = git_target_file.read_text(encoding="utf-8").strip()
-    if not raw:
+    source, absolute = backend
+    return source, vcs_pointers.target(
+        source, store_source / "store", f"{store_target}/store", absolute
+    )
+
+
+def _backend_source(repo: Path) -> tuple[Path, bool] | None:
+    store = repo / ".jj" / "repo" / "store"
+    pointer = store / "git_target"
+    generated_files.validate_dir(store)
+    if not os.path.lexists(pointer):
+        if (repo / ".git").is_dir() and (store / "type").is_file():
+            raise ValueError(
+                f"Missing VCS pointer {pointer}; expected {repo / '.git'}. "
+                "Review or restore the original jj repository metadata."
+            )
         return None
 
-    if posixpath.isabs(raw) or os.path.isabs(raw):
-        source = Path(raw)
-        target = raw
-    else:
-        source = (store_source / raw).resolve()
-        # The git_target is relative to the store dir; mirror that against the
-        # store's container path so the backend lands where jj will look for it.
-        _, store_target = repo_store_mount(repo, ws_path)
-        target = posixpath.normpath(
-            posixpath.join(store_target, "store", raw.replace(os.sep, "/"))
-        )
-
-    if not source.exists():
-        return None
-    return source, target
+    source = repo / ".git"
+    absolute = vcs_pointers.check(
+        pointer,
+        source,
+        recovery="Review or restore the original jj repository metadata.",
+    )
+    with generated_files.directory(source):
+        pass
+    return source, absolute
 
 
 def finalize(

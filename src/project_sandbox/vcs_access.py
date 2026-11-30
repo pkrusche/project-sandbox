@@ -10,7 +10,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import mount_storage
+from . import implicit_mounts, mount_storage, vcs_pointers
 from .container_cli import (
     APPLE_CONTAINER,
     MountSpec,
@@ -21,6 +21,75 @@ from .container_cli import (
 
 MODES = ("full", "read-only", "hidden")
 NAMES = (".git", ".jj")
+_SYSTEM_TARGETS = tuple(
+    map(
+        Path,
+        (
+            "/usr",
+            "/etc",
+            "/bin",
+            "/lib",
+            "/lib64",
+            "/sbin",
+            "/opt",
+            "/run",
+            "/proc",
+            "/sys",
+            "/dev",
+            "/home/agent",
+        ),
+    )
+)
+_CREDENTIAL_PATHS = (
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gcloud",
+    ".docker",
+    ".claude",
+    ".codex",
+    ".pi",
+    ".copilot",
+    ".local/share/opencode",
+    ".password-store",
+)
+
+
+def check_target(target: str) -> None:
+    path = Path(target)
+    if (
+        not path.is_absolute()
+        or path == Path("/")
+        or any(
+            path.is_relative_to(system) or system.is_relative_to(path)
+            for system in _SYSTEM_TARGETS
+        )
+    ):
+        raise ValueError(f"Protected VCS metadata mount target: {target}")
+
+
+def check_pointer_source(
+    workspace: Path, path: Path, source: Path, target: str
+) -> None:
+    check_target(target)
+    if not Path(target).is_relative_to("/workspace") and target != str(source):
+        raise ValueError(f"Invalid VCS metadata mount target {target} from {path}")
+    home = Path.home().resolve()
+    protected = [(home / relative).resolve() for relative in _CREDENTIAL_PATHS]
+    if home.is_relative_to(source) or any(
+        p.is_relative_to(source) or source.is_relative_to(p) for p in protected
+    ):
+        raise ValueError(
+            f"VCS pointer {path} reaches a protected host location: {source}"
+        )
+    try:
+        implicit_mounts.validate_sources(workspace, sources=[source])
+    except ValueError as exc:
+        raise ValueError(f"Unsafe VCS pointer {path}: {exc}") from exc
+
+
+def _git_directory(path: Path) -> bool:
+    return (path / "HEAD").is_file() and (path / "objects").is_dir()
 
 
 def _walk_error(error: OSError) -> None:
@@ -120,25 +189,39 @@ def inspect(workspace: Path) -> Layout:
         mounts[target] = MountSpec(source, target, True)
 
     def pointer(path: Path, guest_parent: str, *, gitfile=False) -> tuple[Path, str]:
-        if path.is_symlink():
-            raise ValueError(f"Symlinked VCS pointer is unsupported: {path}")
-        raw = path.read_text(encoding="utf-8").strip()
-        if gitfile:
-            if not raw.startswith("gitdir: "):
-                raise ValueError(f"Invalid Git worktree pointer: {path}")
-            raw = raw.removeprefix("gitdir: ")
-        if not raw or any(c in raw for c in "\n\r\0"):
-            raise ValueError(f"Invalid VCS pointer: {path}")
-        source = (path.parent / raw).resolve(strict=True)
+        raw = vcs_pointers.read(path, gitfile=gitfile)
+        try:
+            source = (path.parent / raw).resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"Invalid VCS pointer {path}: {exc}") from exc
         target = posixpath.normpath(posixpath.join(guest_parent, raw))
+        check_pointer_source(workspace, path, source, target)
         return source, target
 
-    def git_store(source: Path, target: str) -> None:
-        add(source, target)
+    def git_store(source: Path, target: str, *, origin: Path | None = None) -> None:
         common = source / "commondir"
-        if common.exists():
+        if os.path.lexists(common):
             common_source, common_target = pointer(common, target)
+            backref = source / "gitdir"
+            if (
+                source.parent != common_source / "worktrees"
+                or not _git_directory(common_source)
+                or not (source / "HEAD").is_file()
+            ):
+                raise ValueError(
+                    f"Invalid Git common directory for {common}: {common_source}"
+                )
+            vcs_pointers.check(
+                backref,
+                workspace / ".git",
+                recovery="Review the Git worktree and run git worktree repair from the main checkout.",
+            )
             add(common_source, common_target)
+        elif origin is not None and not _git_directory(source):
+            raise ValueError(
+                f"VCS pointer {origin} does not name a Git directory: {source}"
+            )
+        add(source, target)
 
     for name in NAMES:
         path = workspace / name
@@ -149,7 +232,7 @@ def inspect(workspace: Path) -> Layout:
         if name == ".git":
             if path.is_file():
                 source, target = pointer(path, "/workspace", gitfile=True)
-                git_store(source, target)
+                git_store(source, target, origin=path)
             elif path.is_dir():
                 git_store(path, "/workspace/.git")
             else:
@@ -160,15 +243,41 @@ def inspect(workspace: Path) -> Layout:
             repo = path / "repo"
             repo_target = "/workspace/.jj/repo"
             if repo.is_file():
-                repo, repo_target = pointer(repo, "/workspace/.jj")
+                store, repo_target = pointer(repo, "/workspace/.jj")
+                if not (
+                    (store / "store/type").is_file() or (store / "op_store").is_dir()
+                ):
+                    raise ValueError(
+                        f"VCS pointer {repo} does not name a jj store: {store}"
+                    )
+                repo = store
                 add(repo, repo_target)
             elif repo.is_symlink():
                 raise ValueError(f"Symlinked jj repository is unsupported: {repo}")
             backend = repo / "store" / "git_target"
-            if backend.exists():
+            if os.path.lexists(backend):
                 source, target = pointer(backend, repo_target + "/store")
-                git_store(source, target)
+                git_store(source, target, origin=backend)
 
+    check_metadata(workspace, tuple(mounts.values()))
+    # Do not let a runtime create a missing root metadata mountpoint on the
+    # writable host checkout while mounting an external store at that path.
+    for mount in mounts.values():
+        if mount.target.startswith("/workspace/"):
+            root_name = mount.target.split("/")[2]
+            if workspace / root_name not in roots:
+                raise ValueError(
+                    f"External metadata collides with an absent workspace path: {mount.target}"
+                )
+    return Layout(
+        workspace,
+        tuple(roots),
+        tuple(mounts.values()),
+        frozenset(p for p in roots if p.is_file()),
+    )
+
+
+def check_metadata(workspace: Path, mounts: tuple[MountSpec, ...]) -> None:
     # Nested mountpoints need ancestor protection too. Reject these layouts
     # until we can protect them against renaming/replacing their parent dirs.
     if (nested := nested_metadata(workspace)) is not None:
@@ -179,7 +288,7 @@ def inspect(workspace: Path) -> Layout:
     # metadata trees that could redirect config/index/object writes back into
     # the writable checkout or another mount. Explicit Git/jj pointer files
     # above are handled separately with their own read-only mounts.
-    sources = {m.source for m in mounts.values() if m.source.is_dir()}
+    sources = {m.source for m in mounts if m.source.is_dir()}
     for source in sources:
         if any(parent in sources for parent in source.parents):
             continue
@@ -196,21 +305,6 @@ def inspect(workspace: Path) -> Layout:
                     raise ValueError(
                         f"Restricted VCS access does not support hard-linked metadata: {path}"
                     )
-    # Do not let a runtime create a missing root metadata mountpoint on the
-    # writable host checkout while mounting an external store at that path.
-    for mount in mounts.values():
-        if mount.target.startswith("/workspace/"):
-            root_name = mount.target.split("/")[2]
-            if workspace / root_name not in roots:
-                raise ValueError(
-                    f"External metadata collides with an absent workspace path: {mount.target}"
-                )
-    return Layout(
-        workspace,
-        tuple(roots),
-        tuple(mounts.values()),
-        frozenset(p for p in roots if p.is_file()),
-    )
 
 
 def validate(
@@ -262,6 +356,7 @@ def validate(
                 f"Extra mount overlaps protected VCS target: {mount.target}"
             )
     for mount in layout.mounts:
+        check_target(mount.target)
         text = str(mount.source) + mount.target
         if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
             raise ValueError("Restricted VCS mounts cannot encode control characters")

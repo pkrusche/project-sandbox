@@ -752,7 +752,7 @@ def _main_scoped(
         args.image_tag = _default_image_tag(project)
     if args.image_tag.rsplit("/", 1)[-1].split(":", 1)[0] == "project-sandbox-session":
         raise SystemExit("The project-sandbox-session image repository is reserved")
-    _, planned_workspace = (
+    planned_worktree, planned_workspace = (
         _plan_worktree(args, project) if run_agent else (None, project)
     )
     host_tools.add_untrusted_roots(
@@ -815,6 +815,18 @@ def _main_scoped(
             _plan_worktree(args, project)[1].resolve(strict=False),
             what="worktree path",
         )
+
+    if planned_worktree is not None:
+        try:
+            _vcs_layout_for_session(
+                project,
+                planned_workspace,
+                planned_worktree,
+                preview=True,
+                restricted=args.vcs_access != "full",
+            )
+        except (OSError, ValueError) as exc:
+            raise SystemExit(str(exc)) from exc
 
     log_path = None
     session_id = None
@@ -902,7 +914,9 @@ def _main_scoped(
         )
         try:
             vcs_access.validate(
-                vcs_access.inspect(project),
+                _vcs_layout_for_session(
+                    project, planned_workspace, planned_worktree, preview=True
+                ),
                 args.vcs_access,
                 validation_runtime,
                 args.extra_mounts,
@@ -1081,7 +1095,9 @@ def _main_scoped(
             _validate_generated_dirs(workspace)
         if run_agent and args.vcs_access != "full":
             try:
-                vcs_layout = vcs_access.inspect(workspace)
+                vcs_layout = _vcs_layout_for_session(
+                    project, workspace, wt, preview=False
+                )
                 # Dry runs returned above, so an agent run has a runtime.
                 assert runtime is not None
                 vcs_access.validate(
@@ -1808,8 +1824,13 @@ def _main_scoped(
         if wt is not None:
             if invocation.started_at is not None:
                 invocation.capture = observability.CaptureResult("failed")
-                if vcs_layout is None or cleanup(
-                    "verify workspace metadata", _check_capture_roots, vcs_layout
+                if cleanup(
+                    "verify workspace metadata",
+                    _check_capture_metadata,
+                    project,
+                    workspace,
+                    wt,
+                    vcs_layout,
                 ):
                     captured = cleanup(
                         "capture workspace",
@@ -1829,6 +1850,17 @@ def _main_scoped(
                 )
                 for operation in errors or ():
                     invocation.cleanup_failed(operation)
+
+
+def _check_capture_metadata(project, workspace, worktree, layout) -> bool:
+    try:
+        _vcs_layout_for_session(
+            project, workspace, worktree, preview=False, restricted=False
+        )
+    except (ValueError, OSError) as exc:
+        print(f"[W] {exc}")
+        raise
+    return layout is None or _check_capture_roots(layout)
 
 
 def _check_capture_roots(layout: vcs_access.Layout) -> bool:
@@ -2618,9 +2650,13 @@ def _dry_run(
         if getattr(args, "vcs_access", "full") == "hidden":
             print("Would hide workspace VCS metadata and omit external VCS stores")
         elif isinstance(worktree, jj_workspace_mod.JjWorkspace):
-            source, target = jj_workspace_mod.repo_store_mount(project, workspace)
+            source, target = jj_workspace_mod.repo_store_mount(
+                project, workspace, preview=True
+            )
             print(f"Would mount .jj metadata: {source} -> {target}")
-            git_mount = jj_workspace_mod.git_backend_mount(project, workspace)
+            git_mount = jj_workspace_mod.git_backend_mount(
+                project, workspace, preview=True
+            )
             if git_mount is not None:
                 print(f"Would mount jj git backend: {git_mount[0]} -> {git_mount[1]}")
         else:
@@ -4047,33 +4083,55 @@ def _mount_touches_path(mount_value: str, vcs_dir: Path) -> bool:
 
 
 def _vcs_layout_for_session(
-    project: Path, workspace: Path, worktree, *, preview: bool
+    project: Path, workspace: Path, worktree, *, preview: bool, restricted: bool = True
 ) -> vcs_access.Layout:
-    if not preview or workspace.exists():
+    if worktree is None:
         return vcs_access.inspect(workspace)
-    # A dry-run worktree does not exist yet. Describe its expected metadata
-    # without creating mount sources or invoking either VCS.
-    workspace = workspace.resolve()
+
+    workspace = workspace.parent.resolve() / workspace.name
     if isinstance(worktree, jj_workspace_mod.JjWorkspace):
         root = workspace / ".jj"
-        planned = [container_cli.MountSpec(root, "/workspace/.jj", True)]
-        source, target = jj_workspace_mod.repo_store_mount(project, workspace)
-        planned.append(container_cli.MountSpec(source, target, True))
-        backend = jj_workspace_mod.git_backend_mount(project, workspace)
+        source, target = jj_workspace_mod.repo_store_mount(
+            project, workspace, preview=preview
+        )
+        mounts = [container_cli.MountSpec(source, target, True)]
+        backend = jj_workspace_mod.git_backend_mount(
+            project, workspace, preview=preview
+        )
         if backend is not None:
-            planned.append(container_cli.MountSpec(*backend, True))
-        return vcs_access.Layout(workspace, (root,), tuple(planned))
-    root = workspace / ".git"
-    common = (project / ".git").resolve()
-    return vcs_access.Layout(
-        workspace,
-        (root,),
-        (
-            container_cli.MountSpec(root, "/workspace/.git", True),
-            container_cli.MountSpec(common, str(common), True),
-        ),
-        frozenset((root,)),
-    )
+            mounts.append(container_cli.MountSpec(*backend, True))
+        files = frozenset()
+    else:
+        root = workspace / ".git"
+        common = project / ".git"
+        generated_files.validate_dir(common)
+        entry, entry_target, common_target = worktree_mod.metadata_paths(
+            project, workspace, entry=worktree.entry, preview=preview
+        )
+        mounts = [container_cli.MountSpec(common, common_target, True)]
+        if restricted or str(Path(entry_target).parent.parent) != common_target:
+            mounts.append(container_cli.MountSpec(entry, entry_target, True))
+        files = frozenset((root,))
+
+    for mount in mounts:
+        vcs_access.check_target(mount.target)
+        if Path(mount.target).is_relative_to("/workspace") and not Path(
+            mount.target
+        ).is_relative_to(f"/workspace/{root.name}"):
+            raise ValueError(
+                f"VCS metadata target covers workspace paths: {mount.target}"
+            )
+    if restricted:
+        mounts.insert(0, container_cli.MountSpec(root, f"/workspace/{root.name}", True))
+        if not preview or workspace.exists():
+            if any(
+                os.path.lexists(workspace / name)
+                for name in vcs_access.NAMES
+                if name != root.name
+            ):
+                raise ValueError(f"Unexpected additional VCS metadata in {workspace}")
+            vcs_access.check_metadata(workspace, tuple(mounts))
+    return vcs_access.Layout(workspace, (root,), tuple(mounts), files)
 
 
 def _validate_user_mounts(
@@ -4200,35 +4258,37 @@ def _build_session_command(
                 f"Would use VCS access: {vcs_mode}; host capture after exit for --branch only"
             )
     elif worktree is not None:
-        if isinstance(worktree, jj_workspace_mod.JjWorkspace):
-            vcs_dir = (project / ".jj").resolve()
-            conflict_msg = (
-                f"--mount conflicts with the workspace .jj metadata mount at {vcs_dir}"
+        try:
+            layout = _vcs_layout_for_session(
+                project,
+                workspace,
+                worktree,
+                preview=not create_prompt_files,
+                restricted=False,
             )
-            source, target = jj_workspace_mod.repo_store_mount(project, worktree.path)
-            metadata_mounts = [f"type=bind,source={source},target={target}"]
-            # An additional workspace's store points its git backend at the main
-            # repo's git dir, which is outside the /workspace and .jj/repo mounts.
-            # Mount it too, or every in-container `jj` command fails to open the
-            # repo. (The default workspace gets it via the /workspace mount.)
-            git_mount = jj_workspace_mod.git_backend_mount(project, worktree.path)
-            if git_mount is not None:
-                git_source, git_target = git_mount
-                metadata_mounts.append(
-                    f"type=bind,source={git_source},target={git_target}"
+            managed = project / layout.roots[0].name
+            for path in (
+                managed,
+                *(Path(mount.target) for mount in layout.mounts),
+                *(mount.source for mount in layout.mounts),
+            ):
+                if any(_mount_touches_path(value, path) for value in extra_mounts):
+                    raise ValueError(
+                        f"--mount conflicts with the {managed.name} metadata mount at {path}"
+                    )
+            implicit_mounts.validate_sources(
+                project,
+                workspace=workspace,
+                sources=[mount.source for mount in layout.mounts],
+            )
+            extra_mounts.extend(
+                container_cli._mount_arg(
+                    container_cli.MountSpec(mount.source, mount.target)
                 )
-        else:
-            vcs_dir = (project / ".git").resolve()
-            conflict_msg = (
-                f"--mount conflicts with the worktree .git metadata mount at {vcs_dir}"
+                for mount in layout.mounts
             )
-            metadata_mounts = [f"type=bind,source={vcs_dir},target={vcs_dir}"]
-        if any(_mount_touches_path(m, vcs_dir) for m in extra_mounts):
-            raise SystemExit(conflict_msg)
-        implicit_mounts.validate_sources(
-            project, workspace=workspace, extra_mounts=metadata_mounts
-        )
-        extra_mounts.extend(metadata_mounts)
+        except (ValueError, OSError) as exc:
+            raise SystemExit(str(exc)) from exc
     extra_env: list[str] = []
     if vcs_mode == "read-only":
         extra_env.append("GIT_OPTIONAL_LOCKS=0")

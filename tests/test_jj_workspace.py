@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from project_sandbox import cli
 from project_sandbox import jj_workspace as jj_workspace_mod
 
 JJ = shutil.which("jj")
@@ -138,7 +139,7 @@ class PathForCollisionTests(unittest.TestCase):
         repo = Path("/tmp/root/repo")
         ws = Path("/tmp/root/repo-workspaces/feat")
 
-        source, target = jj_workspace_mod.repo_store_mount(repo, ws)
+        source, target = jj_workspace_mod.repo_store_mount(repo, ws, preview=True)
 
         self.assertEqual(source, (repo / ".jj" / "repo").resolve())
         self.assertEqual(target, "/repo/.jj/repo")
@@ -148,7 +149,7 @@ class PathForCollisionTests(unittest.TestCase):
         repo = Path("/tmp/root/repo")
         ws = Path("/tmp/root/repo-workspaces/feat")
 
-        self.assertIsNone(jj_workspace_mod.git_backend_mount(repo, ws))
+        self.assertIsNone(jj_workspace_mod.git_backend_mount(repo, ws, preview=True))
 
 
 class SetupLockTests(unittest.TestCase):
@@ -351,6 +352,45 @@ class JjWorkspaceSetupTests(unittest.TestCase):
         _, store_target = jj_workspace_mod.repo_store_mount(self.repo, ws.path)
         self.assertEqual(target, "/repo/.git")
         self.assertEqual(store_target, "/repo/.jj/repo")
+
+    @requires_jj_046
+    def test_jj_metadata_pointers_only_accept_the_main_store_and_backend(self) -> None:
+        ws = jj_workspace_mod.setup(self.repo, "checked-pointers")
+        pointer = ws.path / ".jj/repo"
+        store = self.repo / ".jj/repo"
+        self.assertEqual(
+            pointer.read_text().strip(), os.path.relpath(store, pointer.parent)
+        )
+        backend = store / "store/git_target"
+        self.assertEqual(backend.read_text().strip(), "../../../.git")
+        for path, expected in ((pointer, store), (backend, self.repo / ".git")):
+            before = path.read_bytes()
+            try:
+                path.write_text(str(expected))
+                self.assertIsNotNone(
+                    jj_workspace_mod.git_backend_mount(self.repo, ws.path)
+                )
+                path.write_text("/usr/local/bin")
+                with self.assertRaisesRegex(ValueError, f"{path.name}; expected"):
+                    jj_workspace_mod.git_backend_mount(self.repo, ws.path)
+                with self.assertRaisesRegex(SystemExit, f"{path.name}; expected"):
+                    cli.main(
+                        [
+                            "--dry-run",
+                            "--agent",
+                            "bash",
+                            "--branch",
+                            ws.bookmark,
+                            "--vcs-access",
+                            "read-only",
+                            str(self.repo),
+                            "python:3.12-slim",
+                        ]
+                    )
+            finally:
+                path.write_bytes(before)
+        self.assertIsNotNone(ws.lease)
+        ws.lease.close()
 
     def test_setup_default_workspace_dir(self) -> None:
         ws = jj_workspace_mod.setup(self.repo, "feat/hello")

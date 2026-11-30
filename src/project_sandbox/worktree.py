@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import host_locks, host_tools
+from . import generated_files, host_locks, host_tools, vcs_pointers
 from .observability import CaptureResult
 from .workspace_lease import WorkspaceLease
 
@@ -40,6 +40,7 @@ class Worktree:
     # wait_for_metadata_visibility() before a container mounts the metadata.
     metadata_created_at: float | None = None
     lease: WorkspaceLease | None = field(default=None, repr=False, compare=False)
+    entry: Path | None = None
 
 
 def setup(
@@ -57,7 +58,7 @@ def setup(
             wt = _setup_locked(repo, branch, start_at, worktree_dir)
             wt.lease = lease
             return wt
-    except GitIndexLockedError as exc:
+    except (GitIndexLockedError, ValueError) as exc:
         lease.close()
         raise SystemExit(str(exc)) from exc
     except BaseException:
@@ -70,6 +71,8 @@ def _setup_locked(
 ) -> Worktree:
     wt_path = path_for(repo, branch, worktree_dir=worktree_dir)
 
+    generated_files.validate_dir(repo / ".git")
+
     # --branch-start-at pins the starting point for a NEW branch only; reusing an
     # existing branch with an explicit start point is ambiguous, so reject it.
     if start_at is not None and _branch_exists(repo, branch):
@@ -78,14 +81,15 @@ def _setup_locked(
             f"--branch-start-at to reuse it."
         )
 
-    if wt_path.exists():
+    if os.path.lexists(wt_path):
         _git(repo, ["worktree", "prune"])
         existing = _list_worktrees(repo)
         # git reports resolved absolute paths; wt_path may still contain symlinks
         # (e.g. /tmp -> /private/tmp on macOS), so compare both forms.
         if str(wt_path) in existing or str(wt_path.resolve()) in existing:
+            entry, _, _ = metadata_paths(repo, wt_path)
             _check_index_lock(wt_path)
-            return Worktree(path=wt_path, branch=branch)
+            return Worktree(path=wt_path, branch=branch, entry=entry)
         raise SystemExit(
             f"worktree directory already exists but is not registered: {wt_path}\n"
             f"  Remove or rename it, then retry."
@@ -101,11 +105,59 @@ def _setup_locked(
         base_ref = start_at or "HEAD"
         _git(repo, ["worktree", "add", "-b", branch, str(wt_path), base_ref])
 
+    entry, _, _ = metadata_paths(repo, wt_path)
     return Worktree(
         path=wt_path,
+        entry=entry,
         branch=branch,
         metadata_created_at=None if metadata_dir_existed else time.monotonic(),
     )
+
+
+def metadata_paths(
+    repo: Path, workspace: Path, *, entry: Path | None = None, preview: bool = False
+) -> tuple[Path, str, str]:
+    """Derive the expected entry from the workspace name and checked backrefs."""
+    common = repo / ".git"
+    gitfile = workspace / ".git"
+    recovery = vcs_pointers.git_recovery(repo, workspace)
+    if preview and not os.path.lexists(workspace):
+        entry = common / "worktrees" / workspace.name
+        return entry, str(entry), str(common)
+
+    if entry is None:
+        candidates = []
+        try:
+            for candidate in (common / "worktrees").iterdir():
+                # On name collisions Git appends a decimal suffix.
+                if not candidate.name.startswith(workspace.name):
+                    continue
+                suffix = candidate.name[len(workspace.name) :]
+                if suffix and not suffix.isdecimal():
+                    continue
+                backref = candidate / "gitdir"
+                try:
+                    if vcs_pointers.matches(
+                        backref, vcs_pointers.read(backref), gitfile
+                    ):
+                        candidates.append(candidate)
+                except (OSError, ValueError, RuntimeError):
+                    continue
+        except FileNotFoundError:
+            pass
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Unexpected Git worktree layout at {gitfile}; expected one registered "
+                f"entry under {common / 'worktrees'} for {workspace.name}. {recovery}"
+            )
+        entry = candidates[0]
+
+    absolute = vcs_pointers.check(gitfile, entry, recovery=recovery, gitfile=True)
+    vcs_pointers.check(entry / "gitdir", gitfile, recovery=recovery)
+    common_absolute = vcs_pointers.check(entry / "commondir", common, recovery=recovery)
+    target = vcs_pointers.target(entry, workspace, "/workspace", absolute)
+    common_target = vcs_pointers.target(common, entry, target, common_absolute)
+    return entry, target, common_target
 
 
 def wait_for_metadata_visibility(wt: Worktree) -> float:

@@ -275,6 +275,11 @@ edit tracked `.gitattributes` to select a configured driver or edit a
 workspace script named by one. Review those changes before running host
 VCS commands.
 
+Branch launches validate metadata pointers against the main checkout and
+the registered workspace layout. In-place read-only mounts also check VCS
+structure, worktree back-references, and protected host locations. The
+refusal messages identify the pointer to inspect. See [VCS access](vcs-access.md).
+
 The current `full` default and host-side capture workflow remain in place;
 stronger capture isolation is discussed in the
 [VCS roadmap](../ROADMAP.md#vcs-defaults-and-isolated-host-capture).

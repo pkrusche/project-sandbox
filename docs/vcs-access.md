@@ -111,6 +111,20 @@ layout and nested repositories; working-copy and `full` sessions require the
 user's inspection. Newly created nested
 repositories are untrusted and must not be opened automatically.
 
+Branch sessions derive metadata sources and destinations from the main checkout
+and the session workspace. Kept workspaces must still point at their original
+store or Git worktree entry. A refusal names the pointer and expected path.
+For a Git worktree, inspect the pointer and use `git worktree repair <workspace>`
+from the main checkout. For a jj workspace, preserve any unsnapshotted work,
+run `jj workspace forget <workspace-name>` from the main checkout, and move
+the old workspace aside before retrying. Restore a changed jj `git_target`
+from known-good metadata before running jj against the store.
+
+In-place read-only sessions support genuine linked Git worktrees. The worktree
+entry must point back at the checkout and its common directory must own that
+entry. Pointer-derived mounts must expose a Git directory or jj store and
+cannot overlap host credentials, launcher state or container system paths.
+
 Builds and image contents are outside this switch: a Dockerfile or base image
 may already contain copies of repository history elsewhere. Hidden runtime
 mounts do not erase those copies, strip history from build inputs, or prevent

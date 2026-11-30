@@ -3,15 +3,20 @@ import io
 import os
 import shutil
 import stat
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
+
 from project_sandbox import (
     cli,
     container_cli,
+    host_locks,
     jj_workspace,
+    mount_storage,
     paths,
     vcs_access,
     worktree,
@@ -29,6 +34,8 @@ class VcsAccessTests(TestCase):
         self.git = self.project / ".git"
         self.git.mkdir()
         (self.git / "config").write_text("[core]\n")
+        (self.git / "HEAD").write_text("ref: refs/heads/main\n")
+        (self.git / "objects").mkdir()
         (self.project / "source.py").write_text("original\n")
 
     def mask_dir(self):
@@ -39,15 +46,18 @@ class VcsAccessTests(TestCase):
     def git_worktree(self):
         workspace = self.root / "worktree"
         workspace.mkdir()
-        gitdir = self.git / "worktrees" / "task"
+        gitdir = self.git / "worktrees" / workspace.name
         gitdir.mkdir(parents=True)
         (gitdir / "commondir").write_text("../..\n")
+        (gitdir / "gitdir").write_text(f"{workspace / '.git'}\n")
+        (gitdir / "HEAD").write_text("ref: refs/heads/task\n")
         (workspace / ".git").write_text(f"gitdir: {gitdir}\n")
         return workspace, gitdir
 
     def jj_workspace(self):
         repo = self.project / ".jj" / "repo"
         (repo / "store").mkdir(parents=True)
+        (repo / "store/type").write_text("git")
         (repo / "store" / "git_target").write_text("../../../.git\n")
         workspace = self.root / "jj-task"
         (workspace / ".jj").mkdir(parents=True)
@@ -510,3 +520,101 @@ class VcsAccessTests(TestCase):
                     top = active / Path(inject_metadata).parts[0]
                     if top.is_dir():
                         shutil.rmtree(top)
+
+
+def test_in_place_metadata_checks_pointer_structure(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        mount_storage, "storage_root", lambda: tmp_path / "state/mounts"
+    )
+    monkeypatch.setattr(host_locks, "locks_root", lambda: tmp_path / "state/locks")
+    home = tmp_path / "home"
+    credential = home / ".ssh"
+    credential.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    gitfile = workspace / ".git"
+    gitfile.write_text(f"gitdir: {credential}\n")
+    with pytest.raises(ValueError, match=r"\.git.*protected host location"):
+        vcs_access.inspect(workspace)
+
+    gitfile.unlink()
+    (workspace / ".jj").mkdir()
+    ordinary = tmp_path / "ordinary"
+    ordinary.mkdir()
+    (workspace / ".jj/repo").write_text(str(ordinary))
+    with pytest.raises(ValueError, match=r"\.jj/repo.*jj store"):
+        vcs_access.inspect(workspace)
+
+
+def test_valid_system_target_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="/usr/share/store"):
+        vcs_access.check_pointer_source(
+            tmp_path, tmp_path / ".jj/repo", tmp_path, "/usr/share/store"
+        )
+
+
+def test_branch_gitfile_and_commondir_cannot_redirect(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        mount_storage, "storage_root", lambda: tmp_path / "state/mounts"
+    )
+    monkeypatch.setattr(host_locks, "locks_root", lambda: tmp_path / "state/locks")
+    project = tmp_path / "repo"
+    subprocess.run(["git", "init", str(project)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(project),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    wt = worktree.setup(project, "fixture")
+    try:
+        assert wt.entry is not None
+        gitfile = wt.path / ".git"
+        assert gitfile.read_text().strip() == f"gitdir: {wt.entry}"
+        assert (wt.entry / "commondir").read_text().strip() == "../.."
+        assert (wt.entry / "gitdir").read_text().strip() == str(gitfile)
+        assert any(m.source == wt.entry for m in vcs_access.inspect(wt.path).mounts)
+        for flags in ("full", "read-only"):
+            gitfile.write_text(f"gitdir: {project / '.git'}\n")
+            with pytest.raises(SystemExit, match=r"\.git; expected.*worktree repair"):
+                cli.main(
+                    [
+                        "--dry-run",
+                        "--agent",
+                        "bash",
+                        "--branch",
+                        "fixture",
+                        "--vcs-access",
+                        flags,
+                        str(project),
+                        "python:3.12-slim",
+                    ]
+                )
+        gitfile.write_text(f"gitdir: {wt.entry}\n")
+        common = project / ".git"
+        (wt.entry / "commondir").write_text(str(common.parent))
+        with pytest.raises(ValueError, match=r"commondir"):
+            vcs_access.inspect(wt.path)
+        subprocess.run(
+            ["git", "-C", str(project), "worktree", "repair", str(wt.path)],
+            check=True,
+            capture_output=True,
+        )
+        # Git repairs moved worktree links. Restore the deliberately changed common file.
+        (wt.entry / "commondir").write_text("../..\n")
+        assert vcs_access.inspect(wt.path).files == {gitfile}
+    finally:
+        assert wt.lease is not None
+        wt.lease.close()
