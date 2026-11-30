@@ -9,7 +9,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import generated_files
+from . import generated_files, host_tools
 
 _CLAUDE_PERMISSION_MODE = "bypassPermissions"
 
@@ -749,7 +749,7 @@ def _credential_state(existing: dict[str, object]) -> dict[str, object]:
 
 
 def _stage_macos_keychain_credentials(out_dir: Path) -> bool:
-    if sys.platform != "darwin" or shutil.which("security") is None:
+    if sys.platform != "darwin" or host_tools.resolve("security") is None:
         return False
     for service in _keychain_service_names():
         commands = (
@@ -769,7 +769,7 @@ def _stage_macos_keychain_credentials(out_dir: Path) -> bool:
         )
         for command in commands:
             try:
-                result = subprocess.run(
+                result = host_tools.run(
                     command,
                     check=False,
                     capture_output=True,

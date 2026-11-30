@@ -83,7 +83,7 @@ def _private_host_locks(tmp_path):
 
 @pytest.fixture(autouse=True)
 def _no_live_host_token_refresh(request):
-    if request.node.module.__name__ == "test_oauth_refresh":
+    if request.node.module.__name__ in {"test_oauth_refresh", "test_host_tools"}:
         yield
         return
     with patch.object(oauth_refresh, "refresh_host_token"):

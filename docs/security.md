@@ -260,17 +260,20 @@ Select `read-only` or `hidden` to protect existing metadata from the session;
 see [VCS access](vcs-access.md) for supported layouts. These modes do not provide
 an immutable snapshot against other host processes or concurrent full sessions.
 
-Source files remain writable in restricted modes. An agent can edit tracked
-`.gitattributes` to select an existing configured filter, or edit a workspace
-script referenced by trusted hook/filter configuration. Automatic host-side
-`git add` and `git commit` during branch finalization can still execute that
-code. Restricted metadata therefore does not establish a complete host-execution
-boundary. Without `--branch`, no automatic capture occurs; review these changes
-before running host VCS commands.
+Project-sandbox resolves host executables through absolute `PATH` entries
+outside the project and session roots. Host token refresh, credential lookups
+and global Git identity queries run from a private empty directory. Host Git
+and jj commands name their checkout explicitly.
 
-Branch finalization runs every Git call with `-c core.fsmonitor=false`, so a
-`core.fsmonitor` program set in the repository config does not run on the host.
-Hooks, filter drivers and signing programs are not disabled.
+Automatic Git snapshots disable hooks and the filesystem monitor, and run
+`git commit --no-verify`. Your own Git commands still use your configured
+hooks. Host jj commands disable signing, the filesystem monitor and paging
+and use the resolved host Git executable.
+
+Git capture still uses configured filter drivers and Git signing. An agent can
+edit tracked `.gitattributes` to select a configured driver or edit a
+workspace script named by one. Review those changes before running host
+VCS commands.
 
 The current `full` default and host-side capture workflow remain in place;
 stronger capture isolation is discussed in the

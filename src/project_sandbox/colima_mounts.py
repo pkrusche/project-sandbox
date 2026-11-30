@@ -11,14 +11,13 @@ from __future__ import annotations
 
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import container_cli
+from . import container_cli, host_tools
 from .container_cli import Runtime
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -76,8 +75,8 @@ def missing_in_vm(
     runtime: Runtime,
     sources: Iterable[Path],
     *,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
+    run: Runner = host_tools.run,
+    which: Callable[[str], str | None] = host_tools.resolve,
 ) -> list[Path] | None:
     """Probe paths that the VM cannot see, or ``None`` when it cannot be asked.
 
@@ -131,8 +130,8 @@ class Export:
 def exported_mounts(
     runtime: Runtime,
     *,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
+    run: Runner = host_tools.run,
+    which: Callable[[str], str | None] = host_tools.resolve,
 ) -> list[Export] | None:
     """What the VM exports now (read-only ``findmnt`` over ``colima ssh``).
 
@@ -263,8 +262,8 @@ def check(
     runtime: Runtime,
     sources: Iterable[Path],
     *,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
+    run: Runner = host_tools.run,
+    which: Callable[[str], str | None] = host_tools.resolve,
     warn: Callable[[str], None] | None = None,
 ) -> None:
     """Raise ``SystemExit`` naming every mount source the VM cannot see."""

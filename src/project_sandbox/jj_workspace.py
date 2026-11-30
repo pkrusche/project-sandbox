@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import host_locks
+from . import host_locks, host_tools
 from .observability import CaptureResult
 from .workspace_lease import WorkspaceLease
 
@@ -392,8 +392,9 @@ def remove(repo: Path, ws: JjWorkspace) -> list[str]:
 def _supports_no_colocate() -> bool:
     """Whether the host jj accepts ``workspace add --no-colocate`` (jj >= 0.46)."""
     try:
-        result = subprocess.run(
-            ["jj", "workspace", "add", "--help"],
+        result = host_tools.jj(
+            None,
+            ["workspace", "add", "--help"],
             capture_output=True,
             text=True,
             check=False,
@@ -419,8 +420,9 @@ def _bookmark_exists(repo: Path, bookmark: str) -> bool:
 
 
 def _jj(repo: Path, args: list[str], capture: bool = False) -> str:
-    result = subprocess.run(
-        ["jj", "-R", str(repo)] + args,
+    result = host_tools.jj(
+        repo,
+        args,
         capture_output=capture,
         text=True,
         check=True,

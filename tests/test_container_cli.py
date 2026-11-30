@@ -125,11 +125,11 @@ class ContainerCliTests(TestCase):
         with (
             patch("project_sandbox.container_cli.sys.platform", "linux"),
             patch(
-                "project_sandbox.container_cli.shutil.which",
+                "project_sandbox.container_cli.host_tools.resolve",
                 return_value="/usr/bin/unshare",
             ),
         ):
-            self.assertEqual(select_runtime("chroot"), CHROOT)
+            self.assertEqual(select_runtime("chroot").binary, "/usr/bin/unshare")
         with patch("project_sandbox.container_cli.sys.platform", "darwin"):
             with self.assertRaisesRegex(SystemExit, "Linux only"):
                 select_runtime("chroot", dry_run=True)
@@ -138,7 +138,7 @@ class ContainerCliTests(TestCase):
         with (
             patch("project_sandbox.container_cli.sys.platform", "linux"),
             patch(
-                "project_sandbox.container_cli.shutil.which",
+                "project_sandbox.container_cli.host_tools.resolve",
                 side_effect=lambda binary: (
                     "/usr/bin/unshare" if binary == "unshare" else None
                 ),
@@ -781,14 +781,19 @@ class ContainerCliTests(TestCase):
 
         with (
             patch("project_sandbox.container_cli.sys.platform", "linux"),
-            patch("project_sandbox.container_cli.shutil.which", side_effect=fake_which),
+            patch(
+                "project_sandbox.container_cli.host_tools.resolve",
+                side_effect=fake_which,
+            ),
         ):
             runtime = select_runtime("auto")
 
-        self.assertEqual(runtime, DOCKER)
+        self.assertEqual(runtime.argv("info"), ["/usr/bin/docker", "info"])
 
     def test_select_runtime_dry_run_does_not_require_binary(self) -> None:
-        with patch("project_sandbox.container_cli.shutil.which", return_value=None):
+        with patch(
+            "project_sandbox.container_cli.host_tools.resolve", return_value=None
+        ):
             runtime = select_runtime("podman", dry_run=True)
         self.assertEqual(runtime, PODMAN)
 
@@ -796,7 +801,7 @@ class ContainerCliTests(TestCase):
         with (
             patch("project_sandbox.container_cli.sys.platform", "linux"),
             patch(
-                "project_sandbox.container_cli.shutil.which",
+                "project_sandbox.container_cli.host_tools.resolve",
                 side_effect=lambda b: "/usr/bin/podman" if b == "podman" else None,
             ),
             patch(
@@ -811,7 +816,7 @@ class ContainerCliTests(TestCase):
                 runtime, run = self._select_podman(
                     requested, SimpleNamespace(returncode=0, stdout="true\n")
                 )
-                self.assertEqual(runtime, PODMAN)
+                self.assertEqual(runtime.binary, "/usr/bin/podman")
                 self.assertIn("{{.Host.Security.Rootless}}", run.call_args.args[0])
 
     def test_select_runtime_refuses_rootful_or_unknown_podman(self) -> None:
@@ -827,10 +832,12 @@ class ContainerCliTests(TestCase):
                     self._select_podman(requested, info)
 
     def test_select_runtime_explicit_missing_binary_raises(self) -> None:
-        with patch("project_sandbox.container_cli.shutil.which", return_value=None):
+        with patch(
+            "project_sandbox.container_cli.host_tools.resolve", return_value=None
+        ):
             with self.assertRaises(SystemExit) as raised:
                 select_runtime("docker")
-        self.assertIn("docker CLI not found", str(raised.exception))
+        self.assertIn("docker not found", str(raised.exception))
 
     def test_run_quietable_swallows_output_on_success(self) -> None:
         out, err = io.StringIO(), io.StringIO()

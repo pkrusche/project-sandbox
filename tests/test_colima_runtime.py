@@ -72,11 +72,13 @@ class ColimaSelectionTests(TestCase):
 
     def test_missing_docker_cli_is_reported(self) -> None:
         with (
-            patch("project_sandbox.container_cli.shutil.which", return_value=None),
+            patch(
+                "project_sandbox.container_cli.host_tools.resolve", return_value=None
+            ),
             self.assertRaises(SystemExit) as ctx,
         ):
             select_runtime("colima")
-        self.assertIn("docker CLI not found", str(ctx.exception))
+        self.assertIn("docker not found", str(ctx.exception))
 
     def test_auto_never_selects_colima(self) -> None:
         for platform in ("darwin", "linux"):
@@ -84,7 +86,7 @@ class ColimaSelectionTests(TestCase):
                 with (
                     patch("project_sandbox.container_cli.sys.platform", platform),
                     patch(
-                        "project_sandbox.container_cli.shutil.which",
+                        "project_sandbox.container_cli.host_tools.resolve",
                         side_effect=lambda b: (
                             "/usr/bin/docker" if b == "docker" else None
                         ),
@@ -96,7 +98,7 @@ class ColimaSelectionTests(TestCase):
         with (
             patch("project_sandbox.container_cli.sys.platform", "darwin"),
             patch(
-                "project_sandbox.container_cli.shutil.which",
+                "project_sandbox.container_cli.host_tools.resolve",
                 side_effect=lambda b: (
                     f"/usr/bin/{b}" if b in ("container", "docker") else None
                 ),
@@ -191,7 +193,14 @@ class ContextQualifiedArgvTests(TestCase):
                 stripped = line.strip()
                 if "runtime.binary" not in stripped:
                     continue
-                if "shutil.which" in stripped or "CLI not found" in stripped:
+                if any(
+                    call in stripped
+                    for call in (
+                        "host_tools.resolve",
+                        "host_tools.missing_message",
+                        "CLI not found",
+                    )
+                ):
                     continue
                 if "not found on PATH" in stripped or path.name == "doctor.py":
                     continue  # doctor probes are covered by the doctor task
@@ -322,7 +331,9 @@ class ProfileVerificationTests(TestCase):
             patch("subprocess.run", side_effect=record),
             patch("subprocess.Popen", side_effect=AssertionError("Popen")),
             patch("project_sandbox.container_cli.verify_colima_profile") as verify,
-            patch("project_sandbox.container_cli.shutil.which", return_value=None),
+            patch(
+                "project_sandbox.container_cli.host_tools.resolve", return_value=None
+            ),
         ):
             cli.main(
                 [

@@ -290,10 +290,52 @@ class WorktreeTeardownTests(TestCase):
             worktree_mod._git(self.repo, ["status", "--porcelain"], capture=True)
 
         argv = run.call_args.args[0]
+        self.assertTrue(Path(argv[0]).is_absolute())
         self.assertEqual(
-            argv[:5], ["git", "-c", "core.fsmonitor=false", "-C", str(self.repo)]
+            argv[1:],
+            [
+                "-C",
+                str(self.repo),
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain",
+            ],
         )
-        self.assertEqual(argv[5:], ["status", "--porcelain"])
+        self.assertNotEqual(run.call_args.kwargs["cwd"], self.repo)
+
+    def test_capture_skips_hooks_in_default_and_configured_locations(self) -> None:
+        for directory in (self.repo / ".git/hooks", self.repo / "custom-hooks"):
+            directory.mkdir(exist_ok=True)
+            for name in ("pre-commit", "post-checkout"):
+                hook = directory / name
+                hook.write_text("#!/bin/sh\nexit 1\n")
+                hook.chmod(0o755)
+        for branch, override in (("default-hooks", False), ("custom-hooks", True)):
+            if override:
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(self.repo),
+                        "config",
+                        "core.hooksPath",
+                        str(self.repo / "custom-hooks"),
+                    ],
+                    check=True,
+                )
+            wt = worktree_mod.setup(self.repo, branch)
+            (wt.path / "capture.txt").write_text(branch)
+            result = worktree_mod.finalize(
+                self.repo,
+                wt,
+                keep_workspace=False,
+                session_failed=False,
+                message=branch,
+            )
+            self.assertEqual(result.status, "captured")
 
     def test_finalize_does_not_run_agent_configured_fsmonitor(self) -> None:
         # An agent with writable metadata can point core.fsmonitor at a program;

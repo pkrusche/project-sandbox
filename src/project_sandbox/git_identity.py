@@ -1,5 +1,6 @@
-import subprocess
 from dataclasses import dataclass
+
+from . import host_tools
 
 
 @dataclass(slots=True)
@@ -9,8 +10,14 @@ class GitIdentity:
 
 
 def _get_global(key: str) -> str | None:
-    cmd = ["git", "config", "--global", "--get", key]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        result = host_tools.git(
+            None, ["config", "--global", "--get", key], capture_output=True, text=True
+        )
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
     value = result.stdout.strip()
     return value or None
 

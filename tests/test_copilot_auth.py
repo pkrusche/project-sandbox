@@ -192,7 +192,7 @@ class ResolveTokenTests(TestCase):
 
     def test_default_runner_is_looked_up_at_call_time(self) -> None:
         runner = FakeRunner(pass_result=(0, PAT))
-        with patch.object(copilot_auth.subprocess, "run", side_effect=runner):
+        with patch.object(copilot_auth.host_tools, "run", side_effect=runner):
             self.assertEqual(copilot_auth.resolve_token("github.com"), (PAT, "pass"))
 
     def test_scope_warning_names_entry_and_security_doc(self) -> None:

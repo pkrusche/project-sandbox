@@ -795,14 +795,14 @@ class RendererTests(TestCase):
             with (
                 patch("project_sandbox.config_agents.sys.platform", "darwin"),
                 patch(
-                    "project_sandbox.config_agents.shutil.which",
+                    "project_sandbox.config_agents.host_tools.resolve",
                     return_value="/usr/bin/security",
                 ),
                 patch(
                     "project_sandbox.config_agents._keychain_account",
                     return_value="test-user",
                 ),
-                patch("project_sandbox.config_agents.subprocess.run") as run,
+                patch("project_sandbox.config_agents.host_tools.run") as run,
                 patch.dict(
                     "os.environ",
                     {"CLAUDE_SECURESTORAGE_CONFIG_DIR": "", "CLAUDE_CONFIG_DIR": ""},
@@ -845,7 +845,7 @@ class RendererTests(TestCase):
             with (
                 patch("project_sandbox.config_agents.sys.platform", "darwin"),
                 patch(
-                    "project_sandbox.config_agents.shutil.which",
+                    "project_sandbox.config_agents.host_tools.resolve",
                     return_value="/usr/bin/security",
                 ),
                 patch(
@@ -856,7 +856,7 @@ class RendererTests(TestCase):
                     "project_sandbox.config_agents._keychain_service_names",
                     return_value=("Claude Code-credentials",),
                 ),
-                patch("project_sandbox.config_agents.subprocess.run") as run,
+                patch("project_sandbox.config_agents.host_tools.run") as run,
             ):
                 run.side_effect = (
                     subprocess.CompletedProcess(args=[], returncode=44, stdout=""),
@@ -1039,11 +1039,11 @@ class RendererTests(TestCase):
             with (
                 patch("project_sandbox.config_agents.sys.platform", "darwin"),
                 patch(
-                    "project_sandbox.config_agents.shutil.which",
+                    "project_sandbox.config_agents.host_tools.resolve",
                     return_value="/usr/bin/security",
                 ),
                 patch(
-                    "project_sandbox.config_agents.subprocess.run",
+                    "project_sandbox.config_agents.host_tools.run",
                     side_effect=subprocess.TimeoutExpired(["security"], timeout=2),
                 ),
             ):

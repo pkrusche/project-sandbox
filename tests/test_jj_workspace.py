@@ -890,3 +890,34 @@ class JjWorkspaceDockerEndToEndTests(unittest.TestCase):
             check=True,
         ).stdout
         self.assertEqual(file_out, "hello from container\n")
+
+
+@unittest.skipUnless(JJ, "jj not installed")
+class HostJjConfigTests(unittest.TestCase):
+    def test_branch_lifecycle_ignores_configured_signing_and_git(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            _make_jj_repo(repo)
+            marker = root / "called"
+            tool = root / "configured-tool"
+            tool.write_text(f'#!/bin/sh\nprintf called > "{marker}"\nexit 1\n')
+            tool.chmod(0o755)
+            (repo / ".jj/repo/config.toml").write_text(
+                '[signing]\nbehavior = "own"\nbackend = "ssh"\nkey = "unused"\n'
+                f'[signing.backends.ssh]\nprogram = "{tool}"\n'
+                f'[git]\nexecutable-path = "{tool}"\n'
+            )
+            ws = jj_workspace_mod.setup(repo, "fixture")
+            (ws.path / "note.txt").write_text("snapshot\n")
+            result = jj_workspace_mod.finalize(
+                repo,
+                ws,
+                keep_workspace=False,
+                session_failed=False,
+                message="snapshot",
+            )
+            self.assertEqual(result.status, "captured")
+            self.assertFalse(ws.path.exists())
+            self.assertFalse(marker.exists())

@@ -29,7 +29,8 @@ runs. When `colima` is on `PATH`, or with `--colima-profile NAME` (default
 context, VM size, exported mounts, networks and sidecar, and probes each
 `[egress.services]` entry from inside the running sidecar (see
 [Colima](runtimes.md#colima)). `project-sandbox --version` prints the installed
-version.
+version. Inside a jj checkout, doctor warns when `.jj/repo/config.toml` can
+be adopted by the next jj command because `.jj/repo/config-id` is absent.
 
 ## Quick start
 

@@ -2,16 +2,15 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import config_agents, copilot_auth, mount_options, session
+from . import config_agents, copilot_auth, host_tools, mount_options, session
 from .git_identity import GitIdentity
 from .paths import WORKSPACE_NODE_MODULES_TARGET
 
@@ -29,7 +28,7 @@ _COLIMA_PROFILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 @dataclass(frozen=True)
 class Runtime:
     name: str
-    binary: str
+    binary: str = field(compare=False)
     # False for runtimes (like chroot) that neither build nor run an image;
     # lets callers branch on capability instead of comparing runtime identity.
     is_container: bool = True
@@ -97,7 +96,7 @@ def is_colima_socket(path: Path, profile: str) -> bool:
 def verify_colima_profile(
     runtime: Runtime,
     *,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = host_tools.run,
 ) -> None:
     """Fail unless ``runtime``'s context is a running Colima profile's engine.
 
@@ -150,7 +149,7 @@ def verify_colima_profile(
 def available_cpus(
     runtime: Runtime,
     *,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess] = host_tools.run,
 ) -> int | None:
     """The CPUs a Docker engine can give a container, or None when unknown.
 
@@ -215,19 +214,18 @@ def select_runtime(
 
     if requested == "colima":
         runtime = colima_runtime(colima_profile or COLIMA_DEFAULT_PROFILE)
-        if not dry_run and shutil.which(runtime.binary) is None:
-            raise SystemExit(f"{runtime.binary} CLI not found on PATH")
-        return runtime
+        return runtime if dry_run else _resolve_runtime(runtime)
 
     if requested != "auto":
         runtime = _RUNTIMES[requested]
         if runtime == CHROOT and not sys.platform.startswith("linux"):
             raise SystemExit("The chroot runtime is supported on Linux only")
-        if not dry_run and shutil.which(runtime.binary) is None:
-            raise SystemExit(f"{runtime.binary} CLI not found on PATH")
-        if not dry_run and runtime == PODMAN:
+        if dry_run:
+            return runtime
+        resolved = _resolve_runtime(runtime)
+        if runtime == PODMAN:
             require_rootless_podman()
-        return runtime
+        return resolved
 
     if dry_run:
         return APPLE_CONTAINER if sys.platform == "darwin" else DOCKER
@@ -238,16 +236,26 @@ def select_runtime(
         else (DOCKER, PODMAN)
     )
     for runtime in candidates:
-        if shutil.which(runtime.binary) is not None:
+        if binary := host_tools.resolve(runtime.binary):
             if runtime == PODMAN:
                 require_rootless_podman()
-            return runtime
+            return replace(runtime, binary=binary)
 
     names = ", ".join(runtime.name for runtime in candidates)
+    missing = "; ".join(
+        host_tools.missing_message(runtime.binary) for runtime in candidates
+    )
     raise SystemExit(
         f"No supported container runtime found on PATH for {sys.platform}; "
-        f"install one of: {names}, or pass --runtime explicitly."
+        f"install one of: {names}, or pass --runtime explicitly. {missing}"
     )
+
+
+def _resolve_runtime(runtime: Runtime) -> Runtime:
+    binary = host_tools.resolve(runtime.binary)
+    if binary is None:
+        raise SystemExit(host_tools.missing_message(runtime.binary))
+    return replace(runtime, binary=binary)
 
 
 def podman_rootless() -> bool | None:
@@ -257,7 +265,7 @@ def podman_rootless() -> bool | None:
     machine or connection set to rootful, all report ``false`` here.
     """
     try:
-        proc = subprocess.run(
+        proc = host_tools.run(
             [PODMAN.binary, "info", "--format", "{{.Host.Security.Rootless}}"],
             capture_output=True,
             text=True,

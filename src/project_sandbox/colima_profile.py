@@ -14,14 +14,20 @@ import argparse
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import colima_mounts, container_cli, egress_sidecar, mount_storage, observability
+from . import (
+    colima_mounts,
+    container_cli,
+    egress_sidecar,
+    host_tools,
+    mount_storage,
+    observability,
+)
 from .colima_mounts import Export
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -247,7 +253,7 @@ def write_record(profile: str, roots: Iterable[str | Path]) -> Path:
 # --- Reading the user's Colima ---------------------------------------------
 
 
-def profile_names(run: Runner = subprocess.run) -> list[str]:
+def profile_names(run: Runner = host_tools.run) -> list[str]:
     """Names of every Colima profile in any state (``colima list --json``)."""
     try:
         proc = run(
@@ -279,7 +285,7 @@ def profile_names(run: Runner = subprocess.run) -> list[str]:
     return names
 
 
-def start_help(run: Runner = subprocess.run) -> str:
+def start_help(run: Runner = host_tools.run) -> str:
     try:
         proc = run(
             ["colima", "start", "--help"],
@@ -379,8 +385,8 @@ def _run_attached(run: Runner, argv: Sequence[str], what: str) -> None:
 def init(
     args: argparse.Namespace,
     *,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
+    run: Runner = host_tools.run,
+    which: Callable[[str], str | None] = host_tools.resolve,
     is_tty: Callable[[], bool] = lambda: sys.stdin.isatty(),
     ask: Callable[[str], str] = input,
     state_dirs: Sequence[Path] | None = None,
@@ -421,8 +427,8 @@ def init(
 def add_root(
     args: argparse.Namespace,
     *,
-    run: Runner = subprocess.run,
-    which: Callable[[str], str | None] = shutil.which,
+    run: Runner = host_tools.run,
+    which: Callable[[str], str | None] = host_tools.resolve,
     is_tty: Callable[[], bool] = lambda: sys.stdin.isatty(),
     ask: Callable[[str], str] = input,
 ) -> int:

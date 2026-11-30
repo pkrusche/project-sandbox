@@ -37,7 +37,7 @@ class FakeHost:
     @contextlib.contextmanager
     def active(self, platform: str = "linux"):
         with (
-            patch.object(doctor.shutil, "which", side_effect=self.which),
+            patch.object(doctor.host_tools, "resolve", side_effect=self.which),
             patch.object(doctor, "_run", side_effect=self.run),
             patch.object(doctor.sys, "platform", platform),
         ):
@@ -849,3 +849,15 @@ class ColimaServiceProbeTests(TestCase):
         checks, host = self.checks(set())
         self.assertNotIn("service ollama", checks)
         self.assertFalse([c for c in host.calls if "-z" in c])
+
+
+def test_doctor_reports_jj_legacy_config_until_migrated(tmp_path):
+    store = tmp_path / ".jj" / "repo"
+    store.mkdir(parents=True)
+    config = store / "config.toml"
+    config.touch()
+    warning = doctor.check_jj_repo_config(tmp_path / "src")
+    assert warning is not None
+    assert str(config) in warning.detail
+    (store / "config-id").touch()
+    assert doctor.check_jj_repo_config(tmp_path) is None

@@ -38,35 +38,21 @@ accepted for this release and need future work:
   runs Git with the repository's own configuration. Two paths let the agent
   choose what runs there:
   - With the default `--vcs-access full`, the agent can edit `.git/config`
-    directly, setting `core.fsmonitor`, `core.hooksPath`, `filter.<name>.clean`
-    or signing programs that the host then executes. jj's repository config is
-    exposed the same way.
+    directly, defining filter drivers or signing programs that host Git uses.
   - With read-only or hidden metadata, tracked `.gitattributes` can still route
-    files through filter drivers already defined in trusted config, and hooks
-    already configured on the host can run scripts that live in the workspace.
+    files through filter drivers already defined in trusted config. A filter
+    can run a script that lives in the workspace.
 
-  Per-call `-c` overrides cannot close this. They cannot enumerate arbitrary
-  `filter.<name>.*` keys, and `core.hooksPath=/dev/null` also disables the
-  user's own hooks and signing hooks. As a cheap interim step,
-  `worktree._git()` passes `-c core.fsmonitor=false` on every call
-  (implemented 2026-11-17). Hooks, filters and signing stay open. The real fix
-  could use private VCS stores with sandbox-side
-  capture and trusted object import, alongside the separate-clone work above.
-  Audit hooks, filters, fsmonitor, signing and other executable configuration
-  surfaces, and verify with inert marker hooks/helpers that no agent-controlled
-  code executes on the host during capture.
+  Host invocations now resolve tools through trusted PATH entries. Automatic
+  Git snapshots disable hooks and fsmonitor. Host jj disables signing,
+  fsmonitor and paging and selects the trusted Git executable. Git still
+  honors configured signing and filter drivers. Private VCS stores with
+  sandbox-side capture and trusted object import remain a possible way to
+  isolate this. [Host command execution](openspec/specs/host-command-execution/spec.md)
 
-  Proposed changes ported from v0.5.x:
-  [harden-host-command-execution](openspec/changes/harden-host-command-execution/proposal.md)
-  (host tool resolution, Git and jj overrides on host calls),
-  [derive-vcs-mounts-from-host](openspec/changes/derive-vcs-mounts-from-host/proposal.md)
-  (no mount source or target taken from agent-writable pointer files),
-  [protect-host-executed-project-config](openspec/changes/protect-host-executed-project-config/proposal.md)
-  (read-only hooks and config in full-access sessions, and an end-of-session
-  report on project config that host tools execute). The first skips hooks on
-  project-sandbox's own snapshot commits only, by a recorded user decision
-  (its design, Decision 3), and replaces the fsmonitor-only interim step; the
-  third covers the filters that overrides cannot enumerate.
+  [Derive VCS metadata mounts from host paths](openspec/changes/derive-vcs-mounts-from-host/proposal.md)
+  and [protect host-executed config](openspec/changes/protect-host-executed-project-config/proposal.md)
+  cover metadata mounts and repo-level configuration.
 
   The v0.5.x `isolated-vcs-access` draft (private throwaway repositories) was
   not ported: `hidden --branch` already keeps the main metadata away from the

@@ -10,7 +10,6 @@ import json
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -24,6 +23,7 @@ from . import (
     container_cli,
     egress_policy,
     egress_sidecar,
+    host_tools,
     local_service_network,
 )
 
@@ -61,7 +61,11 @@ class Probe:
 def _run(argv: list[str]) -> Probe | None:
     """Run a read-only probe; None when it cannot be executed or times out."""
     try:
-        proc = subprocess.run(
+        runner = {
+            "git": lambda args, **kwargs: host_tools.git(None, args[1:], **kwargs),
+            "jj": lambda args, **kwargs: host_tools.jj(None, args[1:], **kwargs),
+        }.get(argv[0], host_tools.run)
+        proc = runner(
             argv,
             capture_output=True,
             text=True,
@@ -112,7 +116,7 @@ def check_apple_container() -> list[Check]:
     section = "runtimes"
     if sys.platform != "darwin":
         return [Check(section, runtime.name, INFO, "macOS only")]
-    if shutil.which(runtime.binary) is None:
+    if host_tools.resolve(runtime.binary) is None:
         return [
             Check(
                 section,
@@ -170,7 +174,7 @@ def check_apple_dns() -> Check:
 
 def check_docker() -> Check:
     runtime = container_cli.DOCKER
-    if shutil.which(runtime.binary) is None:
+    if host_tools.resolve(runtime.binary) is None:
         return Check("runtimes", runtime.name, INFO, "docker not found on PATH")
     # Asking for the server version proves the daemon is reachable, not just
     # that a client binary is installed.
@@ -201,7 +205,7 @@ def check_docker() -> Check:
 
 def check_podman() -> Check:
     runtime = container_cli.PODMAN
-    if shutil.which(runtime.binary) is None:
+    if host_tools.resolve(runtime.binary) is None:
         return Check("runtimes", runtime.name, INFO, "podman not found on PATH")
     probe = _run(
         [
@@ -242,7 +246,7 @@ def check_chroot() -> Check:
     runtime = container_cli.CHROOT
     if not sys.platform.startswith("linux"):
         return Check("runtimes", runtime.name, INFO, "Linux only")
-    if shutil.which(runtime.binary) is None:
+    if host_tools.resolve(runtime.binary) is None:
         return Check(
             "runtimes",
             runtime.name,
@@ -265,7 +269,7 @@ def check_chroot() -> Check:
 
 
 def check_git() -> list[Check]:
-    if shutil.which("git") is None:
+    if host_tools.resolve("git") is None:
         return [
             Check(
                 "vcs",
@@ -305,7 +309,7 @@ def _git_global(key: str) -> str | None:
 
 
 def check_jj() -> Check:
-    if shutil.which("jj") is None:
+    if host_tools.resolve("jj") is None:
         return Check(
             "vcs",
             "jj",
@@ -330,6 +334,25 @@ def check_jj() -> Check:
     )
 
 
+def check_jj_repo_config(directory: Path) -> Check | None:
+    for root in (directory, *directory.parents):
+        metadata = root / ".jj"
+        if not metadata.is_dir():
+            continue
+        store = metadata / "repo"
+        config = store / "config.toml"
+        if config.is_file() and not (store / "config-id").exists():
+            return Check(
+                "vcs",
+                "jj repository config",
+                WARN,
+                f"The next jj command will adopt repository config at {config}",
+                "Review the configuration before running jj",
+            )
+        break
+    return None
+
+
 def auto_runtime_check(checks: list[Check]) -> Check:
     """Report what --runtime auto picks and whether that pick is usable.
 
@@ -340,7 +363,7 @@ def auto_runtime_check(checks: list[Check]) -> Check:
     by_name = {check.name: check for check in checks if check.section == "runtimes"}
     candidates = _auto_candidates()
     for runtime in candidates:
-        if shutil.which(runtime.binary) is None:
+        if host_tools.resolve(runtime.binary) is None:
             continue
         picked = by_name.get(runtime.name)
         if picked is not None and picked.status != OK:
@@ -478,7 +501,7 @@ def _colima_exports(runtime: container_cli.Runtime, profile: str) -> list[Check]
     """Whether the profile exports the home directory, and (with a roots record)
     whether its exports are exactly the expected set. Read-only."""
     exports = colima_mounts.exported_mounts(
-        runtime, run=_verify_runner, which=shutil.which
+        runtime, run=_verify_runner, which=host_tools.resolve
     )
     if exports is None:
         return []
@@ -539,7 +562,7 @@ def check_colima(profile: str) -> list[Check]:
     """
     runtime = container_cli.colima_runtime(profile)
     name = f"colima ({profile})"
-    if shutil.which(runtime.binary) is None:
+    if host_tools.resolve(runtime.binary) is None:
         return [Check("colima", name, INFO, "docker not found on PATH")]
     try:
         container_cli.verify_colima_profile(runtime, run=_verify_runner)
@@ -577,7 +600,7 @@ def check_colima(profile: str) -> list[Check]:
             runtime,
             paths,
             run=_verify_runner,
-            which=shutil.which,
+            which=host_tools.resolve,
         )
     except SystemExit as exc:
         checks.append(Check("colima", "mounts", WARN, str(exc).splitlines()[0]))
@@ -593,7 +616,7 @@ def check_colima(profile: str) -> list[Check]:
             )
         elif missing:
             exports = colima_mounts.exported_mounts(
-                runtime, run=_verify_runner, which=shutil.which
+                runtime, run=_verify_runner, which=host_tools.resolve
             )
             flags = (
                 colima_mounts.mount_flags(exports, missing)
@@ -729,9 +752,11 @@ def run_checks(colima_profile: str | None = None) -> list[Check]:
     checks.append(auto_runtime_check(checks))
     checks += check_git()
     checks.append(check_jj())
+    if warning := check_jj_repo_config(Path.cwd()):
+        checks.append(warning)
     checks += check_egress_sidecars(checks)
     # Colima is opt-in: shown when asked for by name or when colima is installed.
-    if colima_profile is not None or shutil.which("colima") is not None:
+    if colima_profile is not None or host_tools.resolve("colima") is not None:
         checks += check_colima(colima_profile or container_cli.COLIMA_DEFAULT_PROFILE)
     return checks
 

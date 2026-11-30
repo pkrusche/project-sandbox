@@ -16,6 +16,7 @@ from . import (
     container_cli,
     generated_files,
     host_locks,
+    host_tools,
     mount_storage,
     observability,
     process_identity,
@@ -38,7 +39,7 @@ def launch_endpoint(runtime: container_cli.Runtime) -> dict | None:
             else None
         )
         if not address:
-            result = subprocess.run(
+            result = host_tools.run(
                 runtime.argv(
                     "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
                 ),

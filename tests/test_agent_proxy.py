@@ -49,7 +49,7 @@ class AgentProxyTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(SystemExit):
                 agent_proxy.validate_url(value)
 
-    @patch("project_sandbox.agent_proxy.subprocess.run")
+    @patch("project_sandbox.agent_proxy.host_tools.run")
     def test_key_resolution_is_pass_first_then_environment_then_raw(
         self, run: Mock
     ) -> None:
@@ -201,7 +201,7 @@ class AgentProxyTests(unittest.TestCase):
                 with (
                     self.subTest(error=type(error).__name__, expected=expected),
                     patch.dict(os.environ, env, clear=True),
-                    patch.object(agent_proxy.subprocess, "run", side_effect=error),
+                    patch.object(agent_proxy.host_tools, "run", side_effect=error),
                 ):
                     if expected is None:
                         with self.assertRaisesRegex(
@@ -215,7 +215,7 @@ class AgentProxyTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {}, clear=True),
             patch.object(
-                agent_proxy.subprocess,
+                agent_proxy.host_tools,
                 "run",
                 return_value=Mock(returncode=1, stdout=""),
             ),

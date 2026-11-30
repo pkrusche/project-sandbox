@@ -60,6 +60,7 @@ from . import (
     colima_network,
     egress_policy,
     egress_relay,
+    host_tools,
     local_service_network,
     mount_storage,
     session_ca,
@@ -165,7 +166,7 @@ class SidecarError(RuntimeError):
 
 
 def default_runner(argv: Sequence[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(
+    return host_tools.run(
         list(argv), capture_output=True, text=True, errors="replace", check=False
     )
 

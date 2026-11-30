@@ -4,7 +4,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import sys
 import threading
@@ -39,6 +38,7 @@ from . import (
     firewall_init,
     flavor_context,
     generated_files,
+    host_tools,
     implicit_mounts,
     internet_proxy,
     local_service_network,
@@ -595,7 +595,7 @@ def _exit_on_termination_signals(
 
 def main(argv: list[str] | None = None) -> int:
     invocation = session_lifecycle.Invocation()
-    with _exit_on_termination_signals(invocation):
+    with host_tools.launch_scope(), _exit_on_termination_signals(invocation):
         return _main(argv, invocation=invocation)
 
 
@@ -658,6 +658,17 @@ def _main_scoped(
     invocation: session_lifecycle.Invocation,
 ) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] in (["sessions"], ["doctor"], ["colima"]):
+        cwd = Path.cwd()
+        root = next(
+            (
+                p
+                for p in (cwd, *cwd.parents)
+                if (p / ".git").exists() or (p / ".jj").exists()
+            ),
+            cwd,
+        )
+        host_tools.add_untrusted_roots(root)
     if raw_argv[:1] == ["sessions"]:
         return _sessions_command(raw_argv[1:])
     if raw_argv[:1] == ["doctor"]:
@@ -744,6 +755,16 @@ def _main_scoped(
     _, planned_workspace = (
         _plan_worktree(args, project) if run_agent else (None, project)
     )
+    host_tools.add_untrusted_roots(
+        project,
+        planned_workspace,
+        project.parent / f"{project.name}-worktrees",
+        project.parent / f"{project.name}-workspaces",
+    )
+    if _worktree_dir(args) is not None:
+        host_tools.add_untrusted_roots(
+            planned_workspace.parent if args.branch else _worktree_dir(args)
+        )
     # Check user mounts before inspecting sidecar state or creating a worktree.
     # Auto selection is checked again against the runtime actually used.
     _validate_user_mounts(args, project, planned_workspace, runtime_name=args.runtime)
@@ -2969,7 +2990,7 @@ def _print_egress_dry_run(
     print(f"  Sidecar image: {image}")
     report = None
     # A dry run asks no Docker or Colima question for a Colima profile.
-    if not private and shutil.which(runtime.binary) is not None:
+    if not private and host_tools.resolve(runtime.binary) is not None:
         try:
             report = egress_sidecar.status(
                 runtime,
