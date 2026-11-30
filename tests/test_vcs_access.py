@@ -84,6 +84,23 @@ class VcsAccessTests(TestCase):
         self.assertEqual(mounts[str(self.git)].source, self.git)
         self.assertTrue(all(m.readonly for m in mounts.values()))
 
+    def test_relative_git_worktree_pointer_and_backref(self):
+        workspace, gitdir = self.git_worktree()
+        gitfile = workspace / ".git"
+        gitfile.write_text(f"gitdir: {os.path.relpath(gitdir, workspace)}\n")
+        backref = gitdir / "gitdir"
+        backref.write_text(f"{os.path.relpath(gitfile, gitdir)}\n")
+
+        layout = vcs_access.inspect(workspace)
+        self.assertEqual(
+            {mount.target: mount.source for mount in layout.mounts},
+            {
+                "/workspace/.git": gitfile,
+                "/repo/.git/worktrees/worktree": gitdir,
+                "/repo/.git": self.git,
+            },
+        )
+
     def test_jj_protects_workspace_shared_store_and_git_backend(self):
         workspace, repo = self.jj_workspace()
         layout = vcs_access.inspect(workspace)
@@ -553,9 +570,10 @@ def test_in_place_metadata_checks_pointer_structure(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     gitfile = workspace / ".git"
-    gitfile.write_text(f"gitdir: {credential}\n")
-    with pytest.raises(ValueError, match=r"\.git.*protected host location"):
-        vcs_access.inspect(workspace)
+    for pointer in (credential, os.path.relpath(credential, workspace)):
+        gitfile.write_text(f"gitdir: {pointer}\n")
+        with pytest.raises(ValueError, match=r"\.git.*protected host location"):
+            vcs_access.inspect(workspace)
 
     gitfile.unlink()
     (workspace / ".jj").mkdir()
@@ -566,10 +584,40 @@ def test_in_place_metadata_checks_pointer_structure(tmp_path, monkeypatch):
         vcs_access.inspect(workspace)
 
 
-def test_valid_system_target_is_refused(tmp_path):
-    with pytest.raises(ValueError, match="/usr/share/store"):
+@pytest.mark.parametrize(
+    "target", ["/usr/share/store", "//usr/share/store", "/x/../usr/share/store"]
+)
+def test_valid_system_target_is_refused(tmp_path, target):
+    with pytest.raises(ValueError, match="Protected VCS metadata mount target"):
         vcs_access.check_pointer_source(
-            tmp_path, tmp_path / ".jj/repo", tmp_path, "/usr/share/store"
+            tmp_path, tmp_path / ".jj/repo", tmp_path, target, relative=True
+        )
+
+
+@pytest.mark.parametrize("mode", ["full", "read-only"])
+def test_branch_dry_run_refuses_system_mount_targets(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(
+        mount_storage, "storage_root", lambda: tmp_path / "state/mounts"
+    )
+    project = tmp_path / "opt"
+    (project / ".jj/repo/store").mkdir(parents=True)
+    with pytest.raises(
+        SystemExit, match=r"Protected VCS metadata mount target: /opt/\.jj/repo"
+    ):
+        cli.main(
+            [
+                "--dry-run",
+                "--runtime",
+                "docker",
+                "--branch",
+                "task",
+                "--agent",
+                "bash",
+                "--vcs-access",
+                mode,
+                str(project),
+                "python:3.12-slim",
+            ]
         )
 
 

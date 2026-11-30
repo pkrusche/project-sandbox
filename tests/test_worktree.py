@@ -117,6 +117,21 @@ class WorktreeSetupTests(TestCase):
         expected_root = self.repo.resolve().parent / f"{self.repo.name}-worktrees"
         self.assertEqual(wt.path.resolve(), expected_root / "feat-hello-b316b9")
 
+    def test_metadata_paths_resolve_repository_alias(self) -> None:
+        wt = worktree_mod.setup(self.repo, "alias-task")
+        assert wt.lease is not None and wt.entry is not None
+        self.addCleanup(wt.lease.close)
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        aliased_repo = alias / self.repo.name
+        aliased_entry = aliased_repo / wt.entry.relative_to(self.repo.resolve())
+        expected = worktree_mod.metadata_paths(self.repo, wt.path)
+        self.assertEqual(worktree_mod.metadata_paths(aliased_repo, wt.path), expected)
+        self.assertEqual(
+            worktree_mod.metadata_paths(aliased_repo, wt.path, entry=aliased_entry),
+            expected,
+        )
+
     def test_setup_custom_worktree_dir(self) -> None:
         custom = self.root / "custom-wts"
         wt = worktree_mod.setup(self.repo, "feat/x", worktree_dir=custom)

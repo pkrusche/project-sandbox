@@ -5,9 +5,9 @@ in the next release via <TODO.md>.
 
 ## Isolate concurrent subagents in separate clones, merge back on teardown
 
-Every `--branch` jj agent shares one repo's `.jj/repo` store and — since we now
-also mount the git backend — its `.git`, both bind-mounted read-write into each
-container. That fits jj's concurrent-workspace model on a shared-kernel runtime,
+Full-access `--branch` jj agents share one repo's `.jj/repo` store through a
+read/write bind mount. Colocated jj projects also share the checkout's `.git`
+backend. That fits jj's concurrent-workspace model on a shared-kernel runtime,
 but concurrent writes from *inside* multiple containers to a single shared store
 are not obviously safe across separate VMs (Apple `container` + VirtioFS), where
 lock-file and rename atomicity may not hold.
@@ -26,22 +26,14 @@ concurrent in-container writes; this item supersedes it.
 
 ## VCS defaults and isolated host capture
 
-Finding #2 is closed for the VCS session-mode scope. Two remaining risks are
-accepted for this release and need future work:
-
 - **Writable metadata remains the default.** `--vcs-access full` preserves
   read/write Git/jj metadata access; users can select `read-only` or `hidden`
   for their scenario. Restricted modes protect existing metadata but are not
   snapshots against other host processes or concurrent full sessions.
-- **Host capture can still execute workspace-controlled code.** Host
-  finalization (`worktree.finalize`: `git status`, `git add -A`, `git commit`)
-  runs Git with the repository's own configuration. Two paths let the agent
-  choose what runs there:
-  - With the default `--vcs-access full`, the agent can edit `.git/config`
-    directly, defining filter drivers or signing programs that host Git uses.
-  - With read-only or hidden metadata, tracked `.gitattributes` can still route
-    files through filter drivers already defined in trusted config. A filter
-    can run a script that lives in the workspace.
+- **Host capture can still execute workspace-controlled code.** Git capture
+  uses the repository's restored configuration. In every VCS mode, tracked
+  `.gitattributes` can still route files through a configured filter driver.
+  A filter can run a script that lives in the workspace.
 
   Host invocations now resolve tools through trusted PATH entries. Automatic
   Git snapshots disable hooks and fsmonitor. Host jj disables signing,
@@ -165,13 +157,7 @@ Items still to be considered:
 
 ## Additional hardening
 
-- **Generated build context and firewall delivery:** Keep generated build
-  inputs out of repository build contexts. Deliver the CLI firewall policy
-  as a read-only session input so policy changes can reuse an image, and
-  fail startup when an enabled firewall's policy input is missing.
-- **Prebuilt image compatibility:** Verify that `--no-build` selects an image
-  compatible with the requested build inputs. Record enough image metadata to
-  explain a mismatch. Include abandoned image aliases in runtime-aware
+- **Image alias lifecycle:** Include abandoned image aliases in runtime-aware
   session recovery.
 - **Session state lifecycle:** Move all default-managed logs, generated build
   inputs and bookkeeping outside the project into private state storage,
@@ -180,12 +166,8 @@ Items still to be considered:
   abandoned session inputs only after checking whether a surviving container
   still needs them. Claude transcripts and project memory now persist only
   with `--persist-agent-history`. See [Session history](docs/security.md#session-history).
-- **Firewall and sidecar policy:** Scope default firewall destinations to
-  the selected agent and intended port, with ordinary destinations limited to
-  public addresses. Retain the documented sidecar wildcard, plain HTTP,
-  provider and Copilot path behavior; review tunnel lifetimes. Coordinate
-  CLI edits with manual edits and expose the applied policy revision in
-  status.
+- **Sidecar policy:** Review tunnel lifetimes and detect concurrent manual
+  policy edits before the CLI writes changes.
 - **Mount encoding:** Verify live CSV mount round trips for unusual project names (including commas, quotes,
   dollars, spaces, and wildcards) on each runtime, and fail closed for unsupported
   control characters and mount forms. Keep raw user mount parsing aligned with
@@ -193,10 +175,9 @@ Items still to be considered:
 - **Host lock waits:** Add bounded waits with useful diagnostics for locks that
   currently block indefinitely. Never unlink a live lock file to recover it,
   since that can create two independently locked inodes.
-- **Sensitive logs:** Squid's `%ru` logging includes URLs/query strings for
-  visible HTTP and intercepted requests; redact sensitive fields and define
-  retention/access rules. Token substitution in logs is useful but is not a
-  general data-loss prevention boundary.
+- **Sidecar log retention:** Squid access logs record destination hosts and
+  denial causes. Define retention and owner access rules across runtimes,
+  including whether to add a purge command.
 - **Supply chain:** exact top-level npm versions are useful, but global
   `npm install -g package@version` does not freeze all transitive dependency
   resolution. Use reviewed lockfiles/integrity metadata or reproducible tool

@@ -1,7 +1,7 @@
 # VCS access inside the sandbox
 
 `--vcs-access full|read-only|hidden` controls runtime access to existing `.git`
-and `.jj` metadata. The default is `full`, preserving the existing behavior.
+and `.jj` metadata. The default is `full`.
 
 ```bash
 project-sandbox --vcs-access read-only --agent bash /path/to/project python:3.12-slim
@@ -10,7 +10,7 @@ project-sandbox --vcs-access hidden --branch task --agent claude /path/to/projec
 
 | Mode | Metadata inside the sandbox | Source files |
 | --- | --- | --- |
-| `full` | Existing read/write access | Writable |
+| `full` | Read/write access with protections for repository config, Git hooks and Git info | Writable |
 | `read-only` | Read-only mounts over existing root metadata, worktree pointer files, shared jj stores, and Git backends/common directories | Writable |
 | `hidden` | Empty read-only mounts over existing root metadata; no external metadata mounts | Writable |
 
@@ -19,8 +19,11 @@ project-sandbox --vcs-access hidden --branch task --agent claude /path/to/projec
 Choose the mode for the task and the level of access you want to grant:
 
 - Use `full` when the agent needs to stage, commit, or otherwise modify the
-  existing Git or jj metadata from inside the sandbox. It can also change
-  repository configuration and other metadata.
+  existing Git or jj metadata from inside the sandbox. Container runtimes mount
+  `.git/hooks/` and `.git/info/` read-only. The launcher protects repository
+  config with read-only file binds or immutable flags where supported and
+  restores changed files from a private baseline when the last full session ends.
+  See [repository config protection](security.md#repository-config-protection).
 - Use `read-only` when the agent needs to inspect existing history or metadata
   but should not modify it. The repository contents remain visible.
 - Use `hidden` when the agent only needs to work on files and should not see
@@ -106,10 +109,11 @@ operations.
 
 Paths absent at launch are not created or reserved on the host. An agent can
 create new repositories in writable paths, including previously absent `.git`
-or `.jj` paths. Branch finalization in restricted modes rejects changes to the root metadata
-layout and nested repositories; working-copy and `full` sessions require the
-user's inspection. Newly created nested
-repositories are untrusted and must not be opened automatically.
+or `.jj` paths. Branch finalization in restricted modes rejects changes to the
+root metadata layout and nested repositories. `full --branch` finalization
+validates the branch metadata pointers before host capture and skips capture
+when another active full session has modified protected repository config.
+Review workspace contents before opening newly created nested repositories.
 
 Branch sessions derive metadata sources and destinations from the main checkout
 and the session workspace. Kept workspaces must still point at their original
@@ -120,10 +124,11 @@ run `jj workspace forget <workspace-name>` from the main checkout, and move
 the old workspace aside before retrying. Restore a changed jj `git_target`
 from known-good metadata before running jj against the store.
 
-In-place read-only sessions support genuine linked Git worktrees. The worktree
-entry must point back at the checkout and its common directory must own that
-entry. Pointer-derived mounts must expose a Git directory or jj store and
-cannot overlap host credentials, launcher state or container system paths.
+In-place read-only sessions support linked Git worktrees and secondary jj
+workspaces with absolute or relative metadata pointers. A Git worktree entry
+must point back at the checkout and its common directory must own that entry.
+Pointer-derived mounts must expose a Git directory or jj store and cannot
+overlap host credentials, launcher state or container system paths.
 
 Builds and image contents are outside this switch: a Dockerfile or base image
 may already contain copies of repository history elsewhere. Hidden runtime

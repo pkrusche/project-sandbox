@@ -35,8 +35,9 @@ anything.
 Start with the [usage guide](https://github.com/pkrusche/project-sandbox/blob/main/docs/usage.md);
 the [documentation index](https://github.com/pkrusche/project-sandbox/blob/main/docs/README.md)
 lists the rest, including the [security model](https://github.com/pkrusche/project-sandbox/blob/main/docs/security.md).
-See also the [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md).
+See also the [changelog](https://github.com/pkrusche/project-sandbox/blob/main/CHANGELOG.md)
+and [roadmap](https://github.com/pkrusche/project-sandbox/blob/main/ROADMAP.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/pkrusche/project-sandbox/blob/main/LICENSE).

@@ -85,7 +85,7 @@ host/runtime combinations without LLM calls.
 
 ### Code and spec errors
 
-- [ ] **Support non-colocated jj repositories in `jj_workspace._backend_source`**
+- [x] **Support non-colocated jj repositories in `jj_workspace._backend_source`**
   (`src/project_sandbox/jj_workspace.py`, `openspec/changes/derive-vcs-mounts-from-host/specs/vcs-metadata-mounts/spec.md`):
   `jj git init --no-colocate` writes `git` to `.jj/repo/store/git_target`
   (pointing to `.jj/repo/store/git`, already inside the `.jj/repo` mount), but
@@ -93,7 +93,7 @@ host/runtime combinations without LLM calls.
   repositories. Accept the internal `.jj/repo/store/git` target without adding a
   redundant external mount, update the `vcs-metadata-mounts` spec, and add a
   regression test.
-- [ ] **Accept relative pointers for in-place `read-only` jj workspaces and Git
+- [x] **Accept relative pointers for in-place `read-only` jj workspaces and Git
   worktrees** (`src/project_sandbox/vcs_access.py`,
   `openspec/changes/derive-vcs-mounts-from-host/specs/vcs-metadata-mounts/spec.md`,
   `tests/test_vcs_access.py`):
@@ -106,7 +106,7 @@ host/runtime combinations without LLM calls.
   absolute path to `.jj/repo`, masking this. Update the spec, target validation,
   and tests to handle real relative pointers while keeping system-target and
   protected-source checks.
-- [ ] **Check derived branch-session VCS mount targets against container system
+- [x] **Check derived branch-session VCS mount targets against container system
   paths** (`src/project_sandbox/cli.py`):
   `_vcs_layout_for_session` checks only that derived targets do not overlap
   `/workspace` outside `/workspace/<root.name>` and never calls
@@ -114,7 +114,7 @@ host/runtime combinations without LLM calls.
   directory (e.g. `opt`, `etc`, `usr`, `bin`, `run`) or located under one
   produces a relative-derived mount target such as `/opt/.jj/repo` or
   `/etc/.jj/repo` without refusal.
-- [ ] **Detect symlinked ancestors of watched config paths in
+- [x] **Detect symlinked ancestors of watched config paths in
   `config_watch.manifest`** (`src/project_sandbox/config_watch.py`):
   `manifest` opens `leaf.parent` with `O_DIRECTORY | O_NOFOLLOW` and swallows
   `NotADirectoryError`. On Linux, opening a symlink with
@@ -123,7 +123,7 @@ host/runtime combinations without LLM calls.
   goes completely unreported when no watched file existed previously, and
   reports `removed` instead of a type change when one did. Report symlinked
   ancestors consistently across Linux and macOS.
-- [ ] **Fix overlapping `--branch` teardown in `repo_config` and `cli`**
+- [x] **Fix overlapping `--branch` teardown in `repo_config` and `cli`**
   (`src/project_sandbox/repo_config.py`, `src/project_sandbox/cli.py`):
   - On macOS, when a `--branch` full-access session finishes while another
     full-access session on the same repo is still running, `Protection.finish`
@@ -136,13 +136,13 @@ host/runtime combinations without LLM calls.
     `jj_workspace.remove` without calling `repo_config.retire_workspace`. If an
     overlapping session is active, its later `Protection.finish` fails with
     `ValueError: Cannot restore repository config: parent of ... disappeared`.
-- [ ] **Report ignored `PATH` entries in all `doctor` runtime checks**
+- [x] **Report ignored `PATH` entries in all `doctor` runtime checks**
   (`src/project_sandbox/doctor.py`):
   `check_docker`, `check_podman`, `check_chroot`, and `check_colima` hardcode
   `"<tool> not found on PATH"` instead of calling
   `host_tools.missing_message(runtime.binary)`, violating
   `openspec/specs/host-command-execution/spec.md`.
-- [ ] **Resolve base paths in `worktree.metadata_paths` and
+- [x] **Resolve base paths in `worktree.metadata_paths` and
   `config_watch.watched_paths`** (`src/project_sandbox/worktree.py`,
   `src/project_sandbox/config_watch.py`):
   - `worktree.metadata_paths` resolves `workspace.parent` but not `repo`
@@ -151,7 +151,7 @@ host/runtime combinations without LLM calls.
   - `config_watch.watched_paths` compares `candidate.resolve()` against raw
     `workspace` instead of `workspace.resolve()`, silently dropping a
     project-local `core.hooksPath` when `workspace` contains a symlink component.
-- [ ] **Close remaining host-tool and recovery hardening gaps**:
+- [x] **Close remaining host-tool and recovery hardening gaps**:
   - `repo_config._save` (`src/project_sandbox/repo_config.py`) passes
     `root=path.parent` instead of the `repo-config` root, so `repo-config/`
     itself is not enforced `0700`.
@@ -166,32 +166,32 @@ host/runtime combinations without LLM calls.
 
 ### Documentation, changelog, and roadmap inconsistencies
 
-- [ ] **Update `docs/runtime.md` for opt-in agent history**:
+- [x] **Update `docs/runtime.md` for opt-in agent history**:
   Lines 83–85 still state "Interactive sessions of a project share its history;
   headless sessions mount none." Clarify that interactive sessions share only
   Bash history (`history/shell/`) by default, while Claude history
   (`history/claude_projects/`) requires `--persist-agent-history` in both
   interactive and headless sessions.
-- [ ] **Fix contradictory OpenCode/Pi firewall description in `docs/security.md`**:
+- [x] **Fix contradictory OpenCode/Pi firewall description in `docs/security.md`**:
   Under "OAuth Token Lifetime", lines 235–238 still say "The default firewall
   allows OpenAI and Anthropic endpoints", contradicting "Network Firewall"
   (lines 346–350), which correctly states that Bash, OpenCode, and Pi start
   without implicit provider hosts.
-- [ ] **Update `docs/vcs-access.md` for full-mode config protection and branch
+- [x] **Update `docs/vcs-access.md` for full-mode config protection and branch
   capture checks**:
   Update the `full` mode summary (lines 20–23) to mention read-only
   `.git/hooks/` and `.git/info/` mounts and config locking/restoration, and
   update "Scope and remaining risks" (lines 105–108) to note that `full --branch`
   finalization also checks metadata pointers and skips capture if another active
   full session modified protected repository config.
-- [ ] **Add missing `[Unreleased]` entries in `CHANGELOG.md`**:
+- [x] **Add missing `[Unreleased]` entries in `CHANGELOG.md`**:
   Document `harden-host-command-execution` (including `--no-verify`/disabled
   hooks on automatic Git snapshots and ignored relative/project `PATH` entries),
   `derive-vcs-mounts-from-host` (host-derived branch mounts and pointer
   validation), and `protect-host-executed-project-config` (read-only hooks/info,
   in-session config locking/restoration, watched-path report, and
   `config_changes` in `--json-summary`).
-- [ ] **Reconcile stale and contradictory statements in `ROADMAP.md`**:
+- [x] **Reconcile stale and contradictory statements in `ROADMAP.md`**:
   - Under "VCS defaults and isolated host capture", remove the contradiction
     between claiming full-mode agents can edit `.git/config` directly for host
     capture and noting below that full sessions now protect and restore repo
@@ -200,7 +200,7 @@ host/runtime combinations without LLM calls.
     in `TODO.md` (private build contexts, mounted session firewall policy,
     prebuilt image compatibility labels, provider-scoped firewall destinations,
     and Squid `%ru` logging).
-- [ ] **Make link style consistent in `README.md`**:
+- [x] **Make link style consistent in `README.md`**:
   Lines 35–38 mix absolute `https://github.com/.../blob/main/` URLs (`docs/usage.md`,
   `docs/README.md`, `docs/security.md`) with relative links (`CHANGELOG.md`,
   `ROADMAP.md`, `LICENSE`) in the same section. Use one style consistently

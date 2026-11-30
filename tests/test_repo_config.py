@@ -13,9 +13,12 @@ from types import SimpleNamespace
 import pytest
 
 from project_sandbox import (
+    cli,
     config_watch,
     container_cli,
+    doctor,
     host_locks,
+    jj_workspace,
     mount_storage,
     repo_config,
 )
@@ -125,6 +128,57 @@ def test_recover_reaps_abandoned_lease(project):
     assert repo_config.recover(project) == []
 
 
+def test_repo_config_root_must_be_private(project, tmp_path):
+    root = tmp_path / "state/repo-config"
+    root.mkdir(parents=True, mode=0o755)
+    state_path = repo_config._state_path(project)
+    with pytest.raises(ValueError, match=r"repo-config: expected owner .* mode 0700"):
+        repo_config._save(state_path, {})
+    assert not state_path.exists()
+    root.chmod(0o700)
+    repo_config._save(state_path, {})
+    root.chmod(0o755)
+    with pytest.raises(ValueError, match=r"repo-config: expected owner .* mode 0700"):
+        repo_config._read_state(state_path)
+
+
+@pytest.mark.parametrize("backend", ["git", "jj"])
+def test_doctor_recovers_main_repo_from_linked_workspace(
+    project, tmp_path, monkeypatch, backend
+):
+    workspace = tmp_path / "workspaces/task"
+    subdir = workspace / "src"
+    subdir.mkdir(parents=True)
+    if backend == "git":
+        entry = project / ".git/worktrees/task"
+        entry.mkdir(parents=True)
+        (entry / "commondir").write_text("../..\n")
+        gitfile = workspace / ".git"
+        gitfile.write_text(f"gitdir: {os.path.relpath(entry, workspace)}\n")
+        (entry / "gitdir").write_text(os.path.relpath(gitfile, entry))
+    else:
+        pointer = workspace / ".jj/repo"
+        pointer.parent.mkdir()
+        pointer.write_text(os.path.relpath(project / ".jj/repo", pointer.parent))
+
+    protection = repo_config.Protection(
+        project, workspace, "ended", container_cli.CHROOT
+    )
+    protection.start()
+    config = project / ".git/config"
+    original = config.read_bytes()
+    config.write_text("[core]\n\tfsmonitor = false\n")
+    protection.lease.close()
+    monkeypatch.chdir(subdir)
+    monkeypatch.setattr(doctor, "_run", lambda _: None)
+    checks = doctor.run_checks()
+    assert config.read_bytes() == original
+    assert any(
+        check.name == "repository config recovery" and check.status == doctor.INFO
+        for check in checks
+    )
+
+
 @pytest.mark.parametrize("native_bind", [True, False])
 def test_mounts_anchor_metadata_before_protected_children(project, native_bind):
     mount_list = repo_config.mounts(
@@ -176,6 +230,41 @@ def test_watched_paths_and_all_change_kinds(project, tmp_path, monkeypatch):
     assert config_watch.difference(capped, capped) == [
         {"tree": "workspace", "path": ".husky", "kind": "changed (not enumerated)"}
     ]
+
+
+@pytest.mark.parametrize("had_config", [True, False])
+def test_watched_config_detects_symlinked_ancestor(project, tmp_path, had_config):
+    relative = ".vscode/settings.json"
+    watched = project / relative
+    if had_config:
+        watched.parent.mkdir()
+        watched.write_text("old")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / watched.name).write_text("external")
+    before = config_watch.manifest(project, (relative,))
+    if had_config:
+        shutil.rmtree(watched.parent)
+    watched.parent.symlink_to(outside, target_is_directory=True)
+    after = config_watch.manifest(project, (relative,))
+    assert config_watch.difference(before, after) == [
+        {
+            "path": relative,
+            "tree": "workspace",
+            "kind": "changed type" if had_config else "added",
+        }
+    ]
+    (outside / watched.name).write_text("external edit")
+    assert config_watch.manifest(project, (relative,)) == after
+
+
+def test_watched_hooks_path_accepts_workspace_alias(project, tmp_path):
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    workspace = alias / project.name
+    for hooks in (".husky", str(workspace / ".husky"), str(project / ".husky")):
+        config = f'[core]\n\thooksPath = "{hooks}"\n'.encode()
+        assert ".husky" in config_watch.watched_paths(workspace, config)
 
 
 @pytest.mark.parametrize("pattern", config_watch.EXEC_KEYS)
@@ -381,8 +470,8 @@ def test_overlapping_baseline_forgets_workspace_removed_by_host_capture(
     main.start()
     try:
         assert branch.finish() == ([], True)
-        shutil.rmtree(workspace)
-        repo_config.retire_workspace(project, workspace, None)
+        with repo_config.branch_operation(project, removing_workspace=workspace):
+            shutil.rmtree(workspace)
         (project / ".jj/repo/config-id").write_text("changed")
         changes, safe = main.finish()
         assert safe
@@ -390,4 +479,151 @@ def test_overlapping_baseline_forgets_workspace_removed_by_host_capture(
         assert (project / ".jj/repo/config-id").read_bytes() == b"original-id"
     finally:
         branch.finish()
+        main.finish()
+
+
+@pytest.mark.parametrize("backend", ["git", "jj"])
+def test_branch_teardown_temporarily_clears_only_workspace_flags(
+    project, tmp_path, monkeypatch, backend
+):
+    workspace = tmp_path / "branch"
+    workspace.mkdir()
+    entry = None
+    if backend == "git":
+        entry = project / ".git/worktrees/branch"
+        path = entry / "config.worktree"
+    else:
+        path = workspace / ".jj/workspace-config-id"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("branch config")
+    shared = project / ".git/config"
+    runtime = container_cli.colima_runtime()
+    branch = repo_config.Protection(project, workspace, "branch", runtime)
+    main = repo_config.Protection(project, project, "main", runtime)
+    branch.start()
+    main.start()
+
+    flags = {}
+    for config in (path, shared):
+        info = config.stat()
+        flags[config] = SimpleNamespace(
+            st_flags=0, st_dev=info.st_dev, st_ino=info.st_ino
+        )
+
+    @contextlib.contextmanager
+    def flag_file(config):
+        yield config, flags[config]
+
+    real_stat = repo_config.os.stat
+
+    def stat_with_flags(name, **kwargs):
+        info = real_stat(name, **kwargs)
+        for config, flag in flags.items():
+            if name == config.name and (info.st_dev, info.st_ino) == (
+                flag.st_dev,
+                flag.st_ino,
+            ):
+                return SimpleNamespace(
+                    st_flags=flag.st_flags,
+                    **{
+                        attr: getattr(info, attr)
+                        for attr in ("st_dev", "st_ino", "st_mode", "st_nlink")
+                    },
+                )
+        return info
+
+    monkeypatch.setattr(repo_config, "_flag_file", flag_file)
+    monkeypatch.setattr(
+        repo_config,
+        "_fchflags",
+        lambda config, value: setattr(flags[config], "st_flags", value),
+    )
+    monkeypatch.setattr(repo_config.os, "stat", stat_with_flags)
+    state_path = repo_config._state_path(project)
+    assert repo_config._set_flags(
+        state_path, repo_config._read_state(state_path), [path, shared]
+    )
+    immutable = repo_config.stat.UF_IMMUTABLE
+    try:
+        assert branch.finish() == ([], True)
+        with (
+            pytest.raises(OSError, match="removal failed"),
+            repo_config.branch_operation(
+                project, removing_workspace=workspace, removing_entry=entry
+            ),
+        ):
+            assert flags[path].st_flags == 0
+            assert flags[shared].st_flags == immutable
+            raise OSError("removal failed")
+        assert flags[path].st_flags == immutable
+
+        with repo_config.branch_operation(
+            project, removing_workspace=workspace, removing_entry=entry
+        ):
+            assert flags[path].st_flags == 0
+            assert flags[shared].st_flags == immutable
+            shutil.rmtree(workspace)
+            if entry is not None:
+                shutil.rmtree(entry)
+        assert main.finish() == ([], True)
+        assert flags[shared].st_flags == 0
+    finally:
+        branch.finish()
+        main.finish()
+
+
+@pytest.mark.skipif(
+    not shutil.which("jj") or not sys.platform.startswith("linux"),
+    reason="requires jj and the Linux chroot launch path",
+)
+def test_prelaunch_failure_retires_discarded_jj_workspace_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        mount_storage, "storage_root", lambda: tmp_path / "state/mounts"
+    )
+    project = tmp_path / "standalone"
+    subprocess.run(
+        ["jj", "git", "init", "--no-colocate", str(project)],
+        check=True,
+        capture_output=True,
+    )
+    runtime = container_cli.CHROOT
+    main = repo_config.Protection(project, project, "main", runtime)
+    main.start()
+    workspace = jj_workspace.path_for(project, "task")
+    workspace_config = workspace / ".jj/workspace-config-id"
+    start = repo_config.Protection.start
+
+    def start_with_workspace_config(protection):
+        assert protection.workspace == workspace
+        workspace_config.write_text("branch config")
+        start(protection)
+
+    def fail_to_launch(*args, **kwargs):
+        state = repo_config._read_state(repo_config._state_path(project))
+        assert str(workspace_config) in state["files"]
+        assert len(state["sessions"]) == 2
+        raise SystemExit("simulated launch preparation failure")
+
+    monkeypatch.setattr(
+        container_cli, "select_runtime", lambda *_args, **_kwargs: runtime
+    )
+    monkeypatch.setattr(repo_config.Protection, "start", start_with_workspace_config)
+    monkeypatch.setattr(cli, "_build_session_command", fail_to_launch)
+    try:
+        with pytest.raises(SystemExit, match="simulated launch preparation failure"):
+            cli.main(
+                [
+                    "--runtime",
+                    "chroot",
+                    "--agent",
+                    "bash",
+                    "--branch",
+                    "task",
+                    "--no-forward-credentials",
+                    str(project),
+                ]
+            )
+        assert not workspace.exists()
+        assert main.finish() == ([], True)
+    finally:
         main.finish()

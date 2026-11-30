@@ -707,7 +707,7 @@ def image_exists(runtime: Runtime, image_tag: str, *, dry_run: bool = False) -> 
     if dry_run:
         return False
     try:
-        proc = subprocess.run(
+        proc = host_tools.run(
             runtime.argv("image", "inspect", image_tag),
             check=False,
             capture_output=True,
@@ -747,7 +747,7 @@ def image_identity(
     Apple reports the OCI descriptor; Docker/Podman report the image config ID.
     """
     try:
-        proc = subprocess.run(
+        proc = host_tools.run(
             runtime.argv("image", "inspect", reference),
             check=True,
             capture_output=True,

@@ -4,6 +4,7 @@ import hashlib
 import os
 import stat
 import subprocess
+from contextlib import ExitStack
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NotRequired, TypedDict
@@ -109,11 +110,14 @@ def watched_paths(workspace: Path, config: bytes | None) -> tuple[str, ...]:
     hooks_paths = git_config(config).get("core.hookspath", []) if config else []
     if not hooks_paths or not hooks_paths[-1]:
         return WATCHED_PATHS
-    raw = Path(hooks_paths[-1]).expanduser()
-    candidate = workspace / raw
     try:
-        candidate.resolve().relative_to(workspace)
-        relative = Path(os.path.normpath(candidate)).relative_to(workspace)
+        workspace = Path(os.path.normpath(workspace.absolute()))
+        resolved_workspace = workspace.resolve()
+        candidate = workspace / Path(hooks_paths[-1]).expanduser()
+        candidate.resolve().relative_to(resolved_workspace)
+        lexical = Path(os.path.normpath(candidate))
+        base = workspace if lexical.is_relative_to(workspace) else resolved_workspace
+        relative = lexical.relative_to(base)
     except (ValueError, OSError, RuntimeError):
         return WATCHED_PATHS
     if relative == Path(".") or relative.parts[0] in (".git", ".jj"):
@@ -123,6 +127,11 @@ def watched_paths(workspace: Path, config: bytes | None) -> tuple[str, ...]:
 
 class EnumerationLimit(Exception):
     pass
+
+
+def _link_fingerprint(parent: int, name: str, kind: str) -> Fingerprint:
+    target = os.fsencode(os.readlink(name, dir_fd=parent))
+    return kind, len(target), hashlib.sha256(target).hexdigest()
 
 
 def _scan(parent: int, name: str, path: str, entries: Manifest) -> None:
@@ -148,22 +157,38 @@ def _scan(parent: int, name: str, path: str, entries: Manifest) -> None:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
         entries[path] = ("file", observed.st_size, digest)
     elif kind == stat.S_IFLNK:
-        target = os.fsencode(os.readlink(name, dir_fd=parent))
-        entries[path] = ("symlink", len(target), hashlib.sha256(target).hexdigest())
+        entries[path] = _link_fingerprint(parent, name, "symlink")
     else:
         entries[path] = (f"special {kind}", 0, "")
+
+
+def _scan_watched(workspace: Path, relative: str, entries: Manifest) -> None:
+    parts = Path(relative).parts
+    with ExitStack() as stack:
+        parent = stack.enter_context(generated_files.directory(workspace))
+        for name in parts[:-1]:
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if stat.S_ISLNK(info.st_mode):
+                entries[relative] = _link_fingerprint(
+                    parent, name, "symlinked ancestor"
+                )
+                return
+            if not stat.S_ISDIR(info.st_mode):
+                return
+            parent = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=parent
+            )
+            stack.callback(os.close, parent)
+        _scan(parent, parts[-1], relative, entries)
 
 
 def manifest(workspace: Path, paths: tuple[str, ...]) -> Manifest:
     result: Manifest = {}
     for relative in paths:
-        leaf = workspace / relative
         entries: Manifest = {}
         try:
-            with generated_files.directory(leaf.parent) as parent:
-                _scan(parent, leaf.name, relative, entries)
-        except (FileNotFoundError, NotADirectoryError):
-            # Missing or replaced ancestors aren't followed.
+            _scan_watched(workspace, relative, entries)
+        except FileNotFoundError:
             pass
         except (EnumerationLimit, RecursionError):
             entries = {relative: ("not enumerated", 0, "")}

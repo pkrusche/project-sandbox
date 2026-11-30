@@ -25,8 +25,11 @@ from . import (
     egress_policy,
     egress_sidecar,
     host_tools,
+    jj_workspace,
     local_service_network,
     repo_config,
+    vcs_pointers,
+    worktree,
 )
 
 OK = "ok"
@@ -177,7 +180,9 @@ def check_apple_dns() -> Check:
 def check_docker() -> Check:
     runtime = container_cli.DOCKER
     if host_tools.resolve(runtime.binary) is None:
-        return Check("runtimes", runtime.name, INFO, "docker not found on PATH")
+        return Check(
+            "runtimes", runtime.name, INFO, host_tools.missing_message(runtime.binary)
+        )
     # Asking for the server version proves the daemon is reachable, not just
     # that a client binary is installed.
     probe = _run([runtime.binary, "version", "--format", "{{.Server.Version}}"])
@@ -208,7 +213,9 @@ def check_docker() -> Check:
 def check_podman() -> Check:
     runtime = container_cli.PODMAN
     if host_tools.resolve(runtime.binary) is None:
-        return Check("runtimes", runtime.name, INFO, "podman not found on PATH")
+        return Check(
+            "runtimes", runtime.name, INFO, host_tools.missing_message(runtime.binary)
+        )
     probe = _run(
         [
             runtime.binary,
@@ -253,7 +260,7 @@ def check_chroot() -> Check:
             "runtimes",
             runtime.name,
             INFO,
-            "unshare not found on PATH",
+            host_tools.missing_message(runtime.binary),
             "Install util-linux to use --runtime chroot",
         )
     probe = _run([runtime.binary, "--map-root-user", "--mount", "true"])
@@ -565,7 +572,7 @@ def check_colima(profile: str) -> list[Check]:
     runtime = container_cli.colima_runtime(profile)
     name = f"colima ({profile})"
     if host_tools.resolve(runtime.binary) is None:
-        return [Check("colima", name, INFO, "docker not found on PATH")]
+        return [Check("colima", name, INFO, host_tools.missing_message(runtime.binary))]
     try:
         container_cli.verify_colima_profile(runtime, run=_verify_runner)
     except SystemExit as exc:
@@ -745,6 +752,35 @@ def _colima_services(runtime: container_cli.Runtime) -> list[Check]:
     return checks
 
 
+def _recovery_project(directory: Path) -> Path:
+    for workspace in (directory, *directory.parents):
+        jj_repo = workspace / ".jj/repo"
+        if (workspace / ".jj").is_dir():
+            if jj_repo.is_file():
+                store = (jj_repo.parent / vcs_pointers.read(jj_repo)).resolve(
+                    strict=True
+                )
+                if store.parts[-2:] != (".jj", "repo"):
+                    raise ValueError(f"Unexpected jj repository pointer at {jj_repo}")
+                project = store.parent.parent
+                jj_workspace.repo_store_mount(project, workspace)
+                return project
+            return workspace
+        git = workspace / ".git"
+        if git.is_dir():
+            return workspace
+        if git.is_file():
+            entry = (workspace / vcs_pointers.read(git, gitfile=True)).resolve(
+                strict=True
+            )
+            common = entry.parent.parent
+            if (common.name, entry.parent.name) == (".git", "worktrees"):
+                worktree.metadata_paths(common.parent, workspace, entry=entry)
+                return common.parent
+            return workspace
+    return directory
+
+
 def run_checks(colima_profile: str | None = None) -> list[Check]:
     checks = [check_python()]
     checks += check_apple_container()
@@ -755,17 +791,10 @@ def run_checks(colima_profile: str | None = None) -> list[Check]:
     checks += check_git()
     checks.append(check_jj())
     cwd = Path.cwd()
-    project = next(
-        (
-            path
-            for path in (cwd, *cwd.parents)
-            if (path / ".git").is_dir() or (path / ".jj").is_dir()
-        ),
-        cwd,
-    )
     try:
+        project = _recovery_project(cwd)
         recovered = repo_config.recover(project)
-    except (OSError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         checks.append(Check("vcs", "repository config recovery", WARN, str(exc)))
     else:
         if recovered:

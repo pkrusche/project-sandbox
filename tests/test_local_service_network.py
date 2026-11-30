@@ -44,7 +44,7 @@ class OllamaNetworkTests(TestCase):
         )
         with (
             patch.object(local_forwarder, "attach", return_value=lease) as attach,
-            patch.object(ollama_network.subprocess, "Popen") as popen,
+            patch.object(subprocess, "Popen") as popen,
         ):
             plan.start()
             plan.start()  # idempotent: one lease per plan

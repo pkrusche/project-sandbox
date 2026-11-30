@@ -236,8 +236,9 @@ for as long as possible and make any shortfall visible:
   runtime process environment.
 
 OpenCode and Pi can each be configured with multiple providers (BYOK). The
-default firewall allows OpenAI and Anthropic endpoints; use `--allow-github`
-for GitHub Copilot, or `--extra-domain DOMAIN` for another provider endpoint.
+firewall starts without implicit provider hosts for either agent. Use
+`--allow-github` for GitHub Copilot or `--extra-domain DOMAIN` to allow a
+provider endpoint, including OpenAI or Anthropic.
 Selecting `--agent pi` (or `opencode`) with the firewall enabled prints a
 warning to this effect. Pi also has no built-in permission/confirmation
 system, so headless runs always pass `--approve`, trusting the project-local

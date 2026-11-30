@@ -21,9 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from project_sandbox import (
     agent_proxy,
     config_agents,
+    container_cli,
     copilot_auth,
+    doctor,
     git_identity,
     host_tools,
+    local_service_network,
     oauth_refresh,
 )
 
@@ -76,6 +79,48 @@ class HostToolsCase(TestCase):
             program, cwd = line.split("\t", 1)
             calls.append((program, cwd))
         return calls
+
+    def test_runtime_inspections_use_neutral_cwd(self):
+        binary = self.stub(
+            "docker",
+            """case "$1" in
+    image) printf '[{"Id":"sha256:%064d"}]\\n' 0 ;;
+    info) printf '{"host":{}}\\n' ;;
+    network) printf '172.17.0.1\\n' ;;
+esac""",
+        )
+        self.trap(self.project, "docker")
+        with self.env(".", str(self.trusted)):
+            runtime = container_cli.DOCKER
+            self.assertTrue(container_cli.image_exists(runtime, "test"))
+            self.assertEqual(
+                container_cli.image_identity(runtime, "test"), "sha256:" + "0" * 64
+            )
+            self.assertEqual(local_service_network._runtime_info(runtime), {"host": {}})
+            self.assertEqual(
+                local_service_network._bridge_gateway(runtime), "172.17.0.1"
+            )
+            self.assertEqual(
+                self.calls(), [(str(binary), str(host_tools.neutral_dir()))] * 4
+            )
+        self.assertFalse(self.marker.exists())
+
+    def test_doctor_reports_ignored_runtime_binaries(self):
+        for binary in ("docker", "podman", "unshare"):
+            self.trap(self.project, binary)
+        with self.env("."), patch.object(doctor.sys, "platform", "linux"):
+            for check, binary in (
+                (doctor.check_docker(), "docker"),
+                (doctor.check_podman(), "podman"),
+                (doctor.check_chroot(), "unshare"),
+                (doctor.check_colima("fixture")[0], "docker"),
+            ):
+                with self.subTest(check=check.name):
+                    self.assertEqual(
+                        check.detail,
+                        f"{binary} not found on PATH (ignored: . (relative))",
+                    )
+        self.assertFalse(self.marker.exists())
 
     @contextlib.contextmanager
     def env(

@@ -1058,14 +1058,19 @@ def _main_scoped(
     _warn_pi_ollama_no_firewall(args, pi_ollama_enabled)
 
     invocation.check_stop()
+    wt, workspace = None, project
     if run_agent:
         try:
-            config_watch.print_changes(
-                repo_config.recover(project, for_capture=bool(args.branch))
-            )
+            if not args.branch:
+                config_watch.print_changes(repo_config.recover(project))
+            with (
+                repo_config.branch_operation(project)
+                if args.branch
+                else contextlib.nullcontext()
+            ):
+                wt, workspace = _setup_worktree(args, project)
         except (ValueError, OSError) as exc:
             raise SystemExit(str(exc)) from exc
-    wt, workspace = _setup_worktree(args, project) if run_agent else (None, project)
     if wt is not None and wt.lease is not None:
         # Fallback release also covers build failures, skipped capture, and
         # exceptions in cleanup before finalize/remove can release ownership.
@@ -1866,65 +1871,60 @@ def _main_scoped(
         if wt is not None:
             if invocation.started_at is not None:
                 invocation.capture = observability.CaptureResult("failed")
-                if capture_safe and cleanup(
-                    "verify workspace metadata",
-                    _check_capture_metadata,
-                    project,
-                    workspace,
-                    wt,
-                    vcs_layout,
-                ):
+                if capture_safe:
                     captured = cleanup(
                         "capture workspace",
-                        _finalize_worktree,
+                        _capture_worktree,
                         args,
                         project=project,
+                        workspace=workspace,
                         wt=wt,
+                        layout=vcs_layout,
                         exit_code=invocation.exit_code,
                     )
                     if isinstance(captured, observability.CaptureResult):
                         invocation.capture = captured
                         if captured.cleanup_error:
                             invocation.cleanup_failed(captured.cleanup_error)
-                        elif captured.status == "captured":
-                            cleanup(
-                                "retire removed workspace config",
-                                repo_config.retire_workspace,
-                                project,
-                                workspace,
-                                wt.entry
-                                if isinstance(wt, worktree_mod.Worktree)
-                                else None,
-                            )
-                else:
-                    invocation.legacy_change_id = None
+                    else:
+                        invocation.legacy_change_id = None
             elif capture_safe and isinstance(wt, jj_workspace_mod.JjWorkspace):
                 errors = cleanup(
-                    "discard unused jj workspace", jj_workspace_mod.remove, project, wt
+                    "discard unused jj workspace",
+                    _discard_unused_jj_workspace,
+                    project,
+                    wt,
                 )
                 for operation in errors or ():
                     invocation.cleanup_failed(operation)
 
 
-def _check_capture_metadata(project, workspace, worktree, layout) -> bool:
+def _discard_unused_jj_workspace(
+    project: Path, wt: jj_workspace_mod.JjWorkspace
+) -> list[str]:
+    removing = wt.path if wt.created_workspace else None
+    with repo_config.branch_operation(project, removing_workspace=removing):
+        return jj_workspace_mod.remove(project, wt)
+
+
+def _capture_worktree(args, *, project, workspace, wt, layout, exit_code):
+    removing = exit_code == 0 and not args.keep_workspace
+    entry = wt.entry if removing and isinstance(wt, worktree_mod.Worktree) else None
     try:
-        repo_config.recover(project, for_capture=True)
-        _vcs_layout_for_session(
-            project, workspace, worktree, preview=False, restricted=False
-        )
+        with repo_config.branch_operation(
+            project,
+            removing_workspace=workspace if removing else None,
+            removing_entry=entry,
+        ):
+            _vcs_layout_for_session(
+                project, workspace, wt, preview=False, restricted=False
+            )
+            if layout is not None:
+                layout.check_roots()
+            return _finalize_worktree(args, project=project, wt=wt, exit_code=exit_code)
     except (ValueError, OSError) as exc:
         print(f"[W] {exc}")
         raise
-    return layout is None or _check_capture_roots(layout)
-
-
-def _check_capture_roots(layout: vcs_access.Layout) -> bool:
-    try:
-        layout.check_roots()
-    except ValueError as exc:
-        print(f"[W] {exc}")
-        raise
-    return True
 
 
 def _write_transcript_markdown(log_path: Path, agent: str | None = None) -> Path | None:
@@ -4169,6 +4169,7 @@ def _vcs_layout_for_session(
         files = frozenset((root,))
 
     for mount in mounts:
+        vcs_access.check_target(mount.target)
         if Path(mount.target).is_relative_to("/workspace") and not Path(
             mount.target
         ).is_relative_to(f"/workspace/{root.name}"):

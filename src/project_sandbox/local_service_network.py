@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import subprocess
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
+from . import host_tools
 from .container_cli import APPLE_CONTAINER, CHROOT, DOCKER, PODMAN, Runtime
 
 if TYPE_CHECKING:
@@ -306,7 +306,7 @@ def apple_setup_notice(label: str) -> str:
 
 
 def _runtime_info(runtime: Runtime) -> dict:
-    proc = subprocess.run(
+    proc = host_tools.run(
         runtime.argv("info", "--format", "json"),
         check=False,
         capture_output=True,
@@ -382,7 +382,7 @@ def _docker_is_desktop(info: dict) -> bool:
 
 
 def _bridge_gateway(runtime: Runtime) -> str:
-    proc = subprocess.run(
+    proc = host_tools.run(
         runtime.argv(
             "network",
             "inspect",

@@ -247,14 +247,25 @@ def _backend_source(repo: Path) -> tuple[Path, bool] | None:
         return None
 
     source = repo / ".git"
-    absolute = vcs_pointers.check(
-        pointer,
-        source,
-        recovery="Review or restore the original jj repository metadata.",
-    )
-    with generated_files.directory(source):
+    internal = store / "git"
+    try:
+        value = vcs_pointers.read(pointer)
+        if os.path.normpath(value) == "git" and vcs_pointers.matches(
+            pointer, value, internal
+        ):
+            with generated_files.directory(internal):
+                pass
+            return None  # The store mount already exposes the internal backend.
+        if vcs_pointers.matches(pointer, value, source):
+            with generated_files.directory(source):
+                pass
+            return source, Path(value).is_absolute()
+    except (OSError, ValueError, RuntimeError):
         pass
-    return source, absolute
+    raise ValueError(
+        f"Unexpected VCS pointer {pointer}; expected {source} or the internal "
+        "backend via the relative git target. Review or restore the original jj repository metadata."
+    )
 
 
 def finalize(

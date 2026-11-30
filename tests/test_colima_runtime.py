@@ -226,7 +226,7 @@ class ContextQualifiedArgvTests(TestCase):
             seen.append(list(argv))
             return InfoProc() if "info" in argv else Proc()
 
-        with patch("project_sandbox.local_service_network.subprocess.run", fake_run):
+        with patch("project_sandbox.local_service_network.host_tools.run", fake_run):
             local_service_network._bridge_gateway(colima_runtime())
             local_service_network._runtime_info(colima_runtime())
         for argv in seen:

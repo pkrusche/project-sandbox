@@ -8,6 +8,7 @@ import os
 import stat
 import sys
 import uuid
+from collections.abc import Generator
 from pathlib import Path
 
 from . import config_watch, generated_files, host_locks, mount_storage
@@ -17,26 +18,29 @@ _STATE_LOCK = "repo-config"
 _LEASE_LOCK = "repo-config-session"
 
 
+def _state_root() -> Path:
+    return mount_storage.storage_root().parent / "repo-config"
+
+
 def _state_path(project: Path) -> Path:
-    return (
-        mount_storage.project_dir(
-            project, root=mount_storage.storage_root().parent / "repo-config"
-        )
-        / "baseline.json"
-    )
+    return mount_storage.project_dir(project, root=_state_root()) / "baseline.json"
 
 
 def _read_state(path: Path) -> dict:
     try:
-        return json.loads(generated_files.read_text(path, single_link=True))
+        with mount_storage.directory(path.parent, root=_state_root()):
+            return json.loads(generated_files.read_text(path, single_link=True))
     except FileNotFoundError:
         return {"sessions": [], "files": {}, "flags": {}}
 
 
 def _save(path: Path, state: dict) -> None:
-    with mount_storage.directory(path.parent, root=path.parent, create=True):
-        pass
-    generated_files.write_text(path, json.dumps(state), mode=0o600)
+    with mount_storage.directory(
+        path.parent, root=_state_root(), create=True
+    ) as parent:
+        generated_files.write_bytes_at(
+            parent, path.name, json.dumps(state).encode(), mode=0o600
+        )
 
 
 def _repo_dirs(project: Path, workspace: Path) -> list[Path]:
@@ -232,8 +236,8 @@ def _set_flags(state_path: Path, state: dict, paths: list[Path]) -> bool:
     return True
 
 
-def _clear_flags(state: dict) -> None:
-    for pathname, identity in state["flags"].items():
+def _clear_flags(flags: dict[str, list[int]]) -> None:
+    for pathname, identity in flags.items():
         path = Path(pathname)
         try:
             with generated_files.directory(path.parent) as parent:
@@ -251,7 +255,6 @@ def _clear_flags(state: dict) -> None:
                     _fchflags(fd, info.st_flags & ~stat.UF_IMMUTABLE)
         except FileNotFoundError:
             pass
-    state["flags"].clear()
 
 
 def _reap(project: Path, state_path: Path, state: dict) -> list[config_watch.Change]:
@@ -270,7 +273,7 @@ def _reap(project: Path, state_path: Path, state: dict) -> list[config_watch.Cha
             state["sessions"] = running
             _save(state_path, state)
         return []
-    _clear_flags(state)
+    _clear_flags(state["flags"])
     changes = _changes(
         project, state, previous[-1] if previous else "recovery", restore=True
     )
@@ -283,49 +286,80 @@ def recover(project: Path, *, for_capture: bool = False) -> list[config_watch.Ch
     if not os.path.lexists(state_path):
         return []
     with host_locks.path_lock(_STATE_LOCK, project):
+        return _recover(project, state_path, for_capture=for_capture)
+
+
+def _recover(
+    project: Path, state_path: Path, *, for_capture: bool
+) -> list[config_watch.Change]:
+    state = _read_state(state_path)
+    if not state["sessions"]:
+        return []
+    changes = _reap(project, state_path, state)
+    if (
+        for_capture
+        and os.path.lexists(state_path)
+        and _changes(project, state, "active", restore=False)
+    ):
+        raise ValueError(
+            "Another full-access session changed repository config. Wait for it to finish before using host Git or jj."
+        )
+    return changes
+
+
+@contextlib.contextmanager
+def branch_operation(
+    project: Path,
+    *,
+    removing_workspace: Path | None = None,
+    removing_entry: Path | None = None,
+) -> Generator[None, None, None]:
+    """Serialize host branch operations with repository config recovery."""
+    state_path = _state_path(project)
+    with host_locks.path_lock(_STATE_LOCK, project):
+        config_watch.print_changes(_recover(project, state_path, for_capture=True))
+        if removing_workspace is None:
+            yield
+            return
         state = _read_state(state_path)
         if not state["sessions"]:
-            return []
-        changes = _reap(project, state_path, state)
-        if (
-            for_capture
-            and os.path.lexists(state_path)
-            and _changes(
-                project,
-                state,
-                "active",
-                restore=False,
-            )
-        ):
-            raise ValueError(
-                "Another full-access session changed repository config. Wait for it to finish before using host Git or jj."
-            )
-        return changes
-
-
-def retire_workspace(project: Path, workspace: Path, entry: Path | None) -> None:
-    """Forget baseline entries that a successful host capture removed itself."""
-    state_path = _state_path(project)
-    if not os.path.lexists(state_path) or os.path.lexists(workspace):
-        return
-    with host_locks.path_lock(_STATE_LOCK, project):
-        state = _read_state(state_path)
-        if not state["sessions"] or os.path.lexists(workspace):
+            yield
             return
-        roots = [
-            path
-            for path in (workspace, entry)
-            if path is not None and not os.path.lexists(path)
-        ]
-        names = [
-            name
-            for name in state["files"]
+        roots = (
+            (removing_workspace,)
+            if removing_entry is None
+            else (removing_workspace, removing_entry)
+        )
+        flags = {
+            name: identity
+            for name, identity in state["flags"].items()
             if any(Path(name).is_relative_to(root) for root in roots)
-        ]
-        for name in names:
-            del state["files"][name]
-            state["flags"].pop(name, None)
-        _save(state_path, state)
+        }
+        try:
+            _clear_flags(flags)
+            yield
+        finally:
+            removed = [root for root in roots if not os.path.lexists(root)]
+            retired = [
+                name
+                for name in state["files"]
+                if any(Path(name).is_relative_to(root) for root in removed)
+            ]
+            for name in retired:
+                del state["files"][name]
+                state["flags"].pop(name, None)
+            if retired:
+                _save(state_path, state)
+            # A failed removal can leave the workspace in use by the shared
+            # repository. Restore the flags we temporarily lifted on its files.
+            if not _set_flags(
+                state_path,
+                state,
+                [Path(name) for name in flags if name in state["flags"]],
+            ):
+                print(
+                    "[W] Could not restore immutable flags on retained workspace config."
+                )
 
 
 def supports_file_binds(runtime: Runtime) -> bool:
@@ -345,16 +379,18 @@ class Protection:
         self.git_config: bytes | None = None
 
     def start(self) -> None:
-        files = _files(self.project, self.workspace)
-        if not files:
-            return
-        self.lease.enter_context(
-            host_locks.path_lock(
-                _LEASE_LOCK, self.state_path.parent / self.session, blocking=False
-            )
-        )
         try:
             with host_locks.path_lock(_STATE_LOCK, self.project):
+                files = _files(self.project, self.workspace)
+                if not files:
+                    return
+                self.lease.enter_context(
+                    host_locks.path_lock(
+                        _LEASE_LOCK,
+                        self.state_path.parent / self.session,
+                        blocking=False,
+                    )
+                )
                 state = _read_state(self.state_path)
                 if state["sessions"]:
                     config_watch.print_changes(
@@ -409,7 +445,7 @@ class Protection:
                     changes = _changes(self.project, state, self.session, restore=False)
                     _save(self.state_path, state)
                     return changes, not changes
-                _clear_flags(state)
+                _clear_flags(state["flags"])
                 changes = _changes(self.project, state, self.session, restore=True)
                 generated_files.remove(self.state_path)
                 return changes, True

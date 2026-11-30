@@ -21,7 +21,7 @@ class ImageIdentityTests(TestCase):
             with (
                 self.subTest(runtime=runtime.name),
                 patch.object(
-                    runtime_cli.subprocess,
+                    runtime_cli.host_tools,
                     "run",
                     return_value=Mock(stdout=json.dumps(payload)),
                 ) as inspect,
@@ -61,7 +61,7 @@ class ImageIdentityTests(TestCase):
                 with (
                     self.subTest(runtime=runtime.name, labels=labels),
                     patch.object(
-                        runtime_cli.subprocess,
+                        runtime_cli.host_tools,
                         "run",
                         return_value=Mock(stdout=json.dumps([payload])),
                     ) as inspect,
@@ -98,7 +98,7 @@ class ImageIdentityTests(TestCase):
             with (
                 self.subTest(payload=payload),
                 patch.object(
-                    runtime_cli.subprocess, "run", return_value=Mock(stdout=payload)
+                    runtime_cli.host_tools, "run", return_value=Mock(stdout=payload)
                 ),
             ):
                 with self.assertRaisesRegex(SystemExit, "refusing to launch"):
@@ -106,7 +106,7 @@ class ImageIdentityTests(TestCase):
         for error in (FileNotFoundError(), subprocess.CalledProcessError(1, "inspect")):
             with (
                 self.subTest(error=error),
-                patch.object(runtime_cli.subprocess, "run", side_effect=error),
+                patch.object(runtime_cli.host_tools, "run", side_effect=error),
             ):
                 with self.assertRaises(SystemExit):
                     runtime_cli.image_identity(runtime_cli.DOCKER, "shared")

@@ -92,9 +92,10 @@ mounts/
     `-- masks/<session-id>/empty/    # removed at session teardown
 ```
 
-Interactive sessions of a project share its history; headless sessions mount
-none. Dry runs create no host storage. Old `.project-sandbox/history` contents
-are not migrated.
+By default, interactive sessions of a project share Bash history in
+`history/shell/`. Claude history in `history/claude_projects/` requires
+`--persist-agent-history` in both interactive and headless sessions. Dry runs
+create no host storage. Old `.project-sandbox/history` contents are not migrated.
 
 ## Workspace masking
 

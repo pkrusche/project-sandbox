@@ -288,6 +288,27 @@ class JjWorkspaceSetupTests(unittest.TestCase):
         # Workspace directory should have jj state
         self.assertTrue((ws.path / ".jj").exists())
 
+    @requires_jj_046
+    def test_non_colocated_backend_is_covered_by_the_store_mount(self) -> None:
+        project = self.root / "standalone"
+        subprocess.run(
+            ["jj", "git", "init", "--no-colocate", str(project)],
+            check=True,
+            capture_output=True,
+        )
+        ws = jj_workspace_mod.setup(project, "task")
+        assert ws.lease is not None
+        self.addCleanup(ws.lease.close)
+        store, target = jj_workspace_mod.repo_store_mount(project, ws.path)
+        self.assertEqual((store / "store/git_target").read_text().strip(), "git")
+        self.assertTrue((store / "store/git").is_dir())
+        self.assertEqual(target, "/standalone/.jj/repo")
+        self.assertIsNone(jj_workspace_mod.git_backend_mount(project, ws.path))
+
+        layout = cli.vcs_access.inspect(ws.path)
+        mounts = {mount.target: mount.source for mount in layout.mounts}
+        self.assertEqual(mounts[target], store)
+
     def test_setup_does_not_colocate_a_git_worktree(self) -> None:
         """Regression: jj >= 0.46 colocates new workspaces with a Git worktree
         whose relative `.git` gitdir cannot resolve from /workspace in the

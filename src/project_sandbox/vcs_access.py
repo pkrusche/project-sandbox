@@ -56,7 +56,9 @@ _CREDENTIAL_PATHS = (
 
 
 def check_target(target: str) -> None:
-    path = Path(target)
+    path = Path(posixpath.normpath(target))
+    if path.anchor == "//":
+        path = Path("/", *path.parts[1:])
     if (
         not path.is_absolute()
         or path == Path("/")
@@ -69,10 +71,14 @@ def check_target(target: str) -> None:
 
 
 def check_pointer_source(
-    workspace: Path, path: Path, source: Path, target: str
+    workspace: Path, path: Path, source: Path, target: str, *, relative: bool = False
 ) -> None:
     check_target(target)
-    if not Path(target).is_relative_to("/workspace") and target != str(source):
+    if (
+        not relative
+        and not Path(target).is_relative_to("/workspace")
+        and target != str(source)
+    ):
         raise ValueError(f"Invalid VCS metadata mount target {target} from {path}")
     home = Path.home().resolve()
     protected = [(home / relative).resolve() for relative in _CREDENTIAL_PATHS]
@@ -190,12 +196,16 @@ def inspect(workspace: Path) -> Layout:
 
     def pointer(path: Path, guest_parent: str, *, gitfile=False) -> tuple[Path, str]:
         raw = vcs_pointers.read(path, gitfile=gitfile)
+        relative = not Path(raw).is_absolute()
+        host_path = path.parent / raw
         try:
-            source = (path.parent / raw).resolve(strict=True)
+            source = host_path.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise ValueError(f"Invalid VCS pointer {path}: {exc}") from exc
-        target = posixpath.normpath(posixpath.join(guest_parent, raw))
-        check_pointer_source(workspace, path, source, target)
+        if relative and Path(os.path.normpath(host_path)) != source:
+            raise ValueError(f"Relative VCS pointer {path} resolves through a symlink")
+        target = posixpath.normpath("/" + posixpath.join(guest_parent, raw).lstrip("/"))
+        check_pointer_source(workspace, path, source, target, relative=relative)
         return source, target
 
     def git_store(source: Path, target: str, *, origin: Path | None = None) -> None:

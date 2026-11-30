@@ -8767,8 +8767,8 @@ class LocalForwarderDryRunTests(TestCase):
                     cli.config_agents, "_agent_host_paths", return_value=paths
                 ),
                 patch.object(
-                    cli.local_service_network.subprocess,
-                    "run",
+                    cli.local_service_network,
+                    "_runtime_info",
                     side_effect=AssertionError("runtime probed"),
                 ),
                 patch(
