@@ -621,7 +621,12 @@ def test_branch_gitfile_and_commondir_cannot_redirect(tmp_path, monkeypatch):
                         "python:3.12-slim",
                     ]
                 )
-        gitfile.write_text(f"gitdir: {wt.entry}\n")
+        subprocess.run(
+            ["git", "-C", str(project), "worktree", "repair", str(wt.path)],
+            check=True,
+            capture_output=True,
+        )
+        assert gitfile.read_text().strip() == f"gitdir: {wt.entry}"
         common = project / ".git"
         (wt.entry / "commondir").write_text(str(common.parent))
         with pytest.raises(ValueError, match=r"commondir"):

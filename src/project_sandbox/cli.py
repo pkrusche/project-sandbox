@@ -666,16 +666,7 @@ def _main_scoped(
 ) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv[:1] in (["sessions"], ["doctor"], ["colima"]):
-        cwd = Path.cwd()
-        root = next(
-            (
-                p
-                for p in (cwd, *cwd.parents)
-                if (p / ".git").exists() or (p / ".jj").exists()
-            ),
-            cwd,
-        )
-        host_tools.add_untrusted_roots(root)
+        host_tools.add_caller_project()
     if raw_argv[:1] == ["sessions"]:
         return _sessions_command(raw_argv[1:])
     if raw_argv[:1] == ["doctor"]:
@@ -768,9 +759,9 @@ def _main_scoped(
         project.parent / f"{project.name}-worktrees",
         project.parent / f"{project.name}-workspaces",
     )
-    if _worktree_dir(args) is not None:
+    if worktree_root := _worktree_dir(args):
         host_tools.add_untrusted_roots(
-            planned_workspace.parent if args.branch else _worktree_dir(args)
+            planned_workspace.parent if args.branch else worktree_root
         )
     # Check user mounts before inspecting sidecar state or creating a worktree.
     # Auto selection is checked again against the runtime actually used.
@@ -1895,6 +1886,16 @@ def _main_scoped(
                         invocation.capture = captured
                         if captured.cleanup_error:
                             invocation.cleanup_failed(captured.cleanup_error)
+                        elif captured.status == "captured":
+                            cleanup(
+                                "retire removed workspace config",
+                                repo_config.retire_workspace,
+                                project,
+                                workspace,
+                                wt.entry
+                                if isinstance(wt, worktree_mod.Worktree)
+                                else None,
+                            )
                 else:
                     invocation.legacy_change_id = None
             elif capture_safe and isinstance(wt, jj_workspace_mod.JjWorkspace):
@@ -1907,6 +1908,7 @@ def _main_scoped(
 
 def _check_capture_metadata(project, workspace, worktree, layout) -> bool:
     try:
+        repo_config.recover(project, for_capture=True)
         _vcs_layout_for_session(
             project, workspace, worktree, preview=False, restricted=False
         )
@@ -4167,7 +4169,6 @@ def _vcs_layout_for_session(
         files = frozenset((root,))
 
     for mount in mounts:
-        vcs_access.check_target(mount.target)
         if Path(mount.target).is_relative_to("/workspace") and not Path(
             mount.target
         ).is_relative_to(f"/workspace/{root.name}"):

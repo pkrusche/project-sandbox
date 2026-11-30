@@ -77,7 +77,9 @@ def bind_command(
     # Use the selected local endpoint for this launch and its existing timeout
     # cleanup, even if the ambient Docker context changes.
     return [
-        *container_cli.DOCKER.argv("--host", f"unix://{endpoint['socket']}"),
+        command[0],
+        "--host",
+        f"unix://{endpoint['socket']}",
         *command[len(runtime.argv()) :],
     ]
 

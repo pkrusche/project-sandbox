@@ -67,7 +67,11 @@ fi
 # Apple's `container` build VM cannot read the macOS per-user temp dir
 # ($TMPDIR, /var/folders/...), so keep the throwaway project under the repo's
 # gitignored .project-sandbox/ tree (same reason as the other e2e scripts).
-TMP_BASE="$ROOT/.project-sandbox/e2e"
+if [ "$WITH_CONTAINER" = 1 ]; then
+  TMP_BASE="$ROOT/.project-sandbox/e2e"
+else
+  TMP_BASE="${TMPDIR:-/tmp}"
+fi
 mkdir -p "$TMP_BASE"
 TMP_PROJECT="$(mktemp -d "$TMP_BASE/dockerfile-tamper-e2e.XXXXXX")"
 cleanup() {

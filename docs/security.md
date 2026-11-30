@@ -311,7 +311,8 @@ exec-capable keys found in the quarantined file. If a launcher dies, the
 next launch or `project-sandbox doctor` in the repository recovers its
 baseline after the last lease ends. To clear a stale flag manually after
 confirming the session has ended, run `chflags nouchg <protected-file>` on
-macOS.
+macOS. Branch capture leaves the workspace in place if another full-access
+session still has changes to protected config.
 
 Every session also reports changes to watched agent and IDE paths, including
 Claude settings, MCP config, Codex, Pi, OpenCode, VS Code, JetBrains and

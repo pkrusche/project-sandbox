@@ -196,8 +196,9 @@ def test_container_keeps_existing_hooks_but_blocks_metadata_edits():
     binary = {"apple-container": "container", "chroot": "unshare"}.get(runtime, runtime)
     if not shutil.which(binary):
         pytest.skip(f"{binary} is unavailable")
+    parent = Path.cwd() if runtime in {"apple-container", "colima"} else None
     with tempfile.TemporaryDirectory(
-        prefix="config-protection-", dir=Path.cwd()
+        prefix="config-protection-", dir=parent
     ) as directory:
         root = Path(directory)
         project = root / "project"
@@ -366,3 +367,27 @@ def test_live_restore_only_paths(project, tmp_path, method, code):
         "config",
         ".mcp.json",
     }
+
+
+def test_overlapping_baseline_forgets_workspace_removed_by_host_capture(
+    project, tmp_path
+):
+    workspace = tmp_path / "branch"
+    (workspace / ".jj").mkdir(parents=True)
+    (workspace / ".jj/workspace-config-id").write_text("branch-config")
+    branch = repo_config.Protection(project, workspace, "branch", container_cli.CHROOT)
+    main = repo_config.Protection(project, project, "main", container_cli.CHROOT)
+    branch.start()
+    main.start()
+    try:
+        assert branch.finish() == ([], True)
+        shutil.rmtree(workspace)
+        repo_config.retire_workspace(project, workspace, None)
+        (project / ".jj/repo/config-id").write_text("changed")
+        changes, safe = main.finish()
+        assert safe
+        assert [change["path"] for change in changes] == ["repo/config-id"]
+        assert (project / ".jj/repo/config-id").read_bytes() == b"original-id"
+    finally:
+        branch.finish()
+        main.finish()

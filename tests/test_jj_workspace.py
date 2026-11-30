@@ -389,7 +389,7 @@ class JjWorkspaceSetupTests(unittest.TestCase):
                     )
             finally:
                 path.write_bytes(before)
-        self.assertIsNotNone(ws.lease)
+        assert ws.lease is not None
         ws.lease.close()
 
     def test_setup_default_workspace_dir(self) -> None:

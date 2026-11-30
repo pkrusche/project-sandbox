@@ -12,10 +12,14 @@
 | [Harden host command execution](openspec/changes/archive/2026-11-30-harden-host-command-execution/proposal.md) | Complete. Host tool resolution, neutral working directory, Git and jj overrides, and the doctor check are in place. | Unit tests and the Git/jj chroot workflows passed. |
 | [Derive VCS mounts from host-known paths](openspec/changes/derive-vcs-mounts-from-host/proposal.md) | Branch mounts use the main repository and registered worktree layout. In-place read-only sessions check metadata structure, back-references and protected paths. | Git and jj chroot branch workflows passed. Run the pointer-refusal security e2e on Docker and Apple `container`. |
 | [Protect host-executed project config](openspec/changes/protect-host-executed-project-config/proposal.md) | Full-session metadata binds, shared config restoration and quarantine, and watched-path reporting are implemented. | Linux/chroot fixtures cover restoration and reports. Verify live binds on Docker, Podman and Apple `container`, macOS flag recovery, and the Colima immutable-flag spike. Colima uses restoration until verified. |
-| [Opt-in agent history](openspec/changes/opt-in-agent-history/proposal.md) | Claude history is temporary by default. The flag restores the read-write mount for interactive and headless sessions. | Verify isolation and persistence in live Docker and Podman sessions. |
+| [Opt-in agent history](openspec/changes/opt-in-agent-history/proposal.md) | Claude history is temporary by default. The flag restores the read-write mount for interactive and headless sessions. | Live chroot verified isolation, byte-identical saved history after a default run, and opt-in persistence. Run the security test on Docker and Podman. |
 
 ### Decisions and verification blockers
 
+- On 2026-11-30, all six applicable chroot end-to-end suites passed in the
+  development sandbox. Live chroot checks also covered config restoration on
+  exit, timeout and Ctrl-C. This sandbox has no Docker, Podman, Apple
+  `container`, or Colima runtime for the checks in the table.
 - The Linux development host runs Docker 29.9.3, rootless Podman 5.4.2
   (cgroup v2, netavark) and the chroot runtime. On 2026-11-29 the
   full e2e matrix passed on Docker, Podman and chroot (colima skipped);

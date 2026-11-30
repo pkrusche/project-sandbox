@@ -13,7 +13,7 @@
 ## 3. Docs and integration
 
 - [x] 3.1 Describe the rules and the refusal messages in `docs/vcs-access.md` and `docs/security.md`. Verify the documented recovery commands on a fixture, and that `uv run pytest -q`, `uv run ruff check src scripts tests` and `uv run python -m compileall -q src tests` pass.
-- [ ] 3.2 Extend the security e2e suite with a jj `--branch` case that plants both pointers in one session and asserts the next launch is refused. Verify it passes on Docker and Apple `container`.
+- [ ] 3.2 Extend the security e2e suite with a jj `--branch` case that plants both pointers in one session and asserts the next launch is refused. The test is implemented. Verify it passes on Docker and Apple `container`.
 
 ## Workflow follow-up
 

@@ -27,6 +27,7 @@ from . import (
     egress_policy,
     egress_relay,
     egress_sidecar,
+    host_tools,
     sidecar_image,
 )
 
@@ -476,27 +477,29 @@ def main(
     context: Callable[[container_cli.Runtime], Context] | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
-    try:
-        runtime = container_cli.select_runtime(
-            args.runtime, colima_profile=getattr(args, "colima_profile", None)
-        )
-        if runtime.context is not None:
-            container_cli.verify_colima_profile(runtime)
-        ctx = context(runtime) if context is not None else Context(runtime)
-        return COMMANDS[args.command](ctx, args)
-    except (
-        OperationalError,
-        egress_sidecar.SidecarError,
-        egress_policy.EgressPolicyError,
-        egress_relay.RelayError,
-    ) as exc:
-        print(f"{PROG}: {exc}", file=sys.stderr)
-        return 1
-    except SystemExit as exc:
-        if isinstance(exc.code, str):  # runtime selection and lock errors
-            print(f"{PROG}: {exc.code}", file=sys.stderr)
+    with host_tools.launch_scope():
+        host_tools.add_caller_project()
+        try:
+            runtime = container_cli.select_runtime(
+                args.runtime, colima_profile=getattr(args, "colima_profile", None)
+            )
+            if runtime.context is not None:
+                container_cli.verify_colima_profile(runtime)
+            ctx = context(runtime) if context is not None else Context(runtime)
+            return COMMANDS[args.command](ctx, args)
+        except (
+            OperationalError,
+            egress_sidecar.SidecarError,
+            egress_policy.EgressPolicyError,
+            egress_relay.RelayError,
+        ) as exc:
+            print(f"{PROG}: {exc}", file=sys.stderr)
             return 1
-        raise
+        except SystemExit as exc:
+            if isinstance(exc.code, str):  # runtime selection and lock errors
+                print(f"{PROG}: {exc.code}", file=sys.stderr)
+                return 1
+            raise
 
 
 if __name__ == "__main__":  # pragma: no cover

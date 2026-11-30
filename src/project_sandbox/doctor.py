@@ -124,7 +124,7 @@ def check_apple_container() -> list[Check]:
                 section,
                 runtime.name,
                 INFO,
-                f"{runtime.binary} not found on PATH",
+                host_tools.missing_message(runtime.binary),
                 "Install from https://github.com/apple/container/releases",
             )
         ]
@@ -277,7 +277,7 @@ def check_git() -> list[Check]:
                 "vcs",
                 "git",
                 FAIL,
-                "not found on PATH",
+                host_tools.missing_message("git"),
                 "Install git; it supplies the sandbox identity and --branch worktrees",
             )
         ]
@@ -316,7 +316,7 @@ def check_jj() -> Check:
             "vcs",
             "jj",
             INFO,
-            "not found on PATH",
+            host_tools.missing_message("jj"),
             "Needed only for --branch in jj repositories",
         )
     probe = _run(["jj", "--version"])

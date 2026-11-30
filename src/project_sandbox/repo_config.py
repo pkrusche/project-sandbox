@@ -241,7 +241,7 @@ def _clear_flags(state: dict) -> None:
             if [
                 current.st_dev,
                 current.st_ino,
-            ] != identity or not current.st_flags & stat.UF_IMMUTABLE:
+            ] != identity or not getattr(current, "st_flags", 0) & stat.UF_IMMUTABLE:
                 continue
             with _flag_file(path) as (fd, info):
                 if [
@@ -301,6 +301,31 @@ def recover(project: Path, *, for_capture: bool = False) -> list[config_watch.Ch
                 "Another full-access session changed repository config. Wait for it to finish before using host Git or jj."
             )
         return changes
+
+
+def retire_workspace(project: Path, workspace: Path, entry: Path | None) -> None:
+    """Forget baseline entries that a successful host capture removed itself."""
+    state_path = _state_path(project)
+    if not os.path.lexists(state_path) or os.path.lexists(workspace):
+        return
+    with host_locks.path_lock(_STATE_LOCK, project):
+        state = _read_state(state_path)
+        if not state["sessions"] or os.path.lexists(workspace):
+            return
+        roots = [
+            path
+            for path in (workspace, entry)
+            if path is not None and not os.path.lexists(path)
+        ]
+        names = [
+            name
+            for name in state["files"]
+            if any(Path(name).is_relative_to(root) for root in roots)
+        ]
+        for name in names:
+            del state["files"][name]
+            state["flags"].pop(name, None)
+        _save(state_path, state)
 
 
 def supports_file_binds(runtime: Runtime) -> bool:
@@ -440,17 +465,18 @@ def mounts(
                 else:
                     generated_files.validate_dir(leaf)
                 result[f"{target}/{name}"] = MountSpec(leaf, f"{target}/{name}", True)
-            if bind_files:
-                files = _files(path.parent, path.parent)
-                for leaf in files:
-                    if leaf.is_relative_to(path) and _regular_config(leaf):
-                        relative = leaf.relative_to(path)
-                        parents = list(relative.parents)[:-1]
-                        for parent in reversed(parents):
-                            point = f"{target}/{parent}"
-                            result[point] = MountSpec(path / parent, point)
-                        point = f"{target}/{relative}"
-                        result[point] = MountSpec(leaf, point, True)
+            files = _files(path.parent, path.parent)
+            for leaf in files:
+                if not leaf.is_relative_to(path) or not _regular_config(leaf):
+                    continue
+                relative = leaf.relative_to(path)
+                parents = list(relative.parents)[:-1]
+                for parent in reversed(parents):
+                    point = f"{target}/{parent}"
+                    result[point] = MountSpec(path / parent, point)
+                if bind_files:
+                    point = f"{target}/{relative}"
+                    result[point] = MountSpec(leaf, point, True)
         elif (
             bind_files
             and path.parent.name == "worktrees"

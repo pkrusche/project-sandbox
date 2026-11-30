@@ -11,7 +11,7 @@ import os
 import stat
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -71,13 +71,16 @@ class HostToolsCase(TestCase):
     def calls(self) -> list[tuple[str, str]]:
         if not self.log.exists():
             return []
-        return [
-            tuple(line.split("\t", 1))  # type: ignore[misc]
-            for line in self.log.read_text(encoding="utf-8").splitlines()
-        ]
+        calls = []
+        for line in self.log.read_text(encoding="utf-8").splitlines():
+            program, cwd = line.split("\t", 1)
+            calls.append((program, cwd))
+        return calls
 
     @contextlib.contextmanager
-    def env(self, *entries: str, cwd: Path | None = None) -> Iterator[None]:
+    def env(
+        self, *entries: str, cwd: Path | None = None
+    ) -> Generator[None, None, None]:
         previous = os.getcwd()
         with patch.dict(os.environ, {"PATH": os.pathsep.join(entries)}):
             os.chdir(cwd or self.project)
@@ -128,6 +131,14 @@ class ResolveTests(HostToolsCase):
         (self.trusted / "gh").symlink_to(target)
         with self.env(str(self.trusted)):
             self.assertIsNone(host_tools.resolve("gh"))
+
+    def test_path_entry_symlink_controlled_by_project_is_ignored(self) -> None:
+        project_bin = self.project / "support"
+        project_bin.symlink_to(self.trusted, target_is_directory=True)
+        stub = self.stub("git")
+        with self.env(str(project_bin), str(self.trusted)):
+            self.assertEqual(host_tools.resolve("git"), str(stub))
+            self.assertEqual(host_tools.trusted_path_entries(), [str(self.trusted)])
 
     def test_session_directory_root_is_untrusted(self) -> None:
         sessions = self.root / "project-workspaces"

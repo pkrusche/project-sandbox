@@ -118,6 +118,7 @@ def metadata_paths(
     repo: Path, workspace: Path, *, entry: Path | None = None, preview: bool = False
 ) -> tuple[Path, str, str]:
     """Derive the expected entry from the workspace name and checked backrefs."""
+    workspace = workspace.parent.resolve() / workspace.name
     common = repo / ".git"
     gitfile = workspace / ".git"
     recovery = vcs_pointers.git_recovery(repo, workspace)

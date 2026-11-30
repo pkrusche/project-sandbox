@@ -405,7 +405,7 @@ def init(
         )
         return 0
     if which("colima") is None:
-        raise ProfileError("colima is not on PATH")
+        raise ProfileError(host_tools.missing_message("colima"))
     if profile in profile_names(run):
         raise ProfileError(
             f"Colima profile {profile!r} already exists. `colima init` never "
@@ -435,7 +435,7 @@ def add_root(
     profile = args.colima_profile
     runtime = container_cli.colima_runtime(profile)
     if which("colima") is None:
-        raise ProfileError("colima is not on PATH")
+        raise ProfileError(host_tools.missing_message("colima"))
     exports = colima_mounts.exported_mounts(runtime, run=run, which=which)
     if exports is None:
         raise ProfileError(

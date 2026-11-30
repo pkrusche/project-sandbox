@@ -7,7 +7,7 @@
 ## 2. Opt-in
 
 - [x] 2.1 Add `--persist-agent-history`: mount the directory read-write at `HISTORY_CLAUDE_PROJECTS_TARGET` for interactive and headless sessions, and show the mode in `--dry-run`. Verify with CLI tests with and without the flag, and that dry-run creates no history directory.
-- [ ] 2.2 Add an e2e check that, without the flag, a session sees no file from the persisted history and a memory file it writes does not persist, and the persisted history is byte-identical afterwards; with the flag, earlier files are visible and new ones persist. Verify on Docker and Podman.
+- [ ] 2.2 Add an e2e check that, without the flag, a session sees no file from the persisted history and a memory file it writes does not persist, and the persisted history is byte-identical afterwards; with the flag, earlier files are visible and new ones persist. The security test is implemented and the scenario passed on chroot. Verify on Docker and Podman.
 - [x] 2.3 Document the default, the flag and what changes for existing users in `docs/usage.md` and `docs/security.md`, add the BREAKING note to the CHANGELOG, and update the ROADMAP and TODO history items. Verify that `uv run pytest -q`, `uv run ruff check src scripts tests` and `uv run python -m compileall -q src tests` pass.
 
 ## Workflow follow-up

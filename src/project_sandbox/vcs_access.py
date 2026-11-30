@@ -356,7 +356,6 @@ def validate(
                 f"Extra mount overlaps protected VCS target: {mount.target}"
             )
     for mount in layout.mounts:
-        check_target(mount.target)
         text = str(mount.source) + mount.target
         if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
             raise ValueError("Restricted VCS mounts cannot encode control characters")

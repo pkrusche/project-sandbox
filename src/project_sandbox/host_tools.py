@@ -28,7 +28,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +66,20 @@ def add_untrusted_roots(*roots: Path) -> None:
         os.environ["PATH"] = os.pathsep.join(trusted_path_entries())
 
 
+def add_caller_project() -> None:
+    cwd = Path.cwd()
+    root = next(
+        (
+            path
+            for path in (cwd, *cwd.parents)
+            if (path / ".git").exists() or (path / ".jj").exists()
+        ),
+        None,
+    )
+    if root is not None:
+        add_untrusted_roots(root)
+
+
 def reset() -> None:
     """Forget the untrusted roots (tests, new launches)."""
     global _untrusted_roots
@@ -77,20 +91,26 @@ def _entry_skip_reason(entry: str) -> str | None:
         return "empty"
     if not os.path.isabs(entry):
         return "relative"
-    if _is_within(_real(Path(entry)), _untrusted_roots):
+    directory = Path(os.path.normpath(entry))
+    if any(
+        _is_within(path, _untrusted_roots) for path in (directory, _real(directory))
+    ):
         return "inside the project or a session directory"
     return None
 
 
-def trusted_path_entries(path: str | None = None) -> list[str]:
+def _raw_path() -> str:
+    if _restricting:
+        return _original_path or ""
+    return os.environ.get("PATH", os.defpath)
+
+
+def trusted_path_entries() -> list[str]:
     """The ``PATH`` entries a host tool may be found through, in order."""
-    raw = (
-        (_original_path or "" if _restricting else os.environ.get("PATH", os.defpath))
-        if path is None
-        else path
-    )
     return [
-        entry for entry in raw.split(os.pathsep) if _entry_skip_reason(entry) is None
+        entry
+        for entry in _raw_path().split(os.pathsep)
+        if _entry_skip_reason(entry) is None
     ]
 
 
@@ -130,8 +150,7 @@ def skipped_matches(name: str) -> list[str]:
     Used to explain a missing tool, e.g. ``". (relative)"``.
     """
     reasons = []
-    raw_path = _original_path if _restricting else os.environ.get("PATH", os.defpath)
-    for entry in (raw_path or "").split(os.pathsep):
+    for entry in _raw_path().split(os.pathsep):
         reason = _entry_skip_reason(entry)
         candidate = shutil.which(name, path=entry or os.curdir)
         if (
@@ -206,7 +225,7 @@ def run(
 
 
 @contextlib.contextmanager
-def restricted_path() -> Iterator[None]:
+def restricted_path() -> Generator[None, None, None]:
     """Narrow ``os.environ["PATH"]`` to trusted entries; restore it afterwards.
 
     Covers the subprocesses that run tools by name (the container runtime and
@@ -232,7 +251,7 @@ def restricted_path() -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def launch_scope() -> Iterator[None]:
+def launch_scope() -> Generator[None, None, None]:
     """One launch: fresh untrusted roots and a restricted ``PATH``, undone after."""
     global _untrusted_roots
     previous = _untrusted_roots
