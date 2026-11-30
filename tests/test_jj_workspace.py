@@ -380,11 +380,16 @@ class JjWorkspaceSetupTests(unittest.TestCase):
         pointer = ws.path / ".jj/repo"
         store = self.repo / ".jj/repo"
         self.assertEqual(
-            pointer.read_text().strip(), os.path.relpath(store, pointer.parent)
+            pointer.read_text().strip(),
+            # jj writes the pointer between resolved paths (macOS /var -> /private/var).
+            os.path.relpath(store.resolve(), pointer.parent.resolve()),
         )
         backend = store / "store/git_target"
         self.assertEqual(backend.read_text().strip(), "../../../.git")
-        for path, expected in ((pointer, store), (backend, self.repo / ".git")):
+        for path, expected in (
+            (pointer, store.resolve()),
+            (backend, (self.repo / ".git").resolve()),
+        ):
             before = path.read_bytes()
             try:
                 path.write_text(str(expected))

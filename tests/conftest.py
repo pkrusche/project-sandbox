@@ -22,6 +22,7 @@ from project_sandbox import (
     host_locks,
     mount_storage,
     oauth_refresh,
+    repo_config,
     session_stop,
 )
 
@@ -99,4 +100,20 @@ def _no_live_runtime_endpoint(request):
         yield
         return
     with patch.object(session_stop, "launch_endpoint", return_value=None):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _no_host_immutable_flags():
+    # On macOS a session sets the real user-immutable flag on repository
+    # config. Tests that simulate an agent editing that config would hit EPERM,
+    # and flagged files survive pytest's tmp cleanup, so default-platform
+    # sessions behave as on Linux. Flag handling is tested with fchflags mocked
+    # or by passing an explicit platform.
+    real = repo_config.supports_file_flags
+
+    def linux_default(runtime, platform=None):
+        return real(runtime, platform or "linux")
+
+    with patch.object(repo_config, "supports_file_flags", side_effect=linux_default):
         yield

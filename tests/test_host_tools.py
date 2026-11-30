@@ -108,9 +108,11 @@ esac""",
             self.assertEqual(
                 local_service_network._bridge_gateway(runtime), "172.17.0.1"
             )
-            self.assertEqual(
-                self.calls(), [(str(binary), str(host_tools.neutral_dir()))] * 4
-            )
+            calls = self.calls()
+            self.assertEqual([program for program, _ in calls], [str(binary)] * 4)
+            for _, cwd in calls:
+                # Resolved comparison: on macOS /tmp is a symlink to /private/tmp.
+                self.assert_neutral(cwd)
         self.assertFalse(self.marker.exists())
 
     def test_doctor_reports_ignored_runtime_binaries(self):
