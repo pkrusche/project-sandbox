@@ -989,7 +989,16 @@ needs network access and image builds, and takes a few minutes. Its checks:
 - `recover`: `restart`, a sidecar detached behind its back, and `down` (which
   keeps both networks) all recover on the next launch.
 - `firewall`: `--egress firewall` on Colima uses the default bridge, reaches an
-  extra domain, denies an unlisted host, and has none of the private pieces.
+  extra domain, denies an unlisted host, has none of the private pieces, and
+  cannot connect over IPv6. The result notes whether the sandbox had a global
+  IPv6 address and default route; a default Colima VM has neither, so the
+  check then shows there is no IPv6 path rather than that the firewall blocks
+  one.
+- `policies`: concurrent `--no-build` sessions on one image each apply their
+  own mounted firewall policy. A sidecar session with `--sandbox-firewall`
+  runs next to one with `--no-sandbox-firewall` (NET_ADMIN kept or dropped,
+  sudo revoked in both), and two `--egress firewall` sessions with different
+  `--extra-domain` values each reach only their own domain.
 
 ```bash
 ./scripts/run-e2e-tests.sh --only colima --colima-profile work    # skipped if "work" is not running

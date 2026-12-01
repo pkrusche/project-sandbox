@@ -31,6 +31,11 @@ Checks (default: all):
               `status` and replaced by `up`.
   firewall    --egress firewall on Colima: the default bridge, an extra domain
               reachable, an unlisted host not, and none of the private pieces.
+  policies    concurrent --no-build sessions on one image each apply their own
+              mounted policy: a sidecar session with the sandbox firewall on
+              next to one with it off (NET_ADMIN kept or dropped, sudo revoked
+              in both), and two --egress firewall sessions with different
+              --extra-domain values that each reach only their own domain.
 
 The isolated check needs the firewall off before Colima's containment is
 verified, so it launches through a test-only wrapper that marks Colima as
@@ -78,7 +83,16 @@ from project_sandbox import colima_network, container_cli, egress_sidecar
 ALLOWED_HOST = "api.anthropic.com"  # an agent provider host, always allowed
 DENIED_HOST = "example.com"
 FIREWALL_DOMAIN = "pypi.org"
-CHECKS = ("launch", "isolated", "concurrent", "recover", "legacy", "firewall")
+OTHER_DOMAIN = "files.pythonhosted.org"  # the second direct-firewall session's
+CHECKS = (
+    "launch",
+    "isolated",
+    "concurrent",
+    "recover",
+    "legacy",
+    "firewall",
+    "policies",
+)
 OPT_IN_CHECKS = ("hardened",)
 HARDENED_PROFILE = "psbx-hardened-e2e"
 PROXY = f"http://{colima_network.ALIAS}:{colima_network.PROXY_PORT}"
@@ -147,6 +161,18 @@ out["direct_https_denied"] = via("https://" + cfg["denied"] + "/", None)
 
 out["public_tcp"] = tcp("1.1.1.1", 443)
 out["public_ipv6_tcp"] = tcp("2606:4700:4700::1111", 443, socket.AF_INET6)
+# Whether IPv6 had a path at all: a global address and a non-loopback default
+# route. Without them a failed IPv6 connection says nothing about the firewall.
+try:
+    out["ipv6_global_address"] = any(
+        line.split()[3] == "00" for line in open("/proc/net/if_inet6")
+    )
+    out["ipv6_default_route"] = any(
+        f[0] == "0" * 32 and f[1] == "00" and f[9] != "lo"
+        for f in (line.split() for line in open("/proc/net/ipv6_route"))
+    )
+except OSError:
+    out["ipv6_global_address"] = out["ipv6_default_route"] = False
 try:
     query = struct.pack(">HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\x07example\x03com\x00\x00\x01\x00\x01"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -527,7 +553,102 @@ def grade_firewall(probe: dict) -> list[Result]:
             probe.get("public_dns_udp") is False,
             str(probe.get("public_dns_udp")),
         ),
+        Result(
+            "firewall:public-ipv6-fails",
+            probe.get("public_ipv6_tcp") is False,
+            # Say whether the firewall had an IPv6 path to block at all.
+            f"{probe.get('public_ipv6_tcp')} "
+            f"(global address={probe.get('ipv6_global_address')}, "
+            f"default route={probe.get('ipv6_default_route')})",
+        ),
     ]
+
+
+POLICY_PROBE_SOURCE = r"""
+import json, subprocess, time, urllib.error, urllib.request
+
+cfg = __CONFIG__
+out = {"start": time.time()}
+
+def via(url, proxy):
+    handlers = [urllib.request.ProxyHandler({"http": proxy, "https": proxy} if proxy else {})]
+    try:
+        with urllib.request.build_opener(*handlers).open(url, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception as e:
+        return type(e).__name__
+
+caps = dict(line.split(":\t", 1) for line in open("/proc/self/status").read().splitlines() if ":\t" in line)
+out["net_admin"] = bool(int(caps.get("CapBnd", "0").strip(), 16) & (1 << 12))
+for key, argv in (("sudo_firewall", ["sudo", "-n", "/usr/local/bin/project-sandbox-init-firewall"]), ("sudo_true", ["sudo", "-n", "true"])):
+    try:
+        out[key] = subprocess.run(argv, capture_output=True, timeout=10).returncode
+    except Exception as e:
+        out[key] = type(e).__name__
+# Stay up long enough for the other session of the pair to be running too.
+time.sleep(cfg["hold"])
+out["fetch"] = {host: via("https://" + host + "/", cfg["proxy"]) for host in cfg["hosts"]}
+out["end"] = time.time()
+open("policy-probe.json", "w").write(json.dumps(out))
+"""
+
+
+def policy_probe_source(config: dict) -> str:
+    return POLICY_PROBE_SOURCE.replace("__CONFIG__", repr(config))
+
+
+def grade_policy(
+    tag: str,
+    probe: dict,
+    *,
+    net_admin: bool,
+    reachable: tuple[str, ...],
+    unreachable: tuple[str, ...] = (),
+) -> list[Result]:
+    """Grade one session of the ``policies`` check (pure)."""
+    fetched = probe.get("fetch") or {}
+    results = [
+        Result(
+            f"{tag}:net-admin-{'kept' if net_admin else 'dropped'}",
+            probe.get("net_admin") is net_admin,
+            str(probe.get("net_admin")),
+        ),
+        Result(
+            f"{tag}:sudo-revoked",
+            probe.get("sudo_firewall") not in (0, None)
+            and probe.get("sudo_true") not in (0, None),
+            f"firewall={probe.get('sudo_firewall')} true={probe.get('sudo_true')}",
+        ),
+    ]
+    for host in reachable:
+        results.append(
+            Result(
+                f"{tag}:reaches-{host}",
+                _is_status(fetched.get(host)),
+                str(fetched.get(host)),
+            )
+        )
+    for host in unreachable:
+        results.append(
+            Result(
+                f"{tag}:does-not-reach-{host}",
+                host in fetched and not _is_status(fetched[host]),
+                str(fetched.get(host)),
+            )
+        )
+    return results
+
+
+def grade_overlap(tag: str, first: dict, second: dict) -> Result:
+    """Both probes were running at the same time (pure; one VM clock)."""
+    try:
+        start = max(first["start"], second["start"])
+        end = min(first["end"], second["end"])
+    except (KeyError, TypeError):
+        return Result(f"{tag}:sessions-overlap", False, "probe times missing")
+    return Result(f"{tag}:sessions-overlap", start < end, f"{end - start:.1f}s")
 
 
 def grade_sidecar(
@@ -1157,6 +1278,103 @@ class Suite:
             )
         ]
         results += grade_firewall(probe)
+        self.record(results)
+
+    def check_policies(self) -> None:
+        # Build (or reuse) the image and start the sidecar once; every session
+        # below then runs with --no-build on that one image at the same time
+        # as its pair, so each can only have its own mounted policy.
+        warm = self.project("policies-warmup", self.config(proxy=PROXY))
+        run = self.launch(warm, "true")
+        results = [
+            Result(
+                "policies:warmup", run.returncode == 0, (run.stdout + run.stderr)[-300:]
+            )
+        ]
+        if run.returncode != 0:
+            return self.record(results)
+        pairs = (
+            (
+                "policies-sidecar",
+                # tag, egress, extra args, verified, proxy, net_admin, reach, deny
+                (
+                    ("fw-on", "sidecar", ("--sandbox-firewall",), False, PROXY,
+                     True, (ALLOWED_HOST,), ()),
+                    ("fw-off", "sidecar", ("--no-sandbox-firewall",), True, PROXY,
+                     False, (ALLOWED_HOST,), ()),
+                ),
+            ),
+            (
+                "policies-direct",
+                (
+                    ("a", "firewall", ("--extra-domain", FIREWALL_DOMAIN), False,
+                     None, True, (FIREWALL_DOMAIN,), (OTHER_DOMAIN,)),
+                    ("b", "firewall", ("--extra-domain", OTHER_DOMAIN), False,
+                     None, True, (OTHER_DOMAIN,), (FIREWALL_DOMAIN,)),
+                ),
+            ),
+        )  # fmt: skip
+        for pair, sessions in pairs:
+            projects = []
+            for (
+                name,
+                _egress,
+                _extra,
+                _verified,
+                proxy,
+                _admin,
+                reach,
+                deny,
+            ) in sessions:
+                path = self.work / f"{pair}-{name}"
+                path.mkdir()
+                (path / "README.md").write_text(f"# colima e2e {pair}-{name}\n")
+                (path / "probe.py").write_text(
+                    policy_probe_source(
+                        {"proxy": proxy, "hosts": [*reach, *deny], "hold": 40}
+                    )
+                )
+                projects.append(path)
+            outputs: dict[int, subprocess.CompletedProcess] = {}
+
+            def go(
+                i: int, sessions=sessions, projects=projects, outputs=outputs
+            ) -> None:
+                _name, egress, extra, verified, *_ = sessions[i]
+                outputs[i] = self.launch(
+                    projects[i],
+                    "python3 probe.py",
+                    "--no-build",
+                    *extra,
+                    egress=egress,
+                    verified=verified,
+                )
+
+            threads = [threading.Thread(target=go, args=(i,)) for i in (0, 1)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            probes = []
+            for i, (name, *_rest, admin, reach, deny) in enumerate(sessions):
+                tag = f"{pair}-{name}"
+                out = outputs[i]
+                results.append(
+                    Result(
+                        f"{tag}:exit-code",
+                        out.returncode == 0,
+                        (out.stdout + out.stderr)[-300:],
+                    )
+                )
+                try:
+                    probe = json.loads((projects[i] / "policy-probe.json").read_text())
+                except (OSError, ValueError):
+                    probe = {}
+                probes.append(probe)
+                results += grade_policy(
+                    tag, probe, net_admin=admin, reachable=reach, unreachable=deny
+                )
+            results.append(grade_overlap(pair, *probes))
         self.record(results)
 
 

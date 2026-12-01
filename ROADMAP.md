@@ -214,6 +214,18 @@ with `--vm-type qemu` and run
 `scripts/e2e-config-protection.py --runtime colima --colima-profile NAME`
 before documenting QEMU as supported.
 
+## IPv6 firewall verification gaps
+
+- **sysctl fallback.** When `ip6tables` is unavailable, the firewall helper
+  falls back to disabling IPv6 through sysctl. No e2e run has exercised this
+  path, because every supported image ships `ip6tables`. Testing it needs a
+  test-only image (or kernel) without `ip6tables`.
+- **IPv6-enabled Colima.** The Colima `launch` and `firewall` e2e checks confirm
+  that sandboxes cannot connect over IPv6 (2026-12-01). A default Colima VM has
+  only link-local IPv6 and Docker's bridge has IPv6 off, so this shows there is
+  no IPv6 path, not that the firewall blocks one. Rerun the checks on a profile
+  with IPv6 egress and IPv6 enabled in the VM's Docker daemon.
+
 ## Known issues
 
 - **Headless prompt that is exactly a subcommand name.** Prompts starting with

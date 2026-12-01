@@ -197,8 +197,17 @@ class GradeDenialAndFirewallTests(TestCase):
             "extra_https": 200,
             "direct_https_denied": "URLError",
             "public_dns_udp": False,
+            "public_ipv6_tcp": False,
         }
         self.assertEqual(failed(e2e.grade_firewall(probe)), [])
+        self.assertEqual(
+            failed(e2e.grade_firewall({**probe, "public_ipv6_tcp": True})),
+            ["firewall:public-ipv6-fails"],
+        )
+        missing = {k: v for k, v in probe.items() if k != "public_ipv6_tcp"}
+        self.assertEqual(
+            failed(e2e.grade_firewall(missing)), ["firewall:public-ipv6-fails"]
+        )
         self.assertEqual(
             failed(e2e.grade_firewall({**probe, "extra_https": "URLError"})),
             ["firewall:extra-domain-reachable"],
@@ -421,3 +430,74 @@ class GradeIsolatedTests(TestCase):
         self.assertIn("isolated", e2e.CHECKS)
         self.assertIn("legacy", e2e.CHECKS)
         self.assertIn("VERIFIED_CONTAINMENT", e2e.VERIFIED_WRAPPER)
+
+
+GOOD_DIRECT: dict[str, Any] = {
+    "start": 100.0,
+    "end": 145.0,
+    "net_admin": True,
+    "sudo_firewall": 1,
+    "sudo_true": 1,
+    "fetch": {"pypi.org": 200, "files.pythonhosted.org": "URLError"},
+}
+
+
+class GradePoliciesTests(TestCase):
+    def grade(self, probe: dict, **kwargs: Any) -> list[str]:
+        options = {
+            "net_admin": True,
+            "reachable": ("pypi.org",),
+            "unreachable": ("files.pythonhosted.org",),
+            **kwargs,
+        }
+        return failed(e2e.grade_policy("p", probe, **options))
+
+    def test_a_session_with_its_own_policy_passes(self) -> None:
+        self.assertEqual(self.grade(GOOD_DIRECT), [])
+
+    def test_the_other_sessions_domain_reachable_fails(self) -> None:
+        probe = {
+            **GOOD_DIRECT,
+            "fetch": {"pypi.org": 200, "files.pythonhosted.org": 200},
+        }
+        self.assertEqual(self.grade(probe), ["p:does-not-reach-files.pythonhosted.org"])
+
+    def test_an_unprobed_host_is_not_a_pass(self) -> None:
+        probe = {**GOOD_DIRECT, "fetch": {}}
+        self.assertEqual(
+            self.grade(probe),
+            ["p:reaches-pypi.org", "p:does-not-reach-files.pythonhosted.org"],
+        )
+
+    def test_the_firewall_mode_must_match_net_admin_and_revoke_sudo(self) -> None:
+        self.assertEqual(
+            self.grade(GOOD_DIRECT, net_admin=False), ["p:net-admin-dropped"]
+        )
+        self.assertEqual(
+            self.grade({**GOOD_DIRECT, "sudo_firewall": 0}), ["p:sudo-revoked"]
+        )
+        self.assertEqual(
+            self.grade({}, reachable=(), unreachable=()),
+            [
+                "p:net-admin-kept",
+                "p:sudo-revoked",
+            ],
+        )
+
+    def test_sessions_must_overlap_in_time(self) -> None:
+        first = {"start": 100.0, "end": 145.0}
+        self.assertTrue(
+            e2e.grade_overlap("p", first, {"start": 120.0, "end": 160.0}).ok
+        )
+        self.assertFalse(
+            e2e.grade_overlap("p", first, {"start": 150.0, "end": 190.0}).ok
+        )
+        self.assertFalse(e2e.grade_overlap("p", first, {}).ok)
+
+    def test_the_policy_probe_is_valid_python(self) -> None:
+        source = e2e.policy_probe_source(
+            {"proxy": None, "hosts": ["pypi.org"], "hold": 1}
+        )
+        compile(source, "probe", "exec")
+        self.assertNotIn("__CONFIG__", source)
+        self.assertIn("policies", e2e.CHECKS)

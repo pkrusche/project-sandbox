@@ -8,10 +8,6 @@ Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md)
   (`./scripts/run-e2e-tests.sh --only config-protection --runtime docker`, then
   `--runtime podman`; `jj` must be on the host `PATH`). This also covers the
   `noncolocated` part, which passed on Apple `container` on 2026-12-01.
-- [ ] Mount session firewall policy: verify concurrent sessions with different
-  policies on one image under Colima, in both Colima modes.
-- [ ] Scope firewall destinations: run the IPv6 sysctl fallback (needs an image
-  or kernel without `ip6tables`) and verify IPv6 on Colima.
 - [ ] Mount validation: Docker and rootless Podman refuse comma paths;
   accepting them needs a positive roundtrip test first.
 
