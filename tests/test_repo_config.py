@@ -130,8 +130,12 @@ def test_recover_reaps_abandoned_lease(project):
 
 
 def test_repo_config_root_must_be_private(project, tmp_path):
+    # Create the ancestor explicitly: mkdir(parents=True) applies the host
+    # umask, and a group-writable ancestor fails an earlier check.
+    (tmp_path / "state").mkdir(mode=0o700)
     root = tmp_path / "state/repo-config"
-    root.mkdir(parents=True, mode=0o755)
+    root.mkdir(mode=0o755)
+    root.chmod(0o755)
     state_path = repo_config._state_path(project)
     with pytest.raises(ValueError, match=r"repo-config: expected owner .* mode 0700"):
         repo_config._save(state_path, {})
