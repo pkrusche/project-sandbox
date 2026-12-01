@@ -59,6 +59,12 @@
 #                     its engine answers, and the VM must resolve a public name
 #                     (registry-1.docker.io) within 45s. Otherwise the colima suite
 #                     is not run and the check is reported as FAIL colima-preflight.
+#   Egress port       unless --no-build, scripts/e2e-sidecar-preflight.py checks
+#                     that the shared sidecar port (127.0.0.1:3129) is usable by
+#                     every selected container runtime. A sidecar running on a
+#                     different runtime (--replace-existing only replaces the
+#                     tested runtime's own), or another listener, stops the run
+#                     with the command to free it; nothing is stopped for you.
 # A missing checkout skips its suites; a checkout whose service is not listening
 # still runs them. Both cases are reported as notes before and after the run.
 # The chroot runtime only runs the suites run-e2e-tests.sh supports without a
@@ -473,6 +479,15 @@ elif [ "$NO_BUILD" = 0 ]; then
   fi
 fi
 
+# Container runtimes whose sidecar suites (egress-sidecar, copilot-egress,
+# security) publish the shared egress port; the preflight checks it is usable.
+SIDECAR_RUNTIMES=()
+if [ "$NO_BUILD" = 0 ]; then
+  for rt in "${RUNTIMES[@]}"; do
+    [ "$rt" != chroot ] && SIDECAR_RUNTIMES+=("$rt")
+  done
+fi
+
 # True when this invocation passes the colima suite to run-e2e-tests.sh.
 colima_selected() { [ "$COLIMA_STATE" = running ] || [ "$COLIMA_STATE" = stopped ]; }
 
@@ -625,6 +640,17 @@ preflight() {
       echo "ERROR: the active Docker context changed from ${DOCKER_CTX:-?} ($DOCKER_CTX_HOST)" >&2
       echo "  to ${now:-?} ($now_host) while preparing the run. Restore it with" >&2
       echo "  'docker context use ${DOCKER_CTX:-default}' and retry." >&2
+      exit 1
+    fi
+  fi
+  if [ ${#SIDECAR_RUNTIMES[@]} -gt 0 ]; then
+    local sidecar_cmd=(uv run python "$ROOT/scripts/e2e-sidecar-preflight.py")
+    for rt in "${SIDECAR_RUNTIMES[@]}"; do
+      sidecar_cmd+=(--runtime "$rt")
+    done
+    printf '+'; printf ' %q' "${sidecar_cmd[@]}"; echo
+    if [ "$DRY_RUN" = 0 ] && ! (cd "$ROOT" && "${sidecar_cmd[@]}"); then
+      echo "ERROR: the egress sidecar port is not usable; not running the end-to-end suites." >&2
       exit 1
     fi
   fi

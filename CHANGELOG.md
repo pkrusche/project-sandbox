@@ -14,6 +14,12 @@ Notable changes to `project-sandbox` are documented here.
   check stops the run. `--no-checks` runs the end-to-end suites only.
 - New `scripts/run-sandboxed-checks.sh` runs the checks that must pass inside a
   sandbox (Ruff format and lint, `ty check`, pytest) and summarizes each result.
+- `scripts/run_all_supported_e2e_tests.sh` checks, before any suite runs, that
+  the shared egress sidecar port (127.0.0.1:3129) is usable by every selected
+  container runtime. A sidecar left running on another runtime, or another
+  listener, used to fail the egress-sidecar, copilot-egress and security suites
+  of every other runtime; the run now stops early and prints the
+  `project-sandbox-egress down --runtime NAME` command to free the port.
 
 - **BREAKING** Claude transcripts and project memory are now temporary by
   default. Use `--persist-agent-history` to use and update saved history in

@@ -216,6 +216,16 @@ class RunAllSupportedE2ETests(unittest.TestCase):
         result = self._run(PROJECT_SANDBOX_TEST_RUNTIME="chroot")
         self.assertIn("PROJECT_SANDBOX_TEST_RUNTIME=chroot ", result.stdout)
 
+    def test_dry_run_prints_the_sidecar_preflight(self) -> None:
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        preflight = out[out.index("Preflight") : out.index("Test plan")]
+        self.assertRegex(
+            preflight,
+            r"\+ uv run python \S+/scripts/e2e-sidecar-preflight\.py --runtime docker\n",
+        )
+
     def test_no_checks_runs_only_the_e2e_suites(self) -> None:
         result = self._run("--no-checks")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -478,8 +488,11 @@ class RunAllSupportedE2ETests(unittest.TestCase):
         self.assertIn("internet proxy not available", out)
         self.assertIn("agent proxy not available", out)
         commands = [line for line in out.splitlines() if line.startswith("+ ")]
-        self.assertEqual(len(commands), 4)
-        before, docker, chroot, after = commands
+        self.assertEqual(len(commands), 5)
+        sidecar, before, docker, chroot, after = commands
+        self.assertTrue(
+            sidecar.endswith("e2e-sidecar-preflight.py --runtime docker"), sidecar
+        )
         self.assertIn("--runtime docker", docker)
         self.assertIn("--with-proxy-endpoints", docker)
         self.assertIn("--with-egress-sidecar", docker)
@@ -732,6 +745,14 @@ echo "  SKIP security  (pass --with-security)"
 """
 
 
+# Fake sidecar preflight: logs its runtimes and exits $FAKE_SIDECAR_PREFLIGHT_EXIT.
+FAKE_SIDECAR_PREFLIGHT = """import os, sys
+with open(os.environ["FAKE_COLIMA_LOG"], "a") as log:
+    log.write("sidecar-preflight " + " ".join(sys.argv[1:]) + "\\n")
+sys.exit(int(os.environ.get("FAKE_SIDECAR_PREFLIGHT_EXIT", "0")))
+"""
+
+
 class RunAllSupportedE2ETablesTests(unittest.TestCase):
     def _execute(
         self,
@@ -754,6 +775,7 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
             runner.write_text(SCRIPT.read_text())
             _install(scripts, "run-e2e-tests.sh", FAKE_RUNNER)
             (scripts / "e2e-cleanup.py").write_text("print('cleaned')\n")
+            (scripts / "e2e-sidecar-preflight.py").write_text(FAKE_SIDECAR_PREFLIGHT)
             bindir = tmp_path / "bin"
             bindir.mkdir()
             _install(bindir, "uv", FAKE_UV)
@@ -793,6 +815,27 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
             calls = log.read_text().splitlines() if log.exists() else []
         return result, calls
 
+    def test_sidecar_preflight_checks_container_runtimes(self) -> None:
+        _, calls = self._execute()
+        # chroot publishes no sidecar, so only docker is checked, before any plan.
+        checks = [c for c in calls if c.startswith("sidecar-preflight")]
+        self.assertEqual(checks, ["sidecar-preflight --runtime docker"])
+        self.assertLess(calls.index(checks[0]), calls.index("runner docker plan=1"))
+        self.assertIn("runner docker plan=0", calls)
+
+    def test_sidecar_port_conflict_stops_before_cleanup_and_suites(self) -> None:
+        result, calls = self._execute(FAKE_SIDECAR_PREFLIGHT_EXIT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("egress sidecar port is not usable", result.stderr)
+        self.assertIn("sidecar-preflight --runtime docker", calls)
+        self.assertFalse(any(c.startswith("runner") for c in calls), calls)
+        self.assertNotIn("Cleanup (before)", result.stdout)
+
+    def test_no_build_skips_the_sidecar_preflight(self) -> None:
+        _, calls = self._execute(args=("--no-build",))
+        self.assertIn("runner docker plan=0", calls)
+        self.assertFalse(any(c.startswith("sidecar-preflight") for c in calls))
+
     def test_failed_check_stops_before_any_runtime(self) -> None:
         result, calls = self._execute(checks=True, FAKE_UV_SYNC_EXIT="3")
         self.assertEqual(result.returncode, 3)
@@ -816,6 +859,7 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
                     "colima start --profile project-sandbox"
                     " --activate=false --ssh-config=false"
                 ),
+                "sidecar-preflight --runtime docker",
                 "runner docker plan=1",
                 "runner chroot plan=1",
                 "runner docker plan=0",
