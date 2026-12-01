@@ -167,7 +167,11 @@ Items still to be considered:
   still needs them. Claude transcripts and project memory now persist only
   with `--persist-agent-history`. See [Session history](docs/security.md#session-history).
 - **Sidecar policy:** Review tunnel lifetimes and detect concurrent manual
-  policy edits before the CLI writes changes.
+  policy edits before the CLI writes changes. Decided: when `egress.toml`
+  changed since the CLI read it, abort without overwriting and ask the user to
+  retry. External editors do not take the lock, so detection cannot close
+  every race. Revocation that must end existing tunnels can use a sidecar and
+  session restart; immediate tunnel termination is not required.
 - **Mount encoding:** Docker and rootless Podman currently refuse bind paths
   containing a comma; accept them only after a positive live roundtrip test
   shows a quoted CSV field reaches the intended target.
@@ -180,7 +184,11 @@ Items still to be considered:
   since that can create two independently locked inodes.
 - **Sidecar log retention:** Squid access logs record destination hosts and
   denial causes. Define retention and owner access rules across runtimes,
-  including whether to add a purge command.
+  including whether to add a purge command. Target: private, owner-accessible
+  shared logs kept until the user removes them. The request path is omitted
+  because Squid 6 builds `%rp` from the request path, which can contain query
+  text; log it only once a query-free value can be produced before emission.
+  [Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
 - **Supply chain:** exact top-level npm versions are useful, but global
   `npm install -g package@version` does not freeze all transitive dependency
   resolution. Use reviewed lockfiles/integrity metadata or reproducible tool
@@ -216,6 +224,16 @@ shares files through sshfs or 9p, which has not been tested. Create a profile
 with `--vm-type qemu` and run
 `scripts/e2e-config-protection.py --runtime colima --colima-profile NAME`
 before documenting QEMU as supported.
+
+## Session observability runtime verification
+
+Lifecycle and stop behavior are covered by the `sessions` e2e suite. Still
+to verify live, with deterministic Bash sessions and no LLM calls:
+
+- Artifact discovery, existing launch flags and `sessions list --json`
+  consumers, and retention of explicit output when a registry entry is removed.
+- Caller correlation and launcher identity through existing and versioned
+  monitoring paths, including the scheduler v0.2 fallback.
 
 ## IPv6 firewall verification gaps
 

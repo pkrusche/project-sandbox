@@ -9,27 +9,11 @@ Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md)
   `--runtime podman`; `jj` must be on the host `PATH`). This also covers the
   `noncolocated` part, which passed on Apple `container` on 2026-12-01.
 
-## Deferred follow-up decisions
-
-| Priority / Area | Decision |
-| --- | --- |
-| P2 state and history | Move all default-managed logs, generated build inputs and bookkeeping outside the project into private state storage; preserve explicitly user-selected output paths. There are no live legacy sessions to accommodate. Claude history now requires `--persist-agent-history`. |
-| P2 sidecar operations | Detect a changed `egress.toml` before a CLI edit is written; abort without overwriting and ask the user to retry. External editors do not participate in the lock, so detection alone cannot eliminate every race. Revocation that must end existing tunnels can use a sidecar and session restart; immediate tunnel termination is not required. Target private, owner-accessible shared sidecar logs retained until user removal across runtimes; assess expiry or a purge command as a follow-up. |
-
-Squid 6 implements `%rp` from the request path, which can contain query text.
-The sidecar logs the host and cause and omits the path until a query-free value
-can be produced before emission.
-[Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
-
 ## Session observability runtime verification
 
 Run deterministic Bash sessions across the supported Linux and macOS
 host/runtime combinations without LLM calls.
 
-- [ ] Verify live artifact discovery, existing launch flags and list JSON
-  consumers, and retention of explicit output when a registry entry is removed.
-- [ ] Verify caller correlation and launcher identity through existing and
-  versioned monitoring paths, including the scheduler v0.2 fallback.
 - [ ] Verify SIGTERM, timeouts, and abrupt launcher death with isolated state.
   Check terminal capture evidence and legacy status and exit-code handling.
 - [ ] Verify target ownership, graceful stop, and evidence of termination on
