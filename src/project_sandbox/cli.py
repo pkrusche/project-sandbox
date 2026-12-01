@@ -3517,6 +3517,8 @@ def _resolve_build_source(
             flavor_context.stage(
                 project, context_dir, prefer_containerignore=prefer_containerignore
             )
+            if is_workspace:
+                flavor_context.stage_cargo_manifests(project, context_dir, ws_members)
         if write_generated:
             generated = dockerfile.render_rust_cargo_dockerfile(
                 context_dir,

@@ -981,9 +981,8 @@ def render_rust_cargo_dockerfile(
     if rust_version is not None:
         build_inputs.validate_version(rust_version, option="--rust")
     base_image = f"rust:{rust_version}-slim" if rust_version else "rust:slim"
-    members = sorted({build_inputs.cargo_path(m) for m in workspace_members or []})
-    if "." in members:
-        raise ValueError("Cargo workspace root must use workspace_root_is_package")
+    manifests = cargo_member_manifests(workspace_members or [])
+    members = [member for member, _ in manifests]
     needs_root_stub = workspace_members is None or workspace_root_is_package
     stub_dirs = (["src"] if needs_root_stub else []) + [f"{m}/src" for m in members]
     content = templating.get_template(
@@ -994,8 +993,11 @@ def render_rust_cargo_dockerfile(
         manifest_copy=json.dumps(
             [f"{project_prefix}Cargo.toml", f"{project_prefix}Cargo.lock", "./"]
         ),
+        # A staged context copies each manifest from its neutral path (see
+        # cargo_member_manifests); only the destination carries the real name.
         member_copies=[
-            _literal_copy(f"{project_prefix}{m}/Cargo.toml", f"{m}/") for m in members
+            _literal_copy(staged if project_prefix else f"{m}/Cargo.toml", f"{m}/")
+            for m, staged in manifests
         ],
         project_copy=json.dumps([project_prefix or ".", "."]),
         stub_dirs=stub_dirs,
@@ -1003,6 +1005,27 @@ def render_rust_cargo_dockerfile(
     out = context_dir / "Dockerfile.rust-cargo"
     generated_files.write_text(out, content.rstrip() + "\n", encoding="utf-8")
     return out
+
+
+CARGO_MEMBERS_DIR = "cargo-members"
+
+
+def cargo_member_manifests(workspace_members: list[str]) -> list[tuple[str, str]]:
+    """Pair each normalized workspace member with its neutral staged manifest path.
+
+    Apple ``container`` turns COPY sources into regular expressions to select
+    context files and rejects every escaped glob character (``[[]``, ``\\[``),
+    while Docker needs those escapes. Private build contexts therefore stage
+    member manifests as ``cargo-members/<index>/Cargo.toml`` and COPY from
+    there, so a source never holds a project-controlled name.
+    """
+    members = sorted({build_inputs.cargo_path(m) for m in workspace_members})
+    if "." in members:
+        raise ValueError("Cargo workspace root must use workspace_root_is_package")
+    return [
+        (member, f"{CARGO_MEMBERS_DIR}/{index}/Cargo.toml")
+        for index, member in enumerate(members)
+    ]
 
 
 def _literal_copy(source: str, destination: str) -> str:

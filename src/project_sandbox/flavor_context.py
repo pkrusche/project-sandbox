@@ -68,6 +68,22 @@ def stage(
                 _copy_file(parent_fd, source.name, target)
 
 
+def stage_cargo_manifests(
+    project: Path, context: Path, workspace_members: Sequence[str]
+) -> None:
+    """Stage member manifests at the neutral paths the Cargo Dockerfile copies.
+
+    These are declared build inputs that cargo needs to resolve the workspace,
+    so they are copied outside the ignore-scoped project tree.
+    """
+    for member, staged in dockerfile.cargo_member_manifests(list(workspace_members)):
+        source = _project_path(project, project / member / "Cargo.toml")
+        target = context / staged
+        target.parent.mkdir(parents=True)
+        with generated_files.directory(source.parent) as parent_fd:
+            _copy_file(parent_fd, source.name, target)
+
+
 def _ignore_patterns(content: str) -> tuple[str, ...]:
     patterns = []
     for line in content.split("\n"):

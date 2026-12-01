@@ -52,6 +52,11 @@ Notable changes to `project-sandbox` are documented here.
   which the session keeps read-only, so every jj command failed with
   "Operation not permitted". The entrypoint now seeds jj's per-repo and
   per-workspace metadata in the agent home, so jj only reads those files.
+- `--rust-cargo` builds work with Apple `container` when workspace member
+  folders contain glob characters such as `[`. Apple's builder rejects every
+  escaped form (`[[]`, `\[`) in a COPY source, so member manifests are now
+  staged as `cargo-members/<n>/Cargo.toml` in the private build context and
+  copied from there to their literal paths.
 
 ### Removed
 

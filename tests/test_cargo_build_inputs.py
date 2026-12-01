@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase
 
-from project_sandbox import build_inputs, cli, dockerfile
+from project_sandbox import build_inputs, cli, dockerfile, flavor_context
 
 
 class CargoBuildInputTests(TestCase):
@@ -124,6 +124,70 @@ class CargoBuildInputTests(TestCase):
                 ("question[?]/Cargo.toml", "question?/"),
                 ("star[*]/Cargo.toml", "star*/"),
             ],
+        )
+
+    def test_staged_context_copies_members_from_neutral_paths(self):
+        # Regression: Apple `container` builds failed with "expected custom
+        # character class members" because COPY sources carried escaped
+        # member names such as crates/bracket[[]1]. Sources must be neutral.
+        names = [
+            "crates/space here",
+            "crates/single'quote",
+            'crates/double"quote',
+            "crates/dollar$HOME",
+            "crates/star*name",
+            "crates/bracket[1]",
+            "crates/what?",
+            "crates/semi;colon",
+            "crates/$(touch INJECTED)",
+            "crates/`touch INJECTED`",
+        ]
+        for i, name in enumerate(names):
+            (self.member(name) / "Cargo.toml").write_text(f'name = "m{i}"\n')
+        self.context.mkdir()
+        flavor_context.stage_cargo_manifests(
+            self.project.resolve(), self.context, names
+        )
+        text = dockerfile.render_rust_cargo_dockerfile(
+            self.context,
+            None,
+            True,
+            True,
+            workspace_members=names,
+            project_prefix="project/",
+        ).read_text()
+        copies = [
+            json.loads(line[5:])
+            for line in text.splitlines()
+            if line.startswith("COPY [")
+        ][1:-1]
+        self.assertEqual(len(copies), len(names))
+        for src, dst in copies:
+            self.assertRegex(src, r"\Acargo-members/[0-9]+/Cargo\.toml\Z")
+            destination = shlex.split(dst)[0].removesuffix("/")
+            staged = (self.context / src).read_text()
+            self.assertEqual(
+                staged, (self.project / destination / "Cargo.toml").read_text()
+            )
+        self.assertEqual(
+            sorted(shlex.split(dst)[0].removesuffix("/") for _, dst in copies),
+            sorted(names),
+        )
+        self.assertFalse((self.project / "INJECTED").exists())
+
+    def test_staging_refuses_member_manifest_outside_the_project(self):
+        outside = self.root / "outside.toml"
+        outside.write_text("secret\n")
+        (self.project / "crates" / "evil").mkdir(parents=True)
+        (self.project / "crates" / "evil" / "Cargo.toml").symlink_to(outside)
+        self.context.mkdir()
+        with self.assertRaisesRegex(ValueError, "outside the project"):
+            flavor_context.stage_cargo_manifests(
+                self.project.resolve(), self.context, ["crates/evil"]
+            )
+        self.assertFalse(
+            (self.context / "cargo-members").exists()
+            and any((self.context / "cargo-members").rglob("Cargo.toml"))
         )
 
     def test_rejects_unsafe_patterns_before_traversal_or_rendering(self):

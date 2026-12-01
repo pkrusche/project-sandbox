@@ -4531,7 +4531,11 @@ class BuildCacheReuseTests(TestCase):
                 )
                 generated = (context / "Dockerfile.rust-cargo").read_text()
                 self.assertIn(
-                    'COPY ["project/crates/demo/Cargo.toml", "crates/demo/"]', generated
+                    'COPY ["cargo-members/0/Cargo.toml", "crates/demo/"]', generated
+                )
+                self.assertEqual(
+                    (context / "cargo-members/0/Cargo.toml").read_text(),
+                    '[package]\nname = "demo"\n',
                 )
                 self.assertIn('COPY ["project/", "."]', generated)
                 staged = context / "project" / "crates" / "demo"
