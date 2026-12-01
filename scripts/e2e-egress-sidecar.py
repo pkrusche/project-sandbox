@@ -1184,15 +1184,20 @@ def _wait_files(
 ) -> bool:
     """Wait until every path exists.
 
-    Gives up early once any of ``procs`` (the launches expected to write the
-    files) has exited with a file still missing: it can no longer appear, and
-    waiting out ``timeout`` only made a failed launch look like a hang.
+    ``procs[i]`` is the launch that writes ``paths[i]``. Gives up early once a
+    launch has exited without its own file: that file can no longer appear,
+    and waiting out ``timeout`` only made a failed launch look like a hang. A
+    launch that wrote its file and exited is done, not failed, so its partners
+    keep their time (the last shared step lets each probe exit on its own).
     """
     deadline = time.monotonic() + timeout
     while True:
         if all(p.exists() for p in paths):
             return True
-        if any(proc.poll() is not None for proc in procs):
+        if any(
+            proc.poll() is not None and not path.exists()
+            for path, proc in zip(paths, procs)
+        ):
             # One last look: the file may have landed just before the exit.
             return all(p.exists() for p in paths)
         if time.monotonic() >= deadline:

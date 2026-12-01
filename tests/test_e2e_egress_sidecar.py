@@ -428,10 +428,29 @@ class HangRegressionTests(unittest.TestCase):
     def test_wait_files_stops_once_a_launch_exited(self) -> None:
         started = time.monotonic()
         ok = self.script._wait_files(
-            [self.tmp / "never"], 60, [_RunningProc(), _ExitedProc()], interval=0.01
+            [self.tmp / "a", self.tmp / "never"],
+            60,
+            [_RunningProc(), _ExitedProc()],
+            interval=0.01,
         )
         self.assertFalse(ok)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_wait_files_keeps_waiting_after_a_launch_finished_its_file(self) -> None:
+        # Regression: on Podman, probe B wrote shared-done.json and exited while
+        # probe A was still on its request; the wait stopped on B's exit and
+        # A's missing file failed shared:down-cuts-both-off with {}.
+        (self.tmp / "b").write_text("")
+        running = _RunningProc()
+        started = time.monotonic()
+        ok = self.script._wait_files(
+            [self.tmp / "a", self.tmp / "b"],
+            0.2,
+            [running, _ExitedProc()],
+            interval=0.01,
+        )
+        self.assertFalse(ok)
+        self.assertGreaterEqual(time.monotonic() - started, 0.2)
 
     def test_wait_files_still_succeeds_when_the_file_landed_before_exit(self) -> None:
         (self.tmp / "ready").write_text("")
