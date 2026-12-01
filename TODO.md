@@ -11,7 +11,7 @@
 | [Private build contexts and prebuilt image compatibility](openspec/changes/archive/2026-12-01-private-build-context/proposal.md) | Complete. Default and built-in flavor builds use fresh private contexts. Custom Dockerfile builds use their existing project context and `.project-sandbox` layout. Image inspection checks the OCI compatibility labels under the image lock. | The full e2e runs passed on Docker, Podman and Apple `container` (2026-12-01). |
 | [Harden host command execution](openspec/changes/archive/2026-11-30-harden-host-command-execution/proposal.md) | Complete. Host tool resolution, neutral working directory, Git and jj overrides, and the doctor check are in place. | Unit tests and the Git/jj chroot workflows passed. |
 | [Derive VCS mounts from host-known paths](openspec/changes/archive/2026-12-01-derive-vcs-mounts-from-host/proposal.md) | Complete. Branch mounts use the main repository and registered worktree layout. In-place read-only sessions check metadata structure, back-references and protected paths. | The pointer-refusal security e2e passed on Docker and Apple `container` (2026-12-01). |
-| [Protect host-executed project config](openspec/changes/protect-host-executed-project-config/proposal.md) | Complete. Full-session metadata binds, config locking (Linux binds, macOS `uchg` including Colima), shared restoration and quarantine, and watched-path reporting. | The `config-protection` e2e suite passed on Apple `container` and Colima (VZ, virtiofs) on 2026-12-01, including killed-launcher recovery. Colima's QEMU driver is untested. Run the suite on Linux Docker and Podman. |
+| [Protect host-executed project config](openspec/changes/archive/2026-12-01-protect-host-executed-project-config/proposal.md) | Complete. Full-session metadata binds, config locking (Linux binds, macOS `uchg` including Colima), shared restoration and quarantine, and watched-path reporting. | The `config-protection` e2e suite passed on Apple `container` and Colima (VZ, virtiofs) on 2026-12-01, including killed-launcher recovery. Colima's QEMU driver is untested. Run the suite on Linux Docker and Podman. |
 | [Opt-in agent history](openspec/changes/archive/2026-12-01-opt-in-agent-history/proposal.md) | Complete. Claude history is temporary by default. The flag restores the read-write mount for interactive and headless sessions. | The security test passed on Docker and Podman (2026-12-01). |
 
 ### Decisions and verification blockers
@@ -348,7 +348,7 @@ host/runtime combinations without LLM calls.
     which states Docker and rootless Podman refuse comma paths until a positive
     roundtrip test exists.
   - Add the post-upgrade `git config --list --show-origin` review suggestion
-    promised by `openspec/changes/protect-host-executed-project-config/design.md`
+    promised by `openspec/changes/archive/2026-12-01-protect-host-executed-project-config/design.md`
     (Migration Plan) to `docs/security.md` or `docs/usage.md`, or drop it from
     the design doc.
 

@@ -15,7 +15,7 @@ The CLI SHALL accept `--vcs-access full|read-only|hidden`, defaulting to
 #### Scenario: Full mode
 
 - **WHEN** the flag is omitted or set to `full`
-- **THEN** the sandbox retains existing read/write access to the repository metadata
+- **THEN** the sandbox can read and write repository metadata, except that `.git/hooks/` and `.git/info/` are read-only, the metadata directories cannot be renamed, and repository config is locked or restored as the host-executed config protection specification requires
 
 #### Scenario: Read-only mode
 
