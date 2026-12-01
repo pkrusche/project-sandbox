@@ -35,16 +35,9 @@ concurrent in-container writes; this item supersedes it.
   `.gitattributes` can still route files through a configured filter driver.
   A filter can run a script that lives in the workspace.
 
-  Host invocations now resolve tools through trusted PATH entries. Automatic
-  Git snapshots disable hooks and fsmonitor. Host jj disables signing,
-  fsmonitor and paging and selects the trusted Git executable. Git still
-  honors configured signing and filter drivers. Private VCS stores with
-  sandbox-side capture and trusted object import remain a possible way to
+  Git still honors configured signing and filter drivers. Private VCS stores
+  with sandbox-side capture and trusted object import remain a possible way to
   isolate this. [Host command execution](openspec/specs/host-command-execution/spec.md)
-
-  Branch mounts now validate pointers against host-known repo paths. Full
-  sessions protect repo config and quarantine changes before host capture.
-  Runtime checks remain in [TODO](TODO.md#openspec-implementation-status).
 
   The v0.5.x `isolated-vcs-access` draft (private throwaway repositories) was
   not ported: `hidden --branch` already keeps the main metadata away from the
@@ -57,26 +50,26 @@ See [VCS security](docs/security.md#vcs-metadata-access) and
 
 ## Egress sidecar follow-ups
 
-- **Log access and retention:** Provide private, owner-accessible sidecar logs
-  across supported runtimes, retained until the user removes them. A shared
-  sidecar's log covers its sessions. Investigate automatic expiry or a purge
-  command as a follow-up, including runtime-managed log storage and access.
-
-- **Per-sandbox denial attribution** (egress-sidecar-macos). Sandboxes reach the
-  sidecar through the runtime's port forwarder, so Squid's `client` address does
-  not identify a sandbox, and the session-end summary counts the denials of
-  every client of the sidecar during the session's window. Attribution needs a
-  per-session identity on the proxy connection, for example a per-session
-  listener or proxy credential.
-- **Per-sandbox denial attribution from internal-network source IPs**
-  (isolated-sidecar-network). On Colima's isolated network, sandboxes reach
-  Squid directly, so each connection carries the sandbox's own address and no
-  port forwarder sits in between. Spike S6 (`spikes.md` in that change) found
-  distinct per-sandbox addresses in Squid's access log on both Colima and
-  Apple `container`'s internal network. Sequential sandboxes reuse addresses,
-  though, so the launch must record the sandbox's internal address *and* the
-  session's time window. The session-end summary can then filter denials by
-  both, with no per-session listener or credential.
+- **Log access and retention:** Squid access logs record destination hosts
+  and denial causes. Provide private, owner-accessible sidecar logs across
+  supported runtimes, retained until the user removes them; a shared sidecar's
+  log covers its sessions. Investigate automatic expiry or a purge command,
+  including runtime-managed log storage and access. The request path is
+  omitted because Squid 6 builds `%rp` from the request path, which can contain
+  query text; log it only once a query-free value can be produced before
+  emission. [Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
+- **Per-sandbox denial attribution.** The session-end summary counts the
+  denials of every client of the sidecar during the session's window.
+  - Published endpoint (egress-sidecar-macos): sandboxes reach the sidecar
+    through the runtime's port forwarder, so Squid's `client` address does not
+    identify a sandbox. Attribution needs a per-session identity on the proxy
+    connection, for example a per-session listener or proxy credential.
+  - Isolated network (isolated-sidecar-network): on Colima, sandboxes reach
+    Squid directly with their own address. Spike S6 (`spikes.md` in that
+    change) found distinct per-sandbox addresses in Squid's access log on both
+    Colima and Apple `container`'s internal network. Sequential sandboxes reuse
+    addresses, so the launch must record the sandbox's internal address *and*
+    the session's time window; the summary can then filter denials by both.
 - **Upstream proxy authentication** (egress-sidecar-macos). Basic, NTLM or
   Kerberos to the `[egress.upstream]` parent. Today a 407 from the parent fails
   the request.
@@ -134,25 +127,15 @@ Deferred by `add-copilot-agent-support`:
   in `tests/test_transcript.py` with captured ones, and confirm the record kinds
   in `transcript.py` and `observability.copilot_json_stream_failure`.
 
-## Remote proxy endpoints (implemented)
+## Proxy endpoint follow-ups
 
-Both proxy options now share HTTP loopback and remote HTTP/HTTPS endpoint
-validation. Remote endpoints connect directly; only local services use runtime
-forwarding. Sandbox startup resolves and pins each endpoint separately and
-permits its exact address/port pairs, with verified TLS on the host and through
-the final firewall. Optional public CAs apply with either proxy.
-
-See [endpoint rules](docs/networking.md#endpoint-rules) for supported URLs, session DNS
-lifetime, trust, and compatibility; [development](docs/development.md#proxy-endpoint-verification)
-records verification and runtime acceptance limitations. Deferred authentication
-and dynamic DNS refresh are listed below.
-
-Items still to be considered:
+See [endpoint rules](docs/networking.md#endpoint-rules) and
+[proxy endpoint verification](docs/development.md#proxy-endpoint-verification).
 
 - Let concurrent Apple container sessions share one `--internet-proxy` relay; today the fixed, firewall-baked relay port makes a second session using the same proxy fail.
 - Consider authenticated Internet proxies without exposing credentials or forwarding gateway keys; this release intentionally rejects URL credentials and has no authentication negotiation.
 - Consider privileged DNS refresh for long sessions; current endpoint pins require a session restart after DNS changes.
-- Run the opt-in `proxy-endpoints` suite on Docker, Podman, and Apple container, including its native IPv6 scenario. Separately verify pinned bundled Pi/OpenCode versions, DNS-name pinning, and IPv6-disabled fallback. The implementation environment has no container runtime or network-administration capabilities.
+- Run the `proxy-endpoints` suite's native IPv6 scenario (`--proxy-fixture-ipv6-host`). Separately verify pinned bundled Pi/OpenCode versions, DNS-name pinning, and IPv6-disabled fallback.
 - A remote `--agent-proxy` on Apple container has the same VPN routing gap as `--internet-proxy` had; consider relaying it through the host as well.
 
 ## Additional hardening
@@ -182,13 +165,6 @@ Items still to be considered:
 - **Host lock waits:** Add bounded waits with useful diagnostics for locks that
   currently block indefinitely. Never unlink a live lock file to recover it,
   since that can create two independently locked inodes.
-- **Sidecar log retention:** Squid access logs record destination hosts and
-  denial causes. Define retention and owner access rules across runtimes,
-  including whether to add a purge command. Target: private, owner-accessible
-  shared logs kept until the user removes them. The request path is omitted
-  because Squid 6 builds `%rp` from the request path, which can contain query
-  text; log it only once a query-free value can be produced before emission.
-  [Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
 - **Supply chain:** exact top-level npm versions are useful, but global
   `npm install -g package@version` does not freeze all transitive dependency
   resolution. Use reviewed lockfiles/integrity metadata or reproducible tool
@@ -251,10 +227,9 @@ to verify live, with deterministic Bash sessions and no LLM calls:
 
 ## Known issues
 
-- **Headless prompt that is exactly a subcommand name.** Prompts starting with
-  `-` are staged with a leading space (implemented 2026-11-17), but a prompt
-  that is exactly a subcommand name, such as `resume` for `codex exec`, is
-  still parsed as that subcommand.
+- **Headless prompt that is exactly a subcommand name.** A prompt that is
+  exactly a subcommand name, such as `resume` for `codex exec`, is parsed as
+  that subcommand.
 
 ## Podman machine shared-folder staleness
 
