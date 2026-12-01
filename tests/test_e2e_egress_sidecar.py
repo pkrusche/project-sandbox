@@ -11,6 +11,7 @@ import tempfile
 import time
 import tomllib
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -229,6 +230,30 @@ class GradingTests(unittest.TestCase):
             ["project-sandbox-egress"],
         )
         self.assertEqual(self.script.container_names(container_cli.DOCKER, ""), [])
+
+    def test_sidecar_count_matches_resolved_runtimes(self) -> None:
+        # Regression: select_runtime returns a copy carrying the absolute
+        # binary path, so identity checks against APPLE_CONTAINER never
+        # matched and the shared:one-sidecar check counted 0 containers.
+        apple = replace(
+            container_cli.APPLE_CONTAINER, binary="/usr/local/bin/container"
+        )
+        listing = json.dumps(
+            [{"id": "project-sandbox-egress", "configuration": {}}, {"id": "other"}]
+        )
+        calls = []
+
+        def runner(argv):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, listing, "")
+
+        with mock.patch.object(self.script.egress_sidecar, "default_runner", runner):
+            self.assertEqual(self.script._sidecar_count(apple), 1)
+        self.assertEqual(calls, [[apple.binary, "ls", "--all", "--format", "json"]])
+        self.assertEqual(
+            self.script.container_names(apple, listing),
+            ["project-sandbox-egress", "other"],
+        )
 
     def test_policy_text_sets_the_port(self) -> None:
         text = self.script._policy_text("pypi.org", port=3140)

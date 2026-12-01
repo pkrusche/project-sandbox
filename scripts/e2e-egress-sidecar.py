@@ -997,7 +997,7 @@ def container_names(runtime: container_cli.Runtime, text: str) -> list[str]:
         records = [records]
     names = []
     for record in records:
-        if runtime is container_cli.APPLE_CONTAINER:
+        if runtime.name == container_cli.APPLE_CONTAINER.name:
             config = record.get("configuration") or {}
             name = record.get("id") or config.get("id")
         else:
@@ -1011,7 +1011,7 @@ def container_names(runtime: container_cli.Runtime, text: str) -> list[str]:
 def _sidecar_count(runtime: container_cli.Runtime) -> int:
     argv = (
         [runtime.binary, "ls", "--all", "--format", "json"]
-        if runtime is container_cli.APPLE_CONTAINER
+        if runtime.name == container_cli.APPLE_CONTAINER.name
         else [runtime.binary, "ps", "-a", "--format", "json"]
     )
     text = egress_sidecar.default_runner(argv).stdout or ""
@@ -1395,7 +1395,7 @@ def check_parent(args, runtime, work: Path) -> list[Result]:
         [cli, "run", "--rm", "-v", f"{fixture_dir}:/fixture", image, "make-ca"]
     )
     (fixture_dir / "squid.conf").write_text(fixture.render_squid_conf("capture"))
-    relay = runtime is container_cli.APPLE_CONTAINER
+    relay = runtime.name == container_cli.APPLE_CONTAINER.name
     strategy = egress_sidecar.endpoint_strategy(runtime)
     linux = strategy.kind in (
         egress_sidecar.DOCKER_GATEWAY,
@@ -1582,7 +1582,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     PORT = args.port
     runtime = container_cli.select_runtime(args.runtime)
-    if runtime is container_cli.CHROOT:
+    if runtime.name == container_cli.CHROOT.name:
         raise SystemExit("select apple-container, docker, or podman")
     args.runtime = runtime.name
     try:
