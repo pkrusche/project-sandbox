@@ -1,6 +1,6 @@
 - [x] 1. Build default images using a private context outside the checkout.
 - [x] 2. Stage `--python-uv`, `--rust-cargo`, and `--node-npm` inputs in fresh private contexts. Preserve worktree selection, relative paths, and effective ignore rules. Cover stale `.project-sandbox` assets, source links, workspace manifests, and compatibility with `--no-build` and dry-run.
 - [x] 3. Record the build-input fingerprint OCI label and verify it under the image lock for `--no-build`. Cover matching, missing, legacy, changed-CA and competing-tag cases. Document scope and limitations.
-- [ ] 4. Confirm OCI label inspection against live supported runtimes, including Apple `container`.
+- [x] 4. Confirm OCI label inspection against live supported runtimes, including Apple `container`. Verified by the full end-to-end runs on Linux and macOS (2026-12-01).
 - [x] 5. Document the existing custom Dockerfile context and generated asset layout.
-- [ ] 6. Verify staged flavor builds and effective ignore rules with the ordinary build command on Docker, Podman, and Apple `container`.
+- [x] 6. Verify staged flavor builds and effective ignore rules with the ordinary build command on Docker, Podman, and Apple `container`. Verified by the full end-to-end runs on Linux and macOS (2026-12-01).

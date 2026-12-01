@@ -37,17 +37,28 @@ the runtime build and may reuse its layer cache.
 
 ### Requirement: Launch holds a unique verified alias
 
-Under the image lock, the launcher SHALL tag the selected image with a unique
-session alias, verify the alias, and retain it until teardown. Docker, Colima,
-and Podman SHALL launch by full local image ID. Apple container SHALL launch by
-the session alias. Failure to inspect or pin the image SHALL abort launch.
+Under the image lock, the launcher SHALL verify a unique alias and retain it through teardown. Docker, Colima, and Podman SHALL launch by full local image ID and Apple container by alias. An explicit `--no-build` launch SHALL require matching image metadata for the requested generated build inputs and image-affecting settings. Lookup, compatibility or pinning failure SHALL stop launch.
 
 #### Scenario: Another build moves the requested tag
 
-- **WHEN** another CLI invocation changes the original tag after image selection
-- **THEN** the first session still refers to its own selected image, which the unique alias keeps available
+- **WHEN** another build moves the requested tag after selection
+- **THEN** the session still launches the verified image held by its alias
 
 #### Scenario: Build is skipped explicitly
 
-- **WHEN** a user requests `--no-build`
-- **THEN** a missing image stops the launch, and a present image is selected and pinned without comparing the new launch's build inputs against it
+- **WHEN** the user requests `--no-build` and the image metadata matches the requested inputs
+- **THEN** the launcher selects and pins that image without rebuilding
+
+#### Scenario: Incompatible or missing prebuilt image
+
+- **WHEN** the image is missing, predates compatibility metadata or has different generated assets or settings
+- **THEN** the launcher refuses `--no-build` before starting the container and explains how to rebuild
+
+### Requirement: Documentation states the limits of the compatibility check
+
+User-facing documentation SHALL describe the `--no-build` metadata comparison as a compatibility check rather than an image integrity or provenance guarantee. It SHALL identify the included generated assets and settings, including the base image reference, installed agents, host UID/GID and CA contents. It SHALL explain that arbitrary user Dockerfile and whole-project context contents, changes behind mutable base image tags, and altered or forged labels are not verified.
+
+#### Scenario: A user reads about `--no-build`
+
+- **WHEN** a user reads the `--no-build` documentation
+- **THEN** it names the compared inputs and states which changes the label does not detect

@@ -136,3 +136,12 @@ The edit SHALL preserve a symlink used to name the policy and update its target.
 #### Scenario: Runtime without services
 - **WHEN** the user runs `service list --runtime docker`
 - **THEN** it lists the declared services and says they're exposed only in Colima sidecar mode
+
+### Requirement: Operators can identify policy revisions
+
+After an apply, the management CLI SHALL identify the revision in use. Read-only status, including JSON, SHALL distinguish applied configuration from current file contents and identify unapplied changes.
+
+#### Scenario: A reload fails after the file was edited
+
+- **WHEN** a running sidecar retains its previous configuration
+- **THEN** status still identifies the last applied revision and reports the on-disk change or validation error

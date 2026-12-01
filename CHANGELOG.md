@@ -51,6 +51,40 @@ Notable changes to `project-sandbox` are documented here.
   changed repository config from a private baseline. Watched project-config
   changes are reported for review and appear under `config_changes` in
   `--json-summary`.
+- **BREAKING** Firewall mode admits only the providers a session needs. Claude
+  reaches Anthropic, Codex OpenAI, and Copilot GitHub; Bash, OpenCode and Pi
+  reach no provider unless you add `--allow-anthropic`, `--allow-openai` or
+  `--allow-github` (combinable), and the launcher warns when none is selected.
+  Provider hosts and `--extra-domain` pins admit only public addresses on TCP
+  443; use the new repeatable `--allow-destination HOST:PORT` for another port.
+  Private DNS answers are dropped and reported. GitHub's published IP ranges
+  and Git over SSH are no longer allowed automatically. See
+  [Network Firewall](docs/security.md#network-firewall).
+- The firewall rules are no longer baked into images. Each session mounts its
+  own policy read-only from private session storage, so changing
+  `--extra-domain` or provider flags does not rebuild the image, and
+  concurrent `--no-build` sessions each apply their own rules. Images without
+  mounted-policy support are refused with a rebuild hint.
+- **BREAKING** `--no-build` requires the image's build label to match the
+  requested generated assets, base image reference, installed agents, build
+  UID/GID and CA contents. Rebuild once after upgrading. The label is a
+  compatibility check, not an integrity guarantee. See [usage](docs/usage.md).
+- Default and built-in flavor images build from a fresh private context
+  outside the checkout, with only the project inputs each flavor needs staged
+  under the same ignore rules. A stale `.project-sandbox` directory in the
+  project no longer affects these builds. `--dockerfile` builds keep their
+  context layout.
+- Mount validation is stricter: the launcher's whole private state tree and the
+  sidecar policy file are protected in every egress mode; a bind inside the
+  workspace must resolve inside it; user mounts cannot cover the workspace
+  root, launcher masks or privileged startup paths; and bind paths are passed
+  with the shared CSV encoder (Apple `container` refuses a comma in a bind
+  source). See [Explicit bind mounts](docs/security.md#explicit-bind-mounts).
+- Egress sidecar access logs omit URL user information, query strings and
+  request header values. `project-sandbox-egress status` (and `--json`)
+  reports `configured_revision` and `applied_revision`, so an edited but
+  unapplied or failed policy is visible. See
+  [egress sidecar](docs/egress-sidecar.md).
 
 ### Fixed
 
