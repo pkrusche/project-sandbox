@@ -113,6 +113,76 @@ def test_legacy_jj_config_added_during_session_is_quarantined(project):
     assert Path(changes[0]["quarantine"]).read_bytes() == b"new"
 
 
+def _jj_user_config_link(project, tmp_path):
+    """Mirror jj 0.3x+, which links the legacy path to its per-user repo config."""
+    user_config = tmp_path / "jj-user/repos/abc/config.toml"
+    user_config.parent.mkdir(parents=True)
+    user_config.write_bytes(b"[ui]\n")
+    link = project / ".jj/repo/config.toml"
+    link.symlink_to(user_config)
+    return link, user_config
+
+
+def test_jj_legacy_config_symlink_is_baselined(project, tmp_path):
+    link, user_config = _jj_user_config_link(project, tmp_path)
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    changes, safe = protection.finish()
+    assert safe and changes == []
+    assert link.is_symlink() and link.readlink() == user_config
+
+
+def test_jj_legacy_config_symlink_replaced_during_session_is_restored(
+    project, tmp_path
+):
+    link, user_config = _jj_user_config_link(project, tmp_path)
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    link.unlink()
+    link.write_bytes(b"[ui]\npager = evil\n")
+    changes, _ = protection.finish()
+    assert link.is_symlink() and link.readlink() == user_config
+    assert user_config.read_bytes() == b"[ui]\n"
+    assert changes[0]["path"] == "repo/config.toml"
+    assert changes[0]["kind"] == "changed type"
+    assert Path(changes[0]["quarantine"]).read_bytes() == b"[ui]\npager = evil\n"
+
+
+def test_jj_legacy_config_symlink_retargeted_during_session_is_restored(
+    project, tmp_path
+):
+    link, user_config = _jj_user_config_link(project, tmp_path)
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    protection.start()
+    link.unlink()
+    link.symlink_to(tmp_path / "elsewhere.toml")
+    changes, _ = protection.finish()
+    assert link.readlink() == user_config
+    assert changes[0]["kind"] == "modified"
+
+
+def test_symlinked_git_config_is_still_refused(project, tmp_path):
+    config = project / ".git/config"
+    config.unlink()
+    config.symlink_to(tmp_path / "outside")
+    protection = repo_config.Protection(project, project, "test", container_cli.CHROOT)
+    with pytest.raises(ValueError, match="regular, single-link file"):
+        protection.start()
+    assert repo_config.read_git_config(project) is None
+
+
+def test_jj_legacy_config_symlink_is_not_bound(project, tmp_path):
+    _jj_user_config_link(project, tmp_path)
+    targets = {
+        mount.target
+        for mount in repo_config.mounts(
+            project, (), bind_files=True, create=True, user_mounts=[]
+        )
+    }
+    assert "/workspace/.jj/repo/config-id" in targets
+    assert "/workspace/.jj/repo/config.toml" not in targets
+
+
 def test_recover_reaps_abandoned_lease(project):
     config = project / ".git/config"
     original = config.read_bytes()

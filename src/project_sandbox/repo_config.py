@@ -135,11 +135,18 @@ def _files(project: Path, workspace: Path) -> dict[Path, tuple[str, str]]:
     return files
 
 
+# jj 0.3x+ keeps repo config in ~/.config/jj/repos/<config-id>/ and leaves
+# this compatibility symlink to it. It is the only config entry that may be a link.
+_LEGACY_JJ_CONFIG = "repo/config.toml"
+
+
 def _entry(parent: int, name: str) -> tuple[str, bytes | None, int]:
     try:
         info = os.stat(name, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError:
         return "missing", None, 0
+    if stat.S_ISLNK(info.st_mode):
+        return "link", os.fsencode(os.readlink(name, dir_fd=parent)), 0
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         return "other", None, 0
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -154,16 +161,25 @@ def _entry(parent: int, name: str) -> tuple[str, bytes | None, int]:
 def _snapshot(path: Path, tree: str, label: str) -> dict:
     with generated_files.directory(path.parent) as parent:
         kind, data, mode = _entry(parent, path.name)
-    if kind == "other":
+    if kind == "other" or (kind == "link" and label != _LEGACY_JJ_CONFIG):
         raise ValueError(
             f"Repository config must be a regular, single-link file: {path}"
         )
-    return {
+    record = {
         "tree": tree,
         "label": label,
         "data": base64.b64encode(data).decode() if data is not None else None,
         "mode": mode,
     }
+    if kind == "link":
+        record["link"] = True
+    return record
+
+
+def _kind(record: dict) -> str:
+    if record["data"] is None:
+        return "missing"
+    return "link" if record.get("link") else "file"
 
 
 def _data(record: dict) -> bytes | None:
@@ -187,10 +203,10 @@ def _changes(
         try:
             with generated_files.directory(path.parent) as parent:
                 kind, current, mode = _entry(parent, path.name)
-                if (kind == "missing" and data is None) or (
-                    kind == "file" and data == current and mode == record["mode"]
-                ):
+                if kind == _kind(record) and data == current and mode == record["mode"]:
                     continue
+                if kind != "file":
+                    current = None  # A link target is not config text.
                 change: config_watch.Change = {
                     "path": record["label"],
                     "tree": record["tree"],
@@ -200,7 +216,7 @@ def _changes(
                         else "removed"
                         if kind == "missing"
                         else "changed type"
-                        if kind != "file"
+                        if kind != _kind(record)
                         else "modified"
                     ),
                 }
@@ -215,11 +231,16 @@ def _changes(
                     os.rename(path.name, name, src_dir_fd=parent, dst_dir_fd=parent)
                     change["quarantine"] = str(path.parent / name)
                     if record["tree"] == "git":
-                        current = _entry(parent, name)[1]
+                        moved, current, _ = _entry(parent, name)
+                        if moved != "file":
+                            current = None
                 if restore and data is not None:
-                    generated_files.write_bytes_at(
-                        parent, path.name, data, mode=record["mode"]
-                    )
+                    if record.get("link"):
+                        os.symlink(data, path.name, dir_fd=parent)
+                    else:
+                        generated_files.write_bytes_at(
+                            parent, path.name, data, mode=record["mode"]
+                        )
         except FileNotFoundError:
             if data is None:
                 continue
@@ -531,7 +552,7 @@ class Protection:
                         [
                             path
                             for path in files
-                            if state["files"][str(path)]["data"] is not None
+                            if _kind(state["files"][str(path)]) == "file"
                         ],
                     )
                 if not self.bind_files and not self.lock_files:
@@ -596,16 +617,23 @@ class Protection:
 def read_git_config(project: Path) -> bytes | None:
     try:
         with generated_files.directory(project / ".git") as parent:
-            return _entry(parent, "config")[1]
+            kind, data, _ = _entry(parent, "config")
+            return data if kind == "file" else None
     except (FileNotFoundError, NotADirectoryError):
         return None
 
 
-def _regular_config(path: Path) -> bool:
+def _regular_config(path: Path, *, allow_link: bool = False) -> bool:
+    """Return whether ``path`` is a regular config file to bind read-only.
+
+    An allowed link is not bound: it is snapshotted and restored instead.
+    """
     try:
         with generated_files.directory(path.parent) as parent:
             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError:
+        return False
+    if allow_link and stat.S_ISLNK(info.st_mode):
         return False
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"Unsafe repository config bind source: {path}")
@@ -679,7 +707,7 @@ def mounts(
             )
             for name in names:
                 leaf = path / name
-                if _regular_config(leaf):
+                if _regular_config(leaf, allow_link=name == "config.toml"):
                     point = f"{target}/{name}"
                     result[point] = MountSpec(leaf, point, True)
 
