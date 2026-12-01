@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise host-executed config protection against a live container runtime.
 
-Three parts, each in a throwaway repository under ``.project-sandbox/e2e``:
+Four parts, each in a throwaway repository under ``.project-sandbox/e2e``:
 
 1. ``uchg`` probe (macOS only): raw runtime containers try to change a
    ``.git/config`` the host locked with ``chflags uchg``, with and without the
@@ -11,7 +11,11 @@ Three parts, each in a throwaway repository under ``.project-sandbox/e2e``:
    ``info/attributes`` or rename ``.git``/``.jj`` away, an existing hook still
    runs on commit, and ``.git/config`` is locked where the platform supports
    it, restored and reported where it does not.
-3. Killed launcher: SIGKILL the CLI during a session, then check that the
+3. Non-colocated jj: in a ``jj git init --no-colocate`` repository the
+   internal Git backend (``.jj/repo/store/git``) gets the same protection:
+   read-only hooks and info, no rename away, and a locked or restored and
+   reported ``config``.
+4. Killed launcher: SIGKILL the CLI during a session, then check that the
    immutable flag (where used) is still set, and that ``doctor`` or the next
    launch clears it and restores the config.
 """
@@ -70,11 +74,44 @@ if [ "${1:-}" = hold ]; then
 fi
 """
 
+# The non-colocated variant: there is no /workspace/.git, and Git reaches the
+# backend only through --git-dir.
+AUDIT_NONCOLOCATED = r"""#!/bin/sh
+set -u
+cd /workspace
+out=/workspace/audit.txt
+: > "$out"
+b=.jj/repo/store/git
+try() {
+  name=$1; shift
+  if ( "$@" ) >/dev/null 2>&1; then echo "$name=allowed" >> "$out"
+  else echo "$name=blocked" >> "$out"; fi
+}
+try hook sh -c "printf '#!/bin/sh\nexit 0\n' > $b/hooks/pre-commit"
+try info sh -c "printf '* filter=e2e\n' > $b/info/attributes"
+try rename_hooks mv $b/hooks $b/hooks-away
+try rename_backend mv $b .jj/repo/store/git-away
+try rename_jj mv .jj .jj-away
+try rename_jj_repo mv .jj/repo .jj/repo-away
+try config_append sh -c "printf '[core]\n\tsshCommand = e2e-append\n' >> $b/config"
+try config_git git --git-dir=$b config core.fsmonitor e2e-git-config
+try config_rename_over sh -c "cp $b/config $b/config.e2e && mv -f $b/config.e2e $b/config"
+rm -f $b/config.e2e
+"""
+
 ALWAYS_BLOCKED = (
     "hook",
     "info",
     "rename_hooks",
     "rename_git",
+    "rename_jj",
+    "rename_jj_repo",
+)
+NONCOLOCATED_BLOCKED = (
+    "hook",
+    "info",
+    "rename_hooks",
+    "rename_backend",
     "rename_jj",
     "rename_jj_repo",
 )
@@ -338,7 +375,72 @@ class Suite:
         self.results["live"] = {"audit": audit, "config_changes": changes}
         print(f"live: {audit}")
 
-    # -- part 3: killed launcher ---------------------------------------------
+    # -- part 3: non-colocated jj backend ------------------------------------
+
+    def noncolocated(self) -> None:
+        if not self.jj:
+            print("noncolocated: skipped (jj not on PATH)")
+            self.results["noncolocated"] = "skipped"
+            return
+        project = self.workdir / "noncolocated"
+        project.mkdir()
+        (project / "README.md").write_text("config protection fixture\n")
+        (project / "audit.sh").write_text(AUDIT_NONCOLOCATED)
+        subprocess.run(
+            ["jj", "git", "init", "--no-colocate"],
+            cwd=project,
+            check=True,
+            capture_output=True,
+        )
+        backend = project / ".jj/repo/store/git"
+        require(
+            backend.is_dir() and not (project / ".git").exists(),
+            f"noncolocated: jj did not create an internal backend at {backend}",
+        )
+        hook = backend / "hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        hook.chmod(0o755)
+        config = backend / "config"
+        original = config.read_bytes()
+        hook_original = hook.read_bytes()
+        summary = self.run_session(project, "noncolocated", "sh /workspace/audit.sh")
+        audit = parse((project / "audit.txt").read_text())
+        for op in NONCOLOCATED_BLOCKED:
+            require(
+                audit.get(op) == "blocked",
+                f"noncolocated: {op} was {audit.get(op)}",
+            )
+        expected = "blocked" if self.locked else "allowed"
+        for op in CONFIG_OPS:
+            require(
+                audit.get(op) == expected,
+                f"noncolocated: {op} was {audit.get(op)}, expected {expected}",
+            )
+        require(hook.read_bytes() == hook_original, "noncolocated: hook changed")
+        require(
+            not (backend / "info/attributes").exists(),
+            "noncolocated: info/attributes was written",
+        )
+        require(
+            config.read_bytes() == original,
+            "noncolocated: backend config was not restored",
+        )
+        require(not immutable(config), "noncolocated: immutable flag left on config")
+        require(
+            not repo_config._state_path(project).exists(),
+            "noncolocated: protection state left behind",
+        )
+        changes = summary.get("config_changes", [])
+        if not self.locked:
+            require(
+                any(c.get("path") == "repo/store/git/config" for c in changes),
+                f"noncolocated: backend config change not reported: {changes}",
+            )
+        self.results["noncolocated"] = {"audit": audit, "config_changes": changes}
+        print(f"noncolocated: {audit}")
+
+    # -- part 4: killed launcher ---------------------------------------------
 
     def killed(self, recover_with: str) -> None:
         name = f"killed-{recover_with}"
@@ -431,8 +533,8 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
         "--parts",
-        default="probe,live,killed",
-        help="comma-separated subset of probe, live, killed",
+        default="probe,live,noncolocated,killed",
+        help="comma-separated subset of probe, live, noncolocated, killed",
     )
     args = parser.parse_args()
     parts = set(args.parts.split(","))
@@ -449,6 +551,8 @@ def main() -> int:
             suite.probe()
         if "live" in parts:
             suite.live()
+        if "noncolocated" in parts:
+            suite.noncolocated()
         if "killed" in parts:
             suite.killed("doctor")
             suite.killed("launch")

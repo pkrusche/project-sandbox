@@ -4,12 +4,10 @@ Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md)
 
 ## Open runtime verification
 
-- [ ] Run the `config-protection` e2e suite on Linux Docker and Podman, and on
-  Colima's QEMU driver (only VZ with virtiofs has been verified).
-- [ ] Verify the hooks of a non-colocated jj backend
-  (`.jj/repo/store/git/hooks/`) in a container runtime. A live chroot session
-  on 2026-11-30 showed them read-only and the backend `config` restored and
-  reported.
+- [ ] Run the `config-protection` e2e suite on Linux Docker and Podman
+  (`./scripts/run-e2e-tests.sh --only config-protection --runtime docker`, then
+  `--runtime podman`; `jj` must be on the host `PATH`). This also covers the
+  `noncolocated` part, which passed on Apple `container` on 2026-12-01.
 - [ ] Mount session firewall policy: verify concurrent sessions with different
   policies on one image under Colima, in both Colima modes.
 - [ ] Scope firewall destinations: run the IPv6 sysctl fallback (needs an image

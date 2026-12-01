@@ -204,6 +204,16 @@ Agentgateway v1.7.0 uses the incoming trace ID. Jaeger shows a missing-parent
 warning when the client supplies a synthetic parent ID without exporting its
 span.
 
+## Colima QEMU driver
+
+Config protection on macOS relies on the host enforcing the `uchg` flag on
+writes that arrive through the VM's file sharing. The `config-protection` e2e
+suite verified this on Colima with VZ and virtiofs only. Colima's QEMU driver
+shares files through sshfs or 9p, which has not been tested. Create a profile
+with `--vm-type qemu` and run
+`scripts/e2e-config-protection.py --runtime colima --colima-profile NAME`
+before documenting QEMU as supported.
+
 ## Known issues
 
 - **Headless prompt that is exactly a subcommand name.** Prompts starting with

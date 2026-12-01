@@ -134,7 +134,10 @@ without the `.git` self-bind; the self-bound case must block every operation.
 A live `--agent bash` session must fail to write `.git/hooks`, `.git/info` or
 rename `.git`, `.jj` and `.jj/repo` away, an existing pre-commit hook must
 still run, and `.git/config` edits must fail where the platform locks the file
-(or be restored afterwards where it does not). Finally it SIGKILLs the launcher
+(or be restored afterwards where it does not). In a `jj git init --no-colocate`
+repository (skipped without `jj` on the host), the same checks run against the
+internal Git backend `.jj/repo/store/git`, which must also not be renamed away.
+Finally it SIGKILLs the launcher
 during a session and checks that `doctor`, and in a second run the next launch,
 clears the immutable flag and restores the config.
 
@@ -146,7 +149,8 @@ uv run python scripts/e2e-config-protection.py --runtime colima --keep
 
 It runs by default for container runtimes when builds are enabled; with
 `--with-colima` and a running profile it runs again against Colima as
-`config-protection-colima`. `--parts probe,live,killed` selects a subset.
+`config-protection-colima`. `--parts probe,live,noncolocated,killed` selects a
+subset.
 
 The `firewall` suite also runs by default on container runtimes with builds and
 in Docker CI. Two fresh `--agent bash` containers reuse the same image with the
