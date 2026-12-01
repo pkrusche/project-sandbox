@@ -20,6 +20,8 @@ dist/
 .release-status/
 # run-e2e-tests.sh --incremental results
 /.e2e-state/
+# e2e-colima.py scratch dirs (under the repo so Colima can mount them)
+/.e2e-colima-*/
 .DS_Store
 
 # sbx-tui — local configuration skill
