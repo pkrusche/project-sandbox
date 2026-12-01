@@ -13,6 +13,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "run_all_supported_e2e_tests.sh"
+# Host state the script would otherwise pick up. The runtime variables matter
+# when this suite runs under run_all_supported_e2e_tests.sh itself, which sets
+# them for its pytest step and is honoured by the copy under test.
+HOST_ENV_TO_DROP = (
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "PROJECT_SANDBOX_TEST_RUNTIME",
+    "PROJECT_SANDBOX_CONTAINER_TESTS",
+)
 
 DOCTOR = {
     "ok": True,
@@ -153,11 +162,7 @@ class RunAllSupportedE2ETests(unittest.TestCase):
             context_file = tmp_path / "docker-context"
             context_file.write_text(docker_context)
             env = {
-                **{
-                    k: v
-                    for k, v in os.environ.items()
-                    if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")
-                },
+                **{k: v for k, v in os.environ.items() if k not in HOST_ENV_TO_DROP},
                 "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
                 "FAKE_DOCTOR": str(doctor_path),
                 "FAKE_COLIMA_LIST": colima_list,
@@ -760,11 +765,7 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
             context_file = tmp_path / "docker-context"
             context_file.write_text(docker_context)
             env = {
-                **{
-                    k: v
-                    for k, v in os.environ.items()
-                    if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")
-                },
+                **{k: v for k, v in os.environ.items() if k not in HOST_ENV_TO_DROP},
                 "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
                 "FAKE_DOCTOR": str(doctor),
                 "FAKE_COLIMA_LIST": colima_list,
