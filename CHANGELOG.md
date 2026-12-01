@@ -41,6 +41,13 @@ Notable changes to `project-sandbox` are documented here.
   changes are reported for review and appear under `config_changes` in
   `--json-summary`.
 
+### Fixed
+
+- Git works in Apple `container` and macOS Podman sessions. Those runtimes show
+  `/workspace` (and the `--branch` `.git` mount) as root-owned, and Git refused
+  the repository as "dubious ownership". The image now sets
+  `safe.directory = *` in its system Git config.
+
 ### Removed
 
 - Removed devcontainer generation and the `/workspace/.devcontainer` mask.

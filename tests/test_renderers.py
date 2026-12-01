@@ -1069,6 +1069,34 @@ class RendererTests(TestCase):
             self.assertNotIn("@earendil-works/pi-coding-agent", text)
             self.assertIn("@fission-ai/openspec", text)
 
+    def test_dockerfile_trusts_root_owned_workspace_mounts_for_git(self) -> None:
+        # Regression: on macOS runtimes /workspace (and a --branch .git mount)
+        # is reported as root-owned, and git refused it as dubious ownership.
+        trust = "RUN git config --system --add safe.directory '*'"
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            context = project / ".project-sandbox"
+            context.mkdir()
+            dockerfile.render(context, base_image="python:3.12-slim")
+            text = (context / "Dockerfile").read_text(encoding="utf-8")
+            self.assertIn(trust, text)
+            self.assertLess(text.index(trust), text.index("\nUSER agent\n"))
+
+            source = project / "Dockerfile"
+            source.write_text(
+                "FROM ubuntu:24.04\nRUN echo app-layer\n", encoding="utf-8"
+            )
+            dockerfile.render(
+                context,
+                base_dockerfile=source,
+                build_context=project,
+                warn=lambda _message: None,
+            )
+            text = (context / "Dockerfile").read_text(encoding="utf-8")
+            # After the project's own steps, so they cannot drop it.
+            self.assertLess(text.index("RUN echo app-layer"), text.index(trust))
+            self.assertLess(text.index(trust), text.index("\nUSER agent\n"))
+
     def test_dockerfile_renderer_overwrites_existing_agent_uid_setup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)

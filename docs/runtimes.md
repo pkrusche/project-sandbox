@@ -43,6 +43,10 @@ VCS modes also differ by runtime; see [VCS access](vcs-access.md).
   [Apple container host alias](apple-container-dns.md).
 - Restricted VCS modes need directory metadata; commas in metadata mount paths are
   unsupported ([VCS access](vcs-access.md)).
+- Mount points such as `/workspace` appear owned by root inside the container
+  (Podman machine on macOS shows `/workspace` the same way). The image sets
+  `safe.directory = *` in the system Git config so Git still works there; the
+  sandbox has only the agent user.
 
 ## Docker
 

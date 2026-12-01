@@ -133,6 +133,12 @@ RUN chmod 0700 /usr/local/bin/project-sandbox-init-firewall && \
     echo 'agent ALL=(root) NOPASSWD: /usr/local/bin/project-sandbox-init-firewall' > /etc/sudoers.d/agent-firewall && \
     chmod 0440 /etc/sudoers.d/agent-firewall
 
+# macOS runtimes (Apple container, Podman machine) report mount points such as
+# /workspace and, for --branch, the main repository's .git as owned by root while
+# the agent is uid 1000, so git refuses them as "dubious ownership". The sandbox
+# has a single user, so trust every repository, including the host .git path.
+RUN git config --system --add safe.directory '*'
+
 {% if ca_certificate_sources %}
 # Session trust is installed only after all dependency and project build steps.
 {% for source in ca_certificate_sources %}
