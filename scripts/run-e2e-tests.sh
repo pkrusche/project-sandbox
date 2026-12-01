@@ -32,6 +32,9 @@
 #                                 running Colima profile (explicit opt-in; needs network and
 #                                 builds; skipped when the profile is not running)
 #  19. vcs-access               — full/read-only/hidden metadata mounts with a Bash agent
+#  19a. config-protection       — full-session hooks/info/config protection, the macOS
+#                                 `uchg` probe, and recovery after a killed launcher; with
+#                                 --with-colima it also runs against the Colima profile
 #  20. firewall                 — firewall sudo revocation in fresh Bash-agent containers
 #  21. security                 — TODO verification and hardening release gate (explicit opt-in)
 #
@@ -173,6 +176,7 @@ SUITES=(
   jj-workflow
   host-locks
   vcs-access
+  config-protection
   firewall
   dockerfile-tamper
   timeout-teardown
@@ -516,6 +520,25 @@ if selected vcs-access; then
     run_suite "vcs-access" uv run python "$ROOT/scripts/e2e-vcs-access.py" "${VCS_ARGS[@]}"
   else
     skip_suite "vcs-access" "select a container runtime without --no-build"
+  fi
+fi
+
+# Config protection launches full-access sessions and kills one launcher; on
+# macOS it also probes `chflags uchg` with raw runtime containers.
+if selected config-protection; then
+  if [ -n "$CONTAINER_RUNTIME" ] && [ "$NO_BUILD" = 0 ]; then
+    CP_ARGS=(--runtime "$CONTAINER_RUNTIME" --base-image "$BASE_IMAGE")
+    [ "$KEEP" = 1 ] && CP_ARGS+=(--keep)
+    run_suite "config-protection" uv run python "$ROOT/scripts/e2e-config-protection.py" "${CP_ARGS[@]}"
+  else
+    skip_suite "config-protection" "select a container runtime without --no-build"
+  fi
+  if [ "$WITH_COLIMA" = 1 ] && [ "$NO_BUILD" = 0 ] \
+    && uv run python "$ROOT/scripts/e2e-colima.py" --colima-profile "$COLIMA_PROFILE" --check-available >/dev/null 2>&1; then
+    CPC_ARGS=(--runtime colima --colima-profile "$COLIMA_PROFILE" --base-image "$BASE_IMAGE")
+    [ "$KEEP" = 1 ] && CPC_ARGS+=(--keep)
+    SUITE_TOTAL=$((SUITE_TOTAL + 1))
+    run_suite "config-protection-colima" uv run python "$ROOT/scripts/e2e-config-protection.py" "${CPC_ARGS[@]}"
   fi
 fi
 

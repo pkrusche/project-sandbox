@@ -11,14 +11,15 @@
 | [Private build contexts and prebuilt image compatibility](openspec/changes/archive/2026-12-01-private-build-context/proposal.md) | Complete. Default and built-in flavor builds use fresh private contexts. Custom Dockerfile builds use their existing project context and `.project-sandbox` layout. Image inspection checks the OCI compatibility labels under the image lock. | The full e2e runs passed on Docker, Podman and Apple `container` (2026-12-01). |
 | [Harden host command execution](openspec/changes/archive/2026-11-30-harden-host-command-execution/proposal.md) | Complete. Host tool resolution, neutral working directory, Git and jj overrides, and the doctor check are in place. | Unit tests and the Git/jj chroot workflows passed. |
 | [Derive VCS mounts from host-known paths](openspec/changes/archive/2026-12-01-derive-vcs-mounts-from-host/proposal.md) | Complete. Branch mounts use the main repository and registered worktree layout. In-place read-only sessions check metadata structure, back-references and protected paths. | The pointer-refusal security e2e passed on Docker and Apple `container` (2026-12-01). |
-| [Protect host-executed project config](openspec/changes/protect-host-executed-project-config/proposal.md) | Full-session metadata binds, shared config restoration and quarantine, and watched-path reporting are implemented. | The live hooks/info test passed on Docker and Apple `container` (2026-12-01). Remaining: the Colima `uchg` spike (task 1.2) and the live test on Colima (task 2.2); live macOS recovery of a flag left by a killed session (task 3.2). Colima uses restoration until verified. |
+| [Protect host-executed project config](openspec/changes/protect-host-executed-project-config/proposal.md) | Complete. Full-session metadata binds, config locking (Linux binds, macOS `uchg` including Colima), shared restoration and quarantine, and watched-path reporting. | The `config-protection` e2e suite passed on Apple `container` and Colima (VZ, virtiofs) on 2026-12-01, including killed-launcher recovery. Colima's QEMU driver is untested. Run the suite on Linux Docker and Podman. |
 | [Opt-in agent history](openspec/changes/archive/2026-12-01-opt-in-agent-history/proposal.md) | Complete. Claude history is temporary by default. The flag restores the read-write mount for interactive and headless sessions. | The security test passed on Docker and Podman (2026-12-01). |
 
 ### Decisions and verification blockers
 
 - On 2026-12-01, the full end-to-end runs passed on Linux (Docker, Podman,
   chroot) and macOS (Apple `container`). Seven changes were archived; only
-  `protect-host-executed-project-config` stays open for its Colima checks.
+  `protect-host-executed-project-config` stayed open for its Colima checks,
+  which the new `config-protection` suite then covered.
 - On 2026-11-30, all six applicable chroot end-to-end suites passed in the
   development sandbox. Live chroot checks also covered config restoration on
   exit, timeout and Ctrl-C. This sandbox has no Docker, Podman, Apple
@@ -365,11 +366,10 @@ host/runtime combinations without LLM calls.
     after the egress-denial summary. This needs a mocked `--egress sidecar`
     launch; the order is currently fixed only by the teardown code in
     `cli.py`.
-  - Extend the opt-in container test
-    (`test_container_keeps_existing_hooks_but_blocks_metadata_edits`) to verify
-    renaming `.git`/`.jj`/`.jj/repo` away, `git config core.sshCommand` and
-    rename-over on `.git/config`, and the hooks of a non-colocated jj backend.
-    This needs Docker or Podman, which this sandbox does not have. On
+  - The `config-protection` e2e suite now verifies renaming
+    `.git`/`.jj`/`.jj/repo` away, `git config` and rename-over on
+    `.git/config`. Still open: the hooks of a non-colocated jj backend in a
+    container runtime. On
     2026-11-30 a live chroot session on a `jj git init --no-colocate`
     repository showed `.jj/repo/store/git/hooks/` read-only and its
     `config` restored and reported.

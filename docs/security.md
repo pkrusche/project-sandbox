@@ -297,10 +297,10 @@ bind mounts. Git's `hooks/` and `info/` directories are mounted read-only.
 Existing hooks still run for Git commands issued inside the sandbox.
 
 Native Linux Docker and Podman also bind existing repository config files
-read-only. On macOS, Apple `container`, Docker Desktop, and Podman machine use
-the host's user immutable flag. While the flag is set, host tools also need to
-wait to update these files. Colima and chroot use the restoration step, as do
-macOS filesystems that cannot set the flag.
+read-only. On macOS, Apple `container`, Docker Desktop, Podman machine and
+Colima use the host's user immutable flag. While the flag is set, host tools
+also need to wait to update these files. Chroot and Colima on Linux use the
+restoration step, as do macOS filesystems that cannot set the flag.
 
 Full sessions share a private baseline of `.git/config`, `config.worktree`
 files, jj `config-id` and `workspace-config-id` pointers, and the legacy jj

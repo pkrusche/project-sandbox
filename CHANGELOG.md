@@ -11,6 +11,12 @@ Notable changes to `project-sandbox` are documented here.
   cache) and runs `docker` / `podman system prune --all` where available. It
   asks for confirmation (or `--yes`), supports `--dry-run` and `--runtimes`,
   and prunes volumes only with `--volumes`.
+- New e2e suite `config-protection` (`scripts/e2e-config-protection.py`)
+  checks full-session config protection on a live runtime: the macOS `uchg`
+  probe with and without the `.git` self-bind, blocked hook, `info` and
+  config writes and `.git`/`.jj` renames, and recovery after a SIGKILLed
+  launcher through `doctor` and the next launch. With `--with-colima` it also
+  runs against the Colima profile.
 - `scripts/run_all_supported_e2e_tests.sh` now replaces `scripts/run-host-tests.sh`
   as the single local verification entry point. It runs `uv sync --locked`,
   compile checks, Ruff, `ty check` and pytest with
@@ -47,7 +53,8 @@ Notable changes to `project-sandbox` are documented here.
 - Full-access sessions, in containers and `chroot`, mount Git hooks and info
   directories read-only, including the internal Git backend of a
   non-colocated jj repository.
-  The launcher locks config files in-session where supported and restores
+  The launcher locks config files in-session (read-only binds on Linux Docker
+  and Podman; the user immutable flag on macOS, including Colima) and restores
   changed repository config from a private baseline. Watched project-config
   changes are reported for review and appear under `config_changes` in
   `--json-summary`.

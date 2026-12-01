@@ -1179,7 +1179,7 @@ def test_unsafe_git_config_is_refused_at_launch(project, tmp_path, kind):
         ("linux", container_cli.DOCKER, False, False),
         ("linux", container_cli.PODMAN, False, False),
         ("linux", container_cli.CHROOT, False, True),
-        ("darwin", container_cli.colima_runtime("fixture"), False, True),
+        ("darwin", container_cli.colima_runtime("fixture"), True, False),
         ("darwin", container_cli.DOCKER, True, False),
         ("darwin", container_cli.APPLE_CONTAINER, True, False),
     ],

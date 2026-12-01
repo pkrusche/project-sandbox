@@ -494,8 +494,14 @@ def supports_file_binds(runtime: Runtime, platform: str | None = None) -> bool:
 
 
 def supports_file_flags(runtime: Runtime, platform: str | None = None) -> bool:
-    """macOS hosts lock config with the user immutable flag, except under Colima."""
-    return (platform or sys.platform) == "darwin" and runtime.name != "colima"
+    """macOS hosts lock config with the user immutable flag on every runtime.
+
+    The host enforces the flag on writes arriving through any VM file sharing,
+    verified live on Apple ``container``, Docker Desktop, Podman machine and
+    Colima (VZ, virtiofs) by ``scripts/e2e-config-protection.py``.
+    """
+    del runtime
+    return (platform or sys.platform) == "darwin"
 
 
 class Protection:

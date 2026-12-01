@@ -127,6 +127,27 @@ It runs by default for container runtimes when builds are enabled, and in Docker
 CI. It accepts `--base-image`, retains logs/workdirs on failure (or `--keep`),
 and skips chroot and aggregate `--no-build` runs.
 
+The `config-protection` suite checks repository config protection in
+full-access sessions. On macOS it first sets `chflags uchg` on a throwaway
+`.git/config` and runs raw runtime containers that try to change it, with and
+without the `.git` self-bind; the self-bound case must block every operation.
+A live `--agent bash` session must fail to write `.git/hooks`, `.git/info` or
+rename `.git`, `.jj` and `.jj/repo` away, an existing pre-commit hook must
+still run, and `.git/config` edits must fail where the platform locks the file
+(or be restored afterwards where it does not). Finally it SIGKILLs the launcher
+during a session and checks that `doctor`, and in a second run the next launch,
+clears the immutable flag and restores the config.
+
+```bash
+./scripts/run-e2e-tests.sh --only config-protection --runtime docker
+./scripts/run-e2e-tests.sh --only config-protection --runtime apple-container --with-colima
+uv run python scripts/e2e-config-protection.py --runtime colima --keep
+```
+
+It runs by default for container runtimes when builds are enabled; with
+`--with-colima` and a running profile it runs again against Colima as
+`config-protection-colima`. `--parts probe,live,killed` selects a subset.
+
 The `firewall` suite also runs by default on container runtimes with builds and
 in Docker CI. Two fresh `--agent bash` containers reuse the same image with the
 firewall enabled. Each checks that initialization created the root-owned guard,

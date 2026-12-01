@@ -43,13 +43,13 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
 
 **Spike, 2026-11-09** (task 1.1; Docker Desktop 29.9.3, Podman 6.0.0 machine (applehv, rootless, `--userns=keep-id`), Apple `container` 1.7.1, macOS host on APFS). In a throwaway `git init` repository mounted read-write at `/workspace`, the container tried: `chmod`, `touch`, append, `truncate`, `git config core.fsmonitor …`, rename a file over `config`, rename `config` away, delete it, hard-link it, and finally rename `.git` away, recreate it and write its own `config`. Each case ran as root with `NET_ADMIN`/`NET_RAW`, and the self-bind cases also ran as the agent user.
 
-| Mechanism | Docker Desktop | Podman machine | Apple `container` |
-|---|---|---|---|
-| read-only file bind of `config` | all file operations blocked (`EROFS`, `EBUSY`, `EXDEV`) | same | same, with `-v` only |
-| `chflags uchg` on the host file | all file operations blocked (`EPERM`) | same | same |
-| either of the above, but no `.git` self-bind | **bypassed**: `.git` renamed and recreated with an agent-written `config` | **bypassed** | **bypassed** |
-| file bind plus `.git` self-bind | holds (`mv .git` gives `EBUSY`) | holds | **bypassed**: Apple drops the `.git` mount (Context) |
-| `uchg` plus `.git` self-bind | holds | holds | holds |
+| Mechanism | Docker Desktop | Podman machine | Apple `container` | Colima (VZ, virtiofs) |
+|---|---|---|---|---|
+| read-only file bind of `config` | all file operations blocked (`EROFS`, `EBUSY`, `EXDEV`) | same | same, with `-v` only | not tested |
+| `chflags uchg` on the host file | all file operations blocked (`EPERM`) | same | same | same |
+| either of the above, but no `.git` self-bind | **bypassed**: `.git` renamed and recreated with an agent-written `config` | **bypassed** | **bypassed** | **bypassed** (`uchg`) |
+| file bind plus `.git` self-bind | holds (`mv .git` gives `EBUSY`) | holds | **bypassed**: Apple drops the `.git` mount (Context) | not tested |
+| `uchg` plus `.git` self-bind | holds | holds | holds | holds |
 
 - `.git` self-bind plus read-only `hooks/` and `info/` binds plus `uchg` on `config` blocks writing a hook, writing `info/attributes`, renaming or removing `hooks/`, renaming `.git`, and appending to `config`, on all three runtimes.
 - None of the three runtimes grants `CAP_LINUX_IMMUTABLE`, and the host enforces `uchg` regardless of the container's uid.
@@ -57,7 +57,7 @@ A missing `hooks/` or `info/` is created (empty, `0755`) through a no-follow `mk
   - The self-binds of Decision 1 are required on every runtime. Renaming `.jj` or `.jj/repo` was not tested, but it is the same `rename(2)` case.
   - Use `uchg` on all three macOS runtimes. Apple has no working file bind next to a `.git` self-bind.
   - On native Linux, use the read-only file bind plus the self-bind. It held in both Linux VMs, but a native Linux host was not tested.
-- **Colima** (added on main after the spike) shares host directories with its VM like Docker Desktop (virtiofs with the VZ driver, sshfs or 9p with QEMU) and is not covered by the spike. Task 1.2 repeats it on Colima; until it passes there, Colima runs restore-only and the launch says so.
+- **Colima** (task 1.2, 2026-12-01; Colima profile with Docker 29.5.2, VZ driver, virtiofs): `scripts/e2e-config-protection.py --runtime colima` ran the same operations as root. `uchg` alone blocks every file operation but not renaming `.git`; with the `.git` self-bind every operation is blocked. Colima therefore uses `uchg` like the other macOS runtimes. The QEMU driver (sshfs or 9p) was not available and is untested; the host enforces the flag there too, and restore still runs after every session.
 - **Fallback platforms:** none among those tested. Restore-only applies where `chflags` fails, such as volumes without BSD flags (exFAT, some network shares; untested), and to runtimes not listed here.
 
 **Alternative considered:** restore only, as first drafted. It leaves the whole session as a window in which the user's host `git` or `jj git push` honors agent-written config. Rejected as the primary mechanism (user decision, 2026-11-09).

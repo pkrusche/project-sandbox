@@ -74,6 +74,7 @@ E2E_IMAGE = re.compile(
     r"|proxy-endpoints-[a-z0-9_]{8}"
     r"|build-proxy"
     r"|vcs-access"
+    r"|config-protection"
     r"|firewall"
     ")"
 )
