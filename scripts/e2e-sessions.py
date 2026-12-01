@@ -445,13 +445,14 @@ def remove_workdir(workdir: Path) -> None:
     user immutable flag until ``doctor`` or the next launch recovers it; that
     is expected, but it blocks deletion.
     """
-    for path in workdir.rglob("*"):
-        try:
-            flags = getattr(os.lstat(path), "st_flags", 0)
-            if flags & stat.UF_IMMUTABLE:
-                os.chflags(path, flags & ~stat.UF_IMMUTABLE, follow_symlinks=False)
-        except OSError:
-            pass
+    if sys.platform == "darwin":
+        for path in workdir.rglob("*"):
+            try:
+                flags = os.lstat(path).st_flags
+                if flags & stat.UF_IMMUTABLE:
+                    os.chflags(path, flags & ~stat.UF_IMMUTABLE, follow_symlinks=False)
+            except OSError:
+                pass
     try:
         shutil.rmtree(workdir)
     except OSError as exc:

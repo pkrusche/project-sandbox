@@ -168,11 +168,13 @@ def immutable(path: Path) -> bool:
 
 
 def clear_flag(path: Path) -> None:
+    if sys.platform != "darwin":
+        return
     try:
         flags = os.stat(path, follow_symlinks=False).st_flags
         if flags & stat.UF_IMMUTABLE:
             os.chflags(path, flags & ~stat.UF_IMMUTABLE, follow_symlinks=False)
-    except (FileNotFoundError, AttributeError):
+    except FileNotFoundError:
         pass
 
 
