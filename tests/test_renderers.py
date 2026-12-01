@@ -2142,6 +2142,107 @@ class RendererTests(TestCase):
             self.assertIn('jj config set --user user.name "$NAME"', text)
             self.assertIn('jj config set --user user.email "$EMAIL"', text)
 
+    def test_entrypoint_seeds_jj_config_metadata_for_locked_id_files(self) -> None:
+        # Regression: jj 0.47 rewrites .jj/repo/config-id and
+        # .jj/workspace-config-id by rename when the user config has no
+        # metadata.binpb for them. Sessions lock those files, so jj failed
+        # with EPERM in every fresh container home.
+        def decode(data: bytes) -> str:
+            self.assertEqual(data[0], 0x0A)
+            length, shift, pos = 0, 0, 1
+            while True:
+                byte = data[pos]
+                length |= (byte & 0x7F) << shift
+                pos, shift = pos + 1, shift + 7
+                if not byte & 0x80:
+                    break
+            self.assertEqual(len(data), pos + length)
+            return data[pos:].decode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "ctx").mkdir()
+            text = dockerfile.render_entrypoint(root / "ctx").read_text()
+            start = text.index("if [ -d /workspace/.jj ]; then")
+            block = text[start : text.index("\nfi\n", start) + 4]
+            # Long enough that the length needs a two-byte varint.
+            main = root / ("m" * 140) / "main"
+            store = main / ".jj" / "repo"
+            store.mkdir(parents=True)
+            secondary = root / "ws"
+            (secondary / ".jj").mkdir(parents=True)
+            (secondary / ".jj" / "repo").write_text(
+                "../../" + "m" * 140 + "/main/.jj/repo"
+            )
+            id_files = {
+                store / "config-id": "0123456789abcdef0123",
+                main / ".jj" / "workspace-config-id": "aaaaaaaaaaaaaaaaaaaa",
+                secondary / ".jj" / "workspace-config-id": "bbbbbbbbbbbbbbbbbbbb",
+            }
+            for path, ident in id_files.items():
+                path.write_text(ident)
+                path.chmod(0o444)  # Locked: only reading may succeed.
+
+            def run(workspace: Path, home: Path) -> Path:
+                script = block.replace("/workspace/.jj", f"{workspace}/.jj")
+                result = subprocess.run(
+                    ["sh", "-c", "set -eu\n" + script],
+                    env={**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": ""},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                return home / ".config" / "jj"
+
+            def metadata(config: Path, kind: str, ident: str) -> str:
+                return decode((config / kind / ident / "metadata.binpb").read_bytes())
+
+            with self.subTest("default workspace"):
+                config = run(main, root / "home-main")
+                self.assertEqual(
+                    metadata(config, "repos", "0123456789abcdef0123"), str(store)
+                )
+                self.assertEqual(
+                    metadata(config, "workspaces", "aaaaaaaaaaaaaaaaaaaa"),
+                    str(main / ".jj"),
+                )
+
+            with self.subTest("secondary workspace resolves the shared store"):
+                config = run(secondary, root / "home-ws")
+                self.assertEqual(
+                    metadata(config, "repos", "0123456789abcdef0123"), str(store)
+                )
+                self.assertEqual(
+                    metadata(config, "workspaces", "bbbbbbbbbbbbbbbbbbbb"),
+                    str(secondary / ".jj"),
+                )
+
+            with self.subTest("existing metadata is kept"):
+                home = root / "home-existing"
+                existing = home / ".config/jj/repos/0123456789abcdef0123/metadata.binpb"
+                existing.parent.mkdir(parents=True)
+                existing.write_bytes(b"\x0a\x01x")
+                run(main, home)
+                self.assertEqual(existing.read_bytes(), b"\x0a\x01x")
+
+            with self.subTest("unsafe ids are ignored"):
+                bad = root / "bad"
+                (bad / ".jj" / "repo").mkdir(parents=True)
+                (bad / ".jj" / "repo" / "config-id").write_text("../../escape")
+                config = run(bad, root / "home-bad")
+                self.assertFalse(config.exists())
+                self.assertFalse((root / "escape").exists())
+
+            with self.subTest("no jj repository"):
+                plain = root / "plain"
+                plain.mkdir()
+                self.assertFalse(run(plain, root / "home-plain").exists())
+
+            for path, ident in id_files.items():
+                self.assertEqual(path.read_text(), ident)
+
     def test_entrypoint_renderer_overwrites_config_dir_claude_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp)

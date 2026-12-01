@@ -47,6 +47,11 @@ Notable changes to `project-sandbox` are documented here.
   `/workspace` (and the `--branch` `.git` mount) as root-owned, and Git refused
   the repository as "dubious ownership". The image now sets
   `safe.directory = *` in its system Git config.
+- jj works in sessions that lock repository config. On first use in a fresh
+  home, jj 0.47 rewrites `.jj/repo/config-id` and `.jj/workspace-config-id`,
+  which the session keeps read-only, so every jj command failed with
+  "Operation not permitted". The entrypoint now seeds jj's per-repo and
+  per-workspace metadata in the agent home, so jj only reads those files.
 
 ### Removed
 

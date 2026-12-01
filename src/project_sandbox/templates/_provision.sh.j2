@@ -13,6 +13,49 @@ if command -v jj >/dev/null 2>&1 && { [ -n "$NAME" ] || [ -n "$EMAIL" ]; }; then
   [ -n "$EMAIL" ] && (cd "$HOME" && jj config set --user user.email "$EMAIL")
 fi
 
+# jj keeps per-repo and per-workspace config under the user's config dir, keyed
+# by .jj/repo/config-id and .jj/workspace-config-id. When it finds no
+# metadata.binpb for an id it creates one and then rewrites the id file by
+# rename. A session locks those id files (macOS uchg, Linux read-only file
+# binds), so that rename fails and every jj command dies with EPERM. Seed the
+# metadata in this fresh home so jj only reads the id files. The record is a
+# protobuf with one string field (the path jj last saw); jj updates it freely.
+if [ -d /workspace/.jj ]; then
+  (
+    jj_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/jj"
+    seed_jj_metadata() { # seed_jj_metadata <repos|workspaces> <id file> <path>
+      [ -f "$2" ] || return 0
+      id="$(cat "$2")"
+      case "$id" in "" | *[!0-9a-f]*) return 0 ;; esac
+      meta="$jj_config_dir/$1/$id/metadata.binpb"
+      [ -e "$meta" ] && return 0
+      len="$(printf %s "$3" | wc -c | tr -d ' ')"
+      [ "$len" -lt 16384 ] || return 0
+      mkdir -p "${meta%/*}"
+      {
+        printf '\n' # field 1, length-delimited
+        if [ "$len" -lt 128 ]; then
+          printf "\\$(printf %03o "$len")"
+        else
+          printf "\\$(printf %03o $((len % 128 + 128)))\\$(printf %03o $((len / 128)))"
+        fi
+        printf %s "$3"
+      } > "$meta"
+    }
+    ws_jj="$(cd /workspace/.jj && pwd -P)"
+    repo="$ws_jj/repo"
+    if [ -f "$repo" ]; then
+      # A secondary workspace: .jj/repo holds the store path, relative to .jj.
+      repo="$(cat "$repo")"
+      case "$repo" in /*) ;; *) repo="$ws_jj/$repo" ;; esac
+    fi
+    if repo="$(cd "$repo" 2>/dev/null && pwd -P)"; then
+      seed_jj_metadata repos "$repo/config-id" "$repo"
+    fi
+    seed_jj_metadata workspaces "$ws_jj/workspace-config-id" "$ws_jj"
+  ) || echo "[W] Could not seed jj config metadata; jj may fail on locked config." >&2
+fi
+
 mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.config/opencode" "$HOME/.pi/agent"
 export CLAUDE_SECURESTORAGE_CONFIG_DIR="${CLAUDE_SECURESTORAGE_CONFIG_DIR:-$HOME/.claude}"
 if [ -f "/project-sandbox-config/claude/settings.json" ]; then
