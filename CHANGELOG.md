@@ -4,85 +4,87 @@ Notable changes to `project-sandbox` are documented here.
 
 ## [Unreleased]
 
-### Changed
+## [0.5.0]
 
-- New `scripts/container-system-cleanup.sh` reclaims disk space from the
-  container runtimes: it deletes the Apple container builder (and its build
-  cache) and runs `docker` / `podman system prune --all` where available. It
-  asks for confirmation (or `--yes`), supports `--dry-run` and `--runtimes`,
-  and prunes volumes only with `--volumes`.
-- New e2e suite `config-protection` (`scripts/e2e-config-protection.py`)
-  checks full-session config protection on a live runtime: the macOS `uchg`
-  probe with and without the `.git` self-bind, blocked hook, `info` and
-  config writes and `.git`/`.jj` renames, and recovery after a SIGKILLed
-  launcher through `doctor` and the next launch. With `--with-colima` it also
-  runs against the Colima profile.
-- `scripts/run_all_supported_e2e_tests.sh` now replaces `scripts/run-host-tests.sh`
-  as the single local verification entry point. It runs `uv sync --locked`,
-  compile checks, Ruff, `ty check` and pytest with
-  `PROJECT_SANDBOX_CONTAINER_TESTS=1` (on the first detected container
-  runtime) before the end-to-end suites; a failed
-  check stops the run. `--no-checks` runs the end-to-end suites only.
-- New `scripts/run-sandboxed-checks.sh` runs the checks that must pass inside a
-  sandbox (Ruff format and lint, `ty check`, pytest) and summarizes each result.
-- `scripts/run_all_supported_e2e_tests.sh` checks, before any suite runs, that
-  the shared egress sidecar port (127.0.0.1:3129) is usable by every selected
-  container runtime. A sidecar left running on another runtime, or another
-  listener, used to fail the egress-sidecar, copilot-egress and security suites
-  of every other runtime; the run now stops early and prints the
-  `project-sandbox-egress down --runtime NAME` command to free the port.
+### Breaking
 
-- **BREAKING** Claude transcripts and project memory are now temporary by
-  default. Use `--persist-agent-history` to use and update saved history in
-  interactive or headless sessions. Existing saved history stays on the host.
-
-- `--vcs-access read-only|hidden` with `--branch` skips automatic capture, and keeps the
-  workspace for inspection, when the agent left a `.git` or `.jj` below the
-  workspace root. Host tools or editors could otherwise open that nested
-  repository and run its configuration. See [VCS access](docs/vcs-access.md).
-- Host tool lookup ignores relative and project-local `PATH` entries and
-  `project-sandbox doctor` lists ignored matches for missing tools. Run from a
-  linked worktree or secondary jj workspace, `doctor`, `sessions`, `colima`
-  and `project-sandbox-egress` also ignore entries in the main repository;
-  outside a repository they ignore entries under the current directory unless
-  it is your home directory or one of its parents. Automatic
-  Git snapshots disable hooks and use `git commit --no-verify`.
-- Branch sessions derive Git and jj mount locations from the host checkout
-  layout and validate metadata pointers before launch and capture. In-place
-  read-only sessions support relative Git worktree and jj workspace pointers.
-- Full-access sessions, in containers and `chroot`, mount Git hooks and info
-  directories read-only, including the internal Git backend of a
-  non-colocated jj repository.
-  The launcher locks config files in-session (read-only binds on Linux Docker
-  and Podman; the user immutable flag on macOS, including Colima) and restores
-  changed repository config from a private baseline. Watched project-config
-  changes are reported for review and appear under `config_changes` in
-  `--json-summary`.
-- **BREAKING** Firewall mode admits only the providers a session needs. Claude
-  reaches Anthropic, Codex OpenAI, and Copilot GitHub; Bash, OpenCode and Pi
-  reach no provider unless you add `--allow-anthropic`, `--allow-openai` or
+- Claude transcripts and project memory are now temporary by default. Use
+  `--persist-agent-history` to use and update saved history in interactive or
+  headless sessions. Existing saved history stays on the host.
+- Firewall mode admits only the providers a session needs. Claude reaches
+  Anthropic, Codex OpenAI, and Copilot GitHub; Bash, OpenCode and Pi reach no
+  provider unless you add `--allow-anthropic`, `--allow-openai` or
   `--allow-github` (combinable), and the launcher warns when none is selected.
   Provider hosts and `--extra-domain` pins admit only public addresses on TCP
   443; use the new repeatable `--allow-destination HOST:PORT` for another port.
   Private DNS answers are dropped and reported. GitHub's published IP ranges
   and Git over SSH are no longer allowed automatically. See
   [Network Firewall](docs/security.md#network-firewall).
+- `--no-build` requires the image's build label to match the requested
+  generated assets, base image reference, installed agents, build UID/GID and
+  CA contents. Rebuild once after upgrading. The label is a compatibility
+  check, not an integrity guarantee. See [usage](docs/usage.md).
+- Devcontainer generation and the `/workspace/.devcontainer` mask are removed.
+  The next run cleans obsolete assets from `.project-sandbox/`. Existing
+  project editor settings stay in place.
+  [Upgrade notes](docs/runtime.md#upgrading-from-generated-devcontainers).
+
+### Added
+
+- Session observability: `project-sandbox sessions show SESSION_ID --json`
+  reads one session record, and `sessions stop SESSION_ID` requests a graceful
+  shutdown and reports whether termination is confirmed (exit 0), still in
+  progress (3) or unresolved (1). Running containers on Docker Engine, Docker
+  Desktop and Colima can be stopped; other runtimes support cancellation
+  during preparation only. `--caller-id ID` adds caller correlation to the
+  record and summary. See [session records](docs/usage.md#session-records-and-summaries).
+- Session records and `--json-summary` objects carry `schema_version: 2`, a
+  lifecycle `phase`, separate outcome, effective/launcher/agent exit codes,
+  capture and finalization results, and absolute artifact paths. Records are
+  written atomically, and a session whose launcher is demonstrably gone
+  (including PID reuse) is reported as `orphaned`. Accepted runs that fail
+  during preparation also get a record and summary. Unversioned records
+  remain readable.
+- Pi and OpenCode send `x-project-sandbox-session-id` to a configured
+  `--agent-proxy` gateway, and Bash sessions get the same ID in
+  `AGENTGATEWAY_SESSION_ID`, so agentgateway request logs and usage can be
+  grouped per sandbox session. See
+  [per-session tracking](docs/agent-proxy.md#per-session-tracking).
+- Full-access sessions, in containers and `chroot`, mount Git hooks and info
+  directories read-only, including the internal Git backend of a
+  non-colocated jj repository. The launcher locks config files in-session
+  (read-only binds on Linux Docker and Podman; the user immutable flag on
+  macOS, including Colima) and restores changed repository config from a
+  private baseline. Watched project-config changes are reported for review and
+  appear under `config_changes` in `--json-summary`.
+- `scripts/container-system-cleanup.sh` reclaims disk space from the container
+  runtimes: it deletes the Apple container builder (and its build cache) and
+  runs `docker` / `podman system prune --all` where available. It asks for
+  confirmation (or `--yes`), supports `--dry-run` and `--runtimes`, and prunes
+  volumes only with `--volumes`.
+- `scripts/run-sandboxed-checks.sh` runs the checks that must pass inside a
+  sandbox (Ruff format and lint, `ty check`, pytest) and summarizes each result.
+- New e2e suite `config-protection` (`scripts/e2e-config-protection.py`)
+  checks full-session config protection on a live runtime: the macOS `uchg`
+  probe with and without the `.git` self-bind, blocked hook, `info` and config
+  writes and `.git`/`.jj` renames, and recovery after a SIGKILLed launcher
+  through `doctor` and the next launch. With `--with-colima` it also runs
+  against the Colima profile.
+
+### Changed
+
 - The firewall rules are no longer baked into images. Each session mounts its
   own policy read-only from private session storage, so changing
   `--extra-domain` or provider flags does not rebuild the image, and
   concurrent `--no-build` sessions each apply their own rules. Images without
   mounted-policy support are refused with a rebuild hint.
-- **BREAKING** `--no-build` requires the image's build label to match the
-  requested generated assets, base image reference, installed agents, build
-  UID/GID and CA contents. Rebuild once after upgrading. The label is a
-  compatibility check, not an integrity guarantee. See [usage](docs/usage.md).
 - Default and built-in flavor images build from a fresh private context
   outside the checkout, with only the project inputs each flavor needs staged
   under the same ignore rules. A stale `.project-sandbox` directory in the
   project no longer affects these builds. `--dockerfile` builds keep their
   context layout.
-- Mount validation is stricter: the launcher's whole private state tree and the
-  sidecar policy file are protected in every egress mode; a bind inside the
+- Mount validation is stricter: the launcher's whole private state tree and
+  the sidecar policy file are protected in every egress mode; a bind inside the
   workspace must resolve inside it; user mounts cannot cover the workspace
   root, launcher masks or privileged startup paths; and bind paths are passed
   with the shared CSV encoder (Apple `container` refuses a comma in a bind
@@ -92,6 +94,35 @@ Notable changes to `project-sandbox` are documented here.
   reports `configured_revision` and `applied_revision`, so an edited but
   unapplied or failed policy is visible. See
   [egress sidecar](docs/egress-sidecar.md).
+- Branch sessions derive Git and jj mount locations from the host checkout
+  layout and validate metadata pointers before launch and capture. In-place
+  read-only sessions support relative Git worktree and jj workspace pointers.
+- `--vcs-access read-only|hidden` with `--branch` skips automatic capture, and
+  keeps the workspace for inspection, when the agent left a `.git` or `.jj`
+  below the workspace root. Host tools or editors could otherwise open that
+  nested repository and run its configuration. See
+  [VCS access](docs/vcs-access.md).
+- Host tool lookup ignores relative and project-local `PATH` entries and
+  `project-sandbox doctor` lists ignored matches for missing tools. Run from a
+  linked worktree or secondary jj workspace, `doctor`, `sessions`, `colima`
+  and `project-sandbox-egress` also ignore entries in the main repository;
+  outside a repository they ignore entries under the current directory unless
+  it is your home directory or one of its parents. Automatic Git snapshots
+  disable hooks and use `git commit --no-verify`.
+- Updated pins for uv, OpenSpec, Claude Code, Codex CLI, OpenCode and its
+  OpenAI provider, Pi, GitHub Copilot CLI, tomlkit, Ruff and ty.
+- `scripts/run_all_supported_e2e_tests.sh` replaces `scripts/run-host-tests.sh`
+  as the single local verification entry point. It runs `uv sync --locked`,
+  compile checks, Ruff, `ty check` and pytest with
+  `PROJECT_SANDBOX_CONTAINER_TESTS=1` (on the first detected container
+  runtime) before the end-to-end suites; a failed check stops the run.
+  `--no-checks` runs the end-to-end suites only.
+- `scripts/run_all_supported_e2e_tests.sh` checks, before any suite runs, that
+  the shared egress sidecar port (127.0.0.1:3129) is usable by every selected
+  container runtime. A sidecar left running on another runtime, or another
+  listener, used to fail the egress-sidecar, copilot-egress and security
+  suites of every other runtime; the run now stops early and prints the
+  `project-sandbox-egress down --runtime NAME` command to free the port.
 
 ### Fixed
 
@@ -109,12 +140,6 @@ Notable changes to `project-sandbox` are documented here.
   escaped form (`[[]`, `\[`) in a COPY source, so member manifests are now
   staged as `cargo-members/<n>/Cargo.toml` in the private build context and
   copied from there to their literal paths.
-
-### Removed
-
-- Removed devcontainer generation and the `/workspace/.devcontainer` mask.
-  The next run cleans obsolete assets from `.project-sandbox/`. Existing
-  project editor settings stay in place. [Upgrade notes](docs/runtime.md#upgrading-from-generated-devcontainers).
 
 ## [0.4.2]
 
@@ -586,6 +611,7 @@ Initial public release.
 - Build caching, dry-run support, timeout teardown, end-to-end tests, and CI.
 - Ruff, pytest, and release preflight checks.
 
+[0.5.0]: https://github.com/pkrusche/project-sandbox/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/pkrusche/project-sandbox/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/pkrusche/project-sandbox/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/pkrusche/project-sandbox/compare/v0.3.1...v0.4.0
