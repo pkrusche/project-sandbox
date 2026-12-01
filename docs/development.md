@@ -152,6 +152,34 @@ It runs by default for container runtimes when builds are enabled; with
 `config-protection-colima`. `--parts probe,live,noncolocated,killed` selects a
 subset.
 
+The `sessions` suite (`scripts/e2e-sessions.py`) checks session lifecycle and
+graceful stop with deterministic `--agent bash` sessions, no credentials and no
+firewall. It uses an isolated `XDG_STATE_HOME`, so the registry holds only its
+own sessions.
+
+- `timeout`: `--timeout` ends a sleeping session with exit 124, outcome
+  `timeout` and status `completed`; the container is gone.
+- `sigterm`: SIGTERM to the launcher of a `--branch` session gives exit 143 and
+  status `interrupted`, and the work written before the signal is committed to
+  the branch at `capture.git_commit_id`.
+- `stop`: `project-sandbox sessions stop` on a running session. Where the record
+  holds a local Docker socket (Docker Engine, Docker Desktop, Colima) it must
+  confirm termination and the launcher exits 143. On Apple `container` and
+  Podman it must report termination unresolved (exit 1) and leave the session
+  running.
+- `killed`: after SIGKILL to the launcher, `sessions show` reports `orphaned`
+  with `launcher_state` `gone`; `sessions stop` then stops the container where a
+  Docker socket is recorded and reports unresolved elsewhere.
+
+```bash
+./scripts/run-e2e-tests.sh --only sessions --runtime docker
+uv run python scripts/e2e-sessions.py --runtime podman --parts stop,killed --keep
+```
+
+It runs by default for container runtimes when builds are enabled, and again
+against Colima as `sessions-colima` with `--with-colima`. `results.json` in the
+work directory records whether each runtime confirmed termination.
+
 The `firewall` suite also runs by default on container runtimes with builds and
 in Docker CI. Two fresh `--agent bash` containers reuse the same image with the
 firewall enabled. Each checks that initialization created the root-owned guard,

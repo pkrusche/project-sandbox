@@ -234,6 +234,8 @@ to verify live, with deterministic Bash sessions and no LLM calls:
   consumers, and retention of explicit output when a registry entry is removed.
 - Caller correlation and launcher identity through existing and versioned
   monitoring paths, including the scheduler v0.2 fallback.
+- Status and exit-code handling for legacy (unversioned) records, which unit
+  tests cover but no live run has produced.
 
 ## IPv6 firewall verification gaps
 

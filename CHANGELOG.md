@@ -67,9 +67,17 @@ Notable changes to `project-sandbox` are documented here.
 - New e2e suite `config-protection` (`scripts/e2e-config-protection.py`)
   checks full-session config protection on a live runtime: the macOS `uchg`
   probe with and without the `.git` self-bind, blocked hook, `info` and config
-  writes and `.git`/`.jj` renames, and recovery after a SIGKILLed launcher
+  writes and `.git`/`.jj` renames (also for the internal Git backend of a
+  non-colocated jj repository), and recovery after a SIGKILLed launcher
   through `doctor` and the next launch. With `--with-colima` it also runs
   against the Colima profile.
+- New e2e suite `sessions` (`scripts/e2e-sessions.py`) checks session
+  lifecycle and graceful stop on a live runtime: timeout, SIGTERM with branch
+  capture, `sessions stop`, and stop after a killed launcher, recording which
+  runtimes confirm termination.
+- The Colima e2e suite has a new `policies` check (concurrent `--no-build`
+  sessions with different firewall policies on one image) and checks that
+  direct `--egress firewall` sessions cannot connect over IPv6.
 
 ### Changed
 

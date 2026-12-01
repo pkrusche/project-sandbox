@@ -35,6 +35,9 @@
 #  19a. config-protection       — full-session hooks/info/config protection, the macOS
 #                                 `uchg` probe, and recovery after a killed launcher; with
 #                                 --with-colima it also runs against the Colima profile
+#  19b. sessions                — session lifecycle and graceful stop: timeout, SIGTERM
+#                                 with branch capture, `sessions stop`, and a killed
+#                                 launcher; with --with-colima also against Colima
 #  20. firewall                 — firewall sudo revocation in fresh Bash-agent containers
 #  21. security                 — TODO verification and hardening release gate (explicit opt-in)
 #
@@ -177,6 +180,7 @@ SUITES=(
   host-locks
   vcs-access
   config-protection
+  sessions
   firewall
   dockerfile-tamper
   timeout-teardown
@@ -539,6 +543,24 @@ if selected config-protection; then
     [ "$KEEP" = 1 ] && CPC_ARGS+=(--keep)
     SUITE_TOTAL=$((SUITE_TOTAL + 1))
     run_suite "config-protection-colima" uv run python "$ROOT/scripts/e2e-config-protection.py" "${CPC_ARGS[@]}"
+  fi
+fi
+
+# Session lifecycle and stop: deterministic Bash sessions with isolated state.
+if selected sessions; then
+  if [ -n "$CONTAINER_RUNTIME" ] && [ "$NO_BUILD" = 0 ]; then
+    SS_ARGS=(--runtime "$CONTAINER_RUNTIME" --base-image "$BASE_IMAGE")
+    [ "$KEEP" = 1 ] && SS_ARGS+=(--keep)
+    run_suite "sessions" uv run python "$ROOT/scripts/e2e-sessions.py" "${SS_ARGS[@]}"
+  else
+    skip_suite "sessions" "select a container runtime without --no-build"
+  fi
+  if [ "$WITH_COLIMA" = 1 ] && [ "$NO_BUILD" = 0 ] \
+    && uv run python "$ROOT/scripts/e2e-colima.py" --colima-profile "$COLIMA_PROFILE" --check-available >/dev/null 2>&1; then
+    SSC_ARGS=(--runtime colima --colima-profile "$COLIMA_PROFILE" --base-image "$BASE_IMAGE")
+    [ "$KEEP" = 1 ] && SSC_ARGS+=(--keep)
+    SUITE_TOTAL=$((SUITE_TOTAL + 1))
+    run_suite "sessions-colima" uv run python "$ROOT/scripts/e2e-sessions.py" "${SSC_ARGS[@]}"
   fi
 fi
 
