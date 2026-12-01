@@ -7810,6 +7810,7 @@ class EgressSidecarLaunchHarness(TestCase):
         extra_patches=(),
         sidecar_build=None,
         sidecar_cached=False,
+        during_run=None,
     ):
         events = []
         runtime = runtime or cli.container_cli.DOCKER
@@ -7822,6 +7823,8 @@ class EgressSidecarLaunchHarness(TestCase):
             source = _mount_source(mount)
             self.firewall_input = _mounted_firewall_policy(argv)
             events.append(("run", argv, kwargs.get("env"), source, source.exists()))
+            if during_run is not None:
+                during_run()
             if fail:
                 raise RuntimeError("boom")
             return 0
@@ -8550,6 +8553,18 @@ class EgressSidecarLaunchTests(EgressSidecarLaunchHarness):
                         ),
                     )
                 self.assertEqual(events, [] if cached else ["start", "build", "stop"])
+
+    def test_config_changes_are_reported_after_the_egress_denials(self) -> None:
+        # The config report must be the last word on the session: it follows
+        # the sidecar's denial summary, not the other way round.
+        rc, _events, out = self._launch(
+            during_run=lambda: (self.project / ".mcp.json").write_text("{}")
+        )
+        self.assertEqual(rc, 0)
+        denials = out.index("denied 1 request during this session")
+        report = out.index("Host-executed config changes")
+        self.assertLess(denials, report)
+        self.assertIn("workspace '.mcp.json' added", out[report:])
 
     def test_launch_is_firewall_mode_with_the_sidecar_as_internet_proxy(self) -> None:
         rc, events, out = self._launch()

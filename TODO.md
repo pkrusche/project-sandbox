@@ -9,12 +9,6 @@ Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md)
   `--runtime podman`; `jj` must be on the host `PATH`). This also covers the
   `noncolocated` part, which passed on Apple `container` on 2026-12-01.
 
-## Open test coverage
-
-- [ ] Add a CLI test asserting that `Host-executed config changes` is printed
-  after the egress-denial summary. This needs a mocked `--egress sidecar`
-  launch; the order is currently fixed only by the teardown code in `cli.py`.
-
 ## Deferred follow-up decisions
 
 | Priority / Area | Decision |
