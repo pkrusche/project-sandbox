@@ -8,8 +8,6 @@ Longer-term work and runtime verification notes are in the [roadmap](ROADMAP.md)
   (`./scripts/run-e2e-tests.sh --only config-protection --runtime docker`, then
   `--runtime podman`; `jj` must be on the host `PATH`). This also covers the
   `noncolocated` part, which passed on Apple `container` on 2026-12-01.
-- [ ] Mount validation: Docker and rootless Podman refuse comma paths;
-  accepting them needs a positive roundtrip test first.
 
 ## Open test coverage
 

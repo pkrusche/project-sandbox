@@ -168,7 +168,10 @@ Items still to be considered:
   with `--persist-agent-history`. See [Session history](docs/security.md#session-history).
 - **Sidecar policy:** Review tunnel lifetimes and detect concurrent manual
   policy edits before the CLI writes changes.
-- **Mount encoding:** Verify live CSV mount round trips for unusual project names (including commas, quotes,
+- **Mount encoding:** Docker and rootless Podman currently refuse bind paths
+  containing a comma; accept them only after a positive live roundtrip test
+  shows a quoted CSV field reaches the intended target.
+  Verify live CSV mount round trips for unusual project names (including commas, quotes,
   dollars, spaces, and wildcards) on each runtime, and fail closed for unsupported
   control characters and mount forms. Keep raw user mount parsing aligned with
   runtime grammar; JSON or argv escaping alone does not cover nested syntax.
