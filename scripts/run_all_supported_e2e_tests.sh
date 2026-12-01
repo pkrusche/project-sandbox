@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# Run every supported end-to-end suite on every runtime supported by this host.
+# Run the complete project-sandbox verification from the host: the static checks
+# and unit tests, then every supported end-to-end suite on every runtime
+# supported by this host.
+#
+# Checks, after runtime detection and before any runtime is started (skip them
+#   with --no-checks): uv sync --locked, compileall (src, tests, scripts), then
+#   scripts/run-sandboxed-checks.sh (Ruff format and lint, ty, pytest) with
+#   PROJECT_SANDBOX_CONTAINER_TESTS=1 so the real-container unit tests run too,
+#   on the first detected container runtime (PROJECT_SANDBOX_TEST_RUNTIME
+#   overrides it). A failed check stops the run.
 #
 # Runtimes are detected with `project-sandbox doctor --json`: each of
 # apple-container, docker, podman and chroot whose check reports "ok" is
@@ -65,9 +74,10 @@
 #       [--no-copilot] [--no-internet-proxy-isolation] [--no-build] [--keep]
 #       [--no-replace-existing] [--no-incremental] [--strict-security-coverage]
 #       [--colima-profile NAME] [--colima-start-timeout SECONDS] [--no-colima]
-#       [--security-peer-runtime NAME]
+#       [--security-peer-runtime NAME] [--no-checks]
 #       [--base-image IMAGE] [--dry-run] [-- RUN-E2E-TESTS-OPTIONS...]
 #
+#   --no-checks       skip the static checks and unit tests; run the e2e suites only
 #   --runtimes LIST   comma-separated subset of detected runtimes to run
 #                     (default: every runtime doctor reports as ok)
 #   --internet-proxy-dir DIR
@@ -130,6 +140,7 @@ SECURITY_PEER=""
 NO_INTERNET_ISOLATION=0
 NO_BUILD=0
 DRY_RUN=0
+WITH_CHECKS=1
 COMMON_ARGS=()
 EXTRA_ARGS=()
 
@@ -163,6 +174,7 @@ while [ $# -gt 0 ]; do
     --strict-security-coverage) COMMON_ARGS+=(--strict-security-coverage); shift ;;
     --base-image) COMMON_ARGS+=(--base-image "${2:?--base-image needs a value}"); shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --no-checks) WITH_CHECKS=0; shift ;;
     --no-cleanup) CLEANUP=0; shift ;;
     --) shift; EXTRA_ARGS+=("$@"); break ;;
     -h|--help) usage; exit 0 ;;
@@ -181,6 +193,8 @@ fi
 
 NOTES=()
 note() { NOTES+=("$1"); }
+RESULT_RT=()
+RESULT_RC=()
 
 # Absolute path of an existing directory, or empty when it does not exist.
 resolve_dir() { (cd "$1" 2>/dev/null && pwd) || true; }
@@ -267,6 +281,46 @@ fi
 if [ ${#RUNTIMES[@]} -eq 0 ]; then
   echo "ERROR: no supported runtime detected; see 'uv run project-sandbox doctor'." >&2
   exit 1
+fi
+
+# --- Static checks and unit tests --------------------------------------------
+# Before any runtime is started, so a broken tree fails in minutes rather than
+# after the e2e suites. The real-container unit tests use the first detected
+# container runtime unless PROJECT_SANDBOX_TEST_RUNTIME is already set.
+TEST_RUNTIME="${PROJECT_SANDBOX_TEST_RUNTIME:-}"
+if [ -z "$TEST_RUNTIME" ]; then
+  for rt in "${RUNTIMES[@]}"; do
+    if [ "$rt" != chroot ]; then TEST_RUNTIME="$rt"; break; fi
+  done
+  [ -n "$TEST_RUNTIME" ] || TEST_RUNTIME="${RUNTIMES[0]}"
+fi
+
+run_check() {
+  printf '+'; printf ' %q' "$@"; echo
+  [ "$DRY_RUN" = 1 ] && return 0
+  local rc=0
+  (cd "$ROOT" && "$@") || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "ERROR: check failed (exit $rc); not running the end-to-end suites." >&2
+    exit "$rc"
+  fi
+}
+
+if [ "$WITH_CHECKS" = 1 ]; then
+  echo "========================================"
+  echo "Checks"
+  echo "========================================"
+  run_check uv sync --locked
+  run_check uv run python -m compileall -q src tests scripts
+  run_check env PROJECT_SANDBOX_CONTAINER_TESTS=1 PROJECT_SANDBOX_TEST_RUNTIME="$TEST_RUNTIME" \
+    "$ROOT/scripts/run-sandboxed-checks.sh"
+  if [ "$DRY_RUN" = 0 ]; then
+    RESULT_RT+=("checks")
+    RESULT_RC+=(0)
+  fi
+  echo
+else
+  note "static checks and unit tests skipped by --no-checks"
 fi
 
 # --- Docker context ----------------------------------------------------------
@@ -473,8 +527,6 @@ print_notes() {
   done
 }
 
-RESULT_RT=()
-RESULT_RC=()
 overall=0
 
 # The flags project-sandbox passes on every start (colima_profile.PROTECTIVE_FLAGS):

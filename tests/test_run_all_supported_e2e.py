@@ -53,10 +53,13 @@ DOCTOR = {
 # Fake uv: answers `doctor --json` from a file and runs `uv run ... python ARGS`
 # with the real interpreter, so the script's JSON parsing is exercised as is.
 # `doctor --colima-profile NAME` adds that profile's check, with the status in
-# $FAKE_COLIMA_DOCTOR (default ok).
+# $FAKE_COLIMA_DOCTOR (default ok). `uv sync` exits with $FAKE_UV_SYNC_EXIT
+# (default 0), so a failing check can be simulated.
 FAKE_UV = f"""#!{sys.executable}
 import json, os, sys
 args = sys.argv[1:]
+if args[:1] == ["sync"]:
+    sys.exit(int(os.environ.get("FAKE_UV_SYNC_EXIT", "0")))
 if "doctor" in args:
     report = json.load(open(os.environ["FAKE_DOCTOR"]))
     if "--colima-profile" in args:
@@ -180,6 +183,43 @@ class RunAllSupportedE2ETests(unittest.TestCase):
             for line in result.stdout.splitlines()
             if line.startswith("+ ") and "run-e2e-tests.sh" in line
         ]
+
+    def test_checks_run_before_runtimes_with_container_tests_enabled(self) -> None:
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        commands = [
+            "+ uv sync --locked",
+            "+ uv run python -m compileall -q src tests scripts",
+            "+ env PROJECT_SANDBOX_CONTAINER_TESTS=1 PROJECT_SANDBOX_TEST_RUNTIME=docker ",
+        ]
+        positions = [out.index(command) for command in commands]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("/scripts/run-sandboxed-checks.sh", out)
+        self.assertLess(positions[-1], out.index("Runtimes to test:"))
+
+    def test_container_unit_tests_use_a_detected_container_runtime(self) -> None:
+        doctor = json.loads(json.dumps(DOCTOR))
+        for check in doctor["checks"]:
+            if check["name"] == "docker":
+                check["status"] = "fail"
+            if check["name"] == "podman":
+                check["status"] = "ok"
+        result = self._run(doctor=doctor)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PROJECT_SANDBOX_TEST_RUNTIME=podman ", result.stdout)
+        result = self._run(PROJECT_SANDBOX_TEST_RUNTIME="chroot")
+        self.assertIn("PROJECT_SANDBOX_TEST_RUNTIME=chroot ", result.stdout)
+
+    def test_no_checks_runs_only_the_e2e_suites(self) -> None:
+        result = self._run("--no-checks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("uv sync --locked", result.stdout)
+        self.assertNotIn("pytest", result.stdout)
+        self.assertIn(
+            "static checks and unit tests skipped by --no-checks", result.stdout
+        )
+        self.assertEqual(len(self._runs(result)), 2)
 
     def test_running_colima_profile_runs_colima_once(self) -> None:
         log: list[str] = []
@@ -420,6 +460,7 @@ class RunAllSupportedE2ETests(unittest.TestCase):
 
     def test_plans_only_ok_runtimes_and_notes_missing_proxies(self) -> None:
         result = self._run(
+            "--no-checks",  # Counts only the e2e commands; checks are tested above.
             "--internet-proxy-dir",
             "/nonexistent/ipl",
             "--agentgateway-dir",
@@ -692,9 +733,14 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
         colima_list: str = "",
         docker_context: str = "",
         args: tuple[str, ...] = (),
+        checks: bool = False,
         **extra_env: str,
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-        """Really run the script against FAKE_RUNNER, a fake uv and a fake colima."""
+        """Really run the script against FAKE_RUNNER, a fake uv and a fake colima.
+
+        The static checks would run the real toolchain in a bare copy of the
+        script, so they are skipped unless ``checks`` is set.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             scripts = tmp_path / "repo" / "scripts"
@@ -735,6 +781,7 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
                     "/nonexistent",
                     "--agentgateway-dir",
                     "/nonexistent",
+                    *(() if checks else ("--no-checks",)),
                     *args,
                 ],
                 env=env,
@@ -744,6 +791,13 @@ class RunAllSupportedE2ETablesTests(unittest.TestCase):
             )
             calls = log.read_text().splitlines() if log.exists() else []
         return result, calls
+
+    def test_failed_check_stops_before_any_runtime(self) -> None:
+        result, calls = self._execute(checks=True, FAKE_UV_SYNC_EXIT="3")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("not running the end-to-end suites", result.stderr)
+        self.assertNotIn("Runtimes to test:", result.stdout)
+        self.assertEqual(calls, [])
 
     def test_stopped_colima_profile_is_started_for_the_run_and_stopped(self) -> None:
         result, calls = self._execute(

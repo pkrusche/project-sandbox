@@ -21,7 +21,7 @@ keep_workspace = true                  # -> --keep-workspace
 # Keep each file on one worker: relay tests share a fixed host port.
 test = "uv run pytest -q -n auto --dist loadfile" # :test -k merge appends the arguments
 lint = "uv run ruff format . && uv run ruff check --fix . && uv run ty check"
-check = "scripts/run-host-tests.sh"
+check = "scripts/run_all_supported_e2e_tests.sh --no-copilot --no-internet-proxy-isolation"
 e2e = "scripts/run-e2e-tests.sh"
 e2e-full = "scripts/run-e2e-tests.sh --all-tests --agentgateway-dir \"${SBX_REPO:-$PWD}/../agentgateway-locally\" --internet-proxy-dir \"${SBX_REPO:-$PWD}/../internet-proxy-locally\" --with-egress-sidecar --with-copilot-egress"
 

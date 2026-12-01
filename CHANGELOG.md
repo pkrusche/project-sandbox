@@ -6,6 +6,15 @@ Notable changes to `project-sandbox` are documented here.
 
 ### Changed
 
+- `scripts/run_all_supported_e2e_tests.sh` now replaces `scripts/run-host-tests.sh`
+  as the single local verification entry point. It runs `uv sync --locked`,
+  compile checks, Ruff, `ty check` and pytest with
+  `PROJECT_SANDBOX_CONTAINER_TESTS=1` (on the first detected container
+  runtime) before the end-to-end suites; a failed
+  check stops the run. `--no-checks` runs the end-to-end suites only.
+- New `scripts/run-sandboxed-checks.sh` runs the checks that must pass inside a
+  sandbox (Ruff format and lint, `ty check`, pytest) and summarizes each result.
+
 - **BREAKING** Claude transcripts and project memory are now temporary by
   default. Use `--persist-agent-history` to use and update saved history in
   interactive or headless sessions. Existing saved history stays on the host.

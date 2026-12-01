@@ -17,6 +17,8 @@ uv run pytest -q
 
 `uv sync` installs dependencies from `pyproject.toml` / `uv.lock`. The compile command catches syntax errors. `pytest -q` runs the full test suite. For behavior previews, use `uv run project-sandbox --dry-run ...`; dry-run must not write files or start containers.
 
+Before handing work back, run `scripts/run-sandboxed-checks.sh`: it runs Ruff formatting, Ruff lint, `ty check`, and pytest (extra arguments go to pytest, e.g. `-n auto --dist loadfile`), and everything it runs must pass, including inside a sandbox container. On the host, `scripts/run_all_supported_e2e_tests.sh` runs those checks with the real-container tests enabled, then the end-to-end suites.
+
 ## Coding Style & Naming Conventions
 
 Use Python 3.11+ syntax, 4-space indentation, explicit type hints where they clarify public helpers, and small modules with focused responsibilities. Keep file and function names lowercase with underscores. Prefer `Path` objects over string path manipulation. Render generated text through templates rather than building large shell or JSON strings inline. Quote shell-facing values with `shlex.quote` or an equivalent template filter.

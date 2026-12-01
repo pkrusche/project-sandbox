@@ -33,6 +33,8 @@ classes require an explicit opt-in (and may download their test images):
 PROJECT_SANDBOX_CONTAINER_TESTS=1 uv run pytest -q tests/test_worktree.py tests/test_jj_workspace.py
 ```
 
+`scripts/run_all_supported_e2e_tests.sh` sets this opt-in for its unit-test run.
+
 The repository TUI's `:test` command runs pytest in parallel with
 `-n auto --dist loadfile`. Keep tests from each file on the same worker because
 the relay session tests share a fixed host port.
@@ -554,15 +556,30 @@ redacted lines of CLI output a failing check prints (default 40).
 Use the unified host-side entry point for full local verification:
 
 ```bash
-./scripts/run-host-tests.sh
-./scripts/run-host-tests.sh --runtime docker
-./scripts/run-host-tests.sh --runtime apple-container --with-agent-proxy
+./scripts/run_all_supported_e2e_tests.sh
+./scripts/run_all_supported_e2e_tests.sh --runtimes docker
+./scripts/run_all_supported_e2e_tests.sh --no-checks   # e2e suites only
 ```
 
-It runs `uv sync --locked`, compile checks, Ruff, pytest, and the complete E2E
-aggregator in that order. The default `auto` runtime picks a real container
-runtime so container-only checks run; pass `--runtime chroot` on Linux for a
+After detecting runtimes it runs `uv sync --locked`, compile checks, and
+`scripts/run-sandboxed-checks.sh` with `PROJECT_SANDBOX_CONTAINER_TESTS=1`, so
+the real-container unit tests run too. They use the first detected container
+runtime; set `PROJECT_SANDBOX_TEST_RUNTIME` to choose another. A failed check
+stops the run before any runtime starts. It then runs the end-to-end suites on
+every detected runtime, as described above. `--dry-run` prints the checks and
+the plan without running them. Pass `--runtimes chroot` on Linux for a
 host-only run without Docker or Podman.
+
+Inside a sandbox, where no container runtime is available, run the checks that
+must pass there:
+
+```bash
+./scripts/run-sandboxed-checks.sh                       # pytest -q
+./scripts/run-sandboxed-checks.sh -n auto --dist loadfile
+```
+
+It runs Ruff formatting, Ruff lint, `ty check`, and pytest. Every check runs even
+after a failure, a summary lists the results, and arguments go to pytest.
 
 ## Agent proxy model limits
 
@@ -596,16 +613,14 @@ Before creating a release, run the comprehensive host test suite against every
 supported real container runtime available to you:
 
 ```bash
-./scripts/run-host-tests.sh --runtime apple-container --with-agent-proxy
-./scripts/run-host-tests.sh --runtime docker --with-agent-proxy
-./scripts/run-host-tests.sh --runtime podman --with-agent-proxy
+./scripts/run_all_supported_e2e_tests.sh
 ```
 
-Run the Apple container command on macOS and the Docker and Podman commands on
-hosts where those runtimes are installed. The local agent gateway and its key
-must be configured before running this matrix. `--with-agent-proxy` includes the
-non-billable gateway isolation audit followed by five billable Pi/OpenCode LLM
-requests. Confirm that every applicable runtime passes before starting the
+It covers Apple `container` on macOS and Docker and Podman where they are
+installed. The local agent gateway (`../agentgateway-locally`) and its key must
+be configured and running: the agent-proxy suites then run the non-billable
+gateway isolation audit followed by five billable Pi/OpenCode LLM requests.
+Confirm that every applicable runtime passes before starting the
 release workflow; record any unavailable runtime in the release notes or pull
 request verification summary.
 

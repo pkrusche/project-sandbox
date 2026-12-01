@@ -174,8 +174,8 @@ fi
 
 if ! step_done "02-e2e-confirmed-${COMMIT_ID}"; then
     echo "==> [3/8] Confirming end-to-end verification"
-    if ! confirm "    Have you run scripts/run-host-tests.sh with the required end-to-end options?"; then
-        die "Run scripts/run-host-tests.sh (including the intended runtime/service options) before releasing."
+    if ! confirm "    Have you run scripts/run_all_supported_e2e_tests.sh on every available runtime?"; then
+        die "Run scripts/run_all_supported_e2e_tests.sh (with the local services it needs) before releasing."
     fi
     mark_done "02-e2e-confirmed-${COMMIT_ID}"
     echo "    End-to-end test run confirmed."
