@@ -35,14 +35,6 @@ The sidecar logs the host and cause and omits the path until a query-free value
 can be produced before emission.
 [Squid format implementation](https://github.com/squid-cache/squid/blob/v6/src/format/Format.cc)
 
-## Agentgateway trace grouping
-
-Consider an opt-in per-session `traceparent` to group all requests in one
-Jaeger trace, and record its trace ID in the sandbox session record.
-Agentgateway v1.7.0 uses the incoming trace ID. Jaeger shows a missing-parent
-warning when the client supplies a synthetic parent ID without exporting its
-span.
-
 ## Session observability runtime verification
 
 Run deterministic Bash sessions across the supported Linux and macOS

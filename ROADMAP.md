@@ -196,6 +196,14 @@ the model's or server's real `num_ctx` is. Options:
   query, because the server's `num_ctx`/`OLLAMA_CONTEXT_LENGTH` can be lower
   than the model's maximum, and `/api/show` does not reflect that server setting.
 
+## Agentgateway trace grouping
+
+Consider an opt-in per-session `traceparent` to group all requests in one
+Jaeger trace, and record its trace ID in the sandbox session record.
+Agentgateway v1.7.0 uses the incoming trace ID. Jaeger shows a missing-parent
+warning when the client supplies a synthetic parent ID without exporting its
+span.
+
 ## Known issues
 
 - **Headless prompt that is exactly a subcommand name.** Prompts starting with
