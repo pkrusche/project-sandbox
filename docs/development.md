@@ -302,6 +302,23 @@ leases any more, and images whose tags the suites generate. A forwarder that a
 session still leases, and images of real projects, are left alone. It refuses
 to run while an e2e script is active unless `--force` is given.
 
+That sweep removes only what the suites create. Builds still fill the disk
+with build caches and unused images, and the Apple container builder's cache
+alone can grow past 100 GB. A full disk shows up as unrelated e2e failures
+("No space left on device", jj lock errors). To reclaim the space:
+
+```bash
+scripts/container-system-cleanup.sh --dry-run   # show what would run
+scripts/container-system-cleanup.sh             # asks before running
+scripts/container-system-cleanup.sh --yes --runtimes docker,podman
+```
+
+For each runtime that is installed and answering, it runs
+`container builder delete --force`, which drops the builder and its cache (the
+next build starts cold), and `docker` / `podman system prune --all --force`.
+Running containers and the images they use are kept. Volumes are pruned only
+with `--volumes`. Do not run it during a build or an e2e run.
+
 The Node/npm smoke script creates a small Vite app, resolves and locks
 `@playwright/test`, Vite, and `lodash-es` on the host, and builds the sandbox.
 Each of two sessions runs a production build, checks its output, and runs the

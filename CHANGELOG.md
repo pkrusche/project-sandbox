@@ -6,6 +6,11 @@ Notable changes to `project-sandbox` are documented here.
 
 ### Changed
 
+- New `scripts/container-system-cleanup.sh` reclaims disk space from the
+  container runtimes: it deletes the Apple container builder (and its build
+  cache) and runs `docker` / `podman system prune --all` where available. It
+  asks for confirmation (or `--yes`), supports `--dry-run` and `--runtimes`,
+  and prunes volumes only with `--volumes`.
 - `scripts/run_all_supported_e2e_tests.sh` now replaces `scripts/run-host-tests.sh`
   as the single local verification entry point. It runs `uv sync --locked`,
   compile checks, Ruff, `ty check` and pytest with
