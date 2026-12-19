@@ -288,6 +288,33 @@ class JjWorkspaceSetupTests(unittest.TestCase):
         # Workspace directory should have jj state
         self.assertTrue((ws.path / ".jj").exists())
 
+    def test_setup_from_empty_working_copy_starts_on_its_mutable_parent(self) -> None:
+        """Regression: with an empty @ on a mutable commit, newer jj's default
+        `workspace add` revset picks the closest immutable ancestor (here the
+        root); the workspace must start on @'s parent instead."""
+        ws = jj_workspace_mod.setup(self.repo, "feat/parent")
+
+        def parent_desc(path: Path) -> str:
+            return subprocess.run(
+                [
+                    "jj",
+                    "-R",
+                    str(path),
+                    "log",
+                    "-r",
+                    "@-",
+                    "--no-graph",
+                    "--template",
+                    "description",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        self.assertEqual(parent_desc(ws.path), "init")
+        self.assertTrue((ws.path / "a.txt").exists())
+
     @requires_jj_046
     def test_non_colocated_backend_is_covered_by_the_store_mount(self) -> None:
         project = self.root / "standalone"

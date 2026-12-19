@@ -110,6 +110,11 @@ def _setup_locked(
         add_args += ["-r", bookmark]
     elif not _is_empty(repo):
         add_args += ["-r", "@"]
+    else:
+        # Name the parents explicitly: newer jj defaults `workspace add` to
+        # `revsets.workspace-add` (the closest immutable ancestor), which
+        # would start the workspace below the user's unpushed work.
+        add_args += ["-r", "@-"]
     if _supports_no_colocate():
         # jj >= 0.46 gives a workspace added from a colocated repo its own Git
         # worktree, whose `.git` file holds a gitdir path relative to the host
