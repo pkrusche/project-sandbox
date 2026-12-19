@@ -17,13 +17,13 @@ from .templating import get_template
 
 # Pinned by digest; updated by scripts/update-pins.py (Alpine release + digest).
 BASE_IMAGE = (
-    "alpine:3.24.4"
-    "@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+    "alpine:3.25.1"
+    "@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 )
 # apk "~" pins the Squid release and accepts Alpine's security revisions of it
 # (an exact -rN pin breaks once the branch repository drops that revision).
 # Updated by scripts/update-pins.py from the branch's APKINDEX.
-SQUID_PACKAGE = "squid~7.6"
+SQUID_PACKAGE = "squid~7.8"
 IMAGE_REPOSITORY = "project-sandbox-egress-sidecar"
 TEMPLATE_DIR = "egress-sidecar"
 
