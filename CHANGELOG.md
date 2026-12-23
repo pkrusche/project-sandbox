@@ -24,6 +24,10 @@ Notable changes to `project-sandbox` are documented here.
   recreate at once.
 - The `build-proxy` e2e suite allows `cdn.alpinelinux.org`, the package host of
   the pinned Alpine image.
+- The all-runtime end-to-end runner skips an auto-detected `docker` runtime with
+  a note when the active Docker context is a Colima engine, instead of stopping
+  after the static checks. Naming `docker` explicitly is still refused, now
+  before those checks.
 
 ## [0.5.1]
 

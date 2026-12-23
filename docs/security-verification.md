@@ -41,8 +41,8 @@ the policy on two live sidecars at once. project-sandbox is normally used with
 one runtime at a time, so that peer is opt-in: pass `--security-peer-runtime
 NAME` (a detected container runtime; it is forwarded to every other runtime's
 run), and otherwise the test skips. The peer starts its own global sidecar, so
-it must work on its own; for `docker`, check that the active Docker context is
-the engine you mean, not a Colima VM. Forward fixture settings such as
+it must work on its own; `docker` is refused when the active Docker context is a
+Colima VM. Forward fixture settings such as
 `-- --security-fixture-host IP --security-nat64-origin HOST`.
 
 The single-runtime `run-e2e-tests.sh` enables the suite with `--with-security`,

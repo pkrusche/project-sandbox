@@ -303,11 +303,56 @@ class RunAllSupportedE2ETests(unittest.TestCase):
         ):
             with self.subTest(context=context):
                 # An empty FAKE_DOCKER_HOST falls back to the context's socket.
-                result = self._run(docker_context=context, FAKE_DOCKER_HOST=host)
+                result = self._run(
+                    "--runtimes",
+                    "docker,chroot",
+                    docker_context=context,
+                    FAKE_DOCKER_HOST=host,
+                )
                 self.assertEqual(result.returncode, 64, result.stdout)
                 self.assertIn(f"active Docker context is {context}", result.stderr)
                 self.assertIn("would test that Colima VM", result.stderr)
                 self.assertEqual(self._runs(result), [])
+                # Refused before the slow static checks, not after them.
+                self.assertNotIn("run-sandboxed-checks.sh", result.stdout)
+
+    def test_docker_peer_on_a_colima_context_is_refused(self) -> None:
+        for args in ((), ("--runtimes", "chroot")):
+            with self.subTest(args=args):
+                result = self._run(
+                    *args, "--security-peer-runtime", "docker", docker_context="colima"
+                )
+                self.assertEqual(result.returncode, 64, result.stdout)
+                self.assertIn("would test that Colima VM", result.stderr)
+
+    def test_detected_docker_on_a_colima_context_is_skipped(self) -> None:
+        doctor = json.loads(json.dumps(DOCTOR))
+        for check in doctor["checks"]:
+            if check["name"] == "podman":
+                check["status"] = "ok"
+        result = self._run(
+            doctor=doctor,
+            docker_context="colima",
+            colima_list=_colima_list(("project-sandbox", "Running")),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "runtime docker skipped: the active Docker context is colima "
+            "(unix:///fake/colima.sock), a Colima engine",
+            result.stdout,
+        )
+        podman, chroot = self._runs(result)
+        self.assertIn("--runtime podman", podman)
+        self.assertIn("--with-colima", podman)
+        self.assertIn("--runtime chroot", chroot)
+        self.assertIn("PROJECT_SANDBOX_TEST_RUNTIME=podman ", result.stdout)
+
+    def test_only_docker_on_a_colima_context_is_refused(self) -> None:
+        doctor = json.loads(json.dumps(DOCTOR))
+        doctor["checks"] = [c for c in doctor["checks"] if c["name"] == "docker"]
+        result = self._run(doctor=doctor, docker_context="colima")
+        self.assertEqual(result.returncode, 64, result.stdout)
+        self.assertIn("would test that Colima VM", result.stderr)
 
     def test_colima_context_without_docker_runtime_is_noted(self) -> None:
         result = self._run(

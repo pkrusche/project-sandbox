@@ -256,10 +256,12 @@ A preflight runs before the test plan:
 
 - **Docker context.** The active Docker context, its endpoint, and any
   `DOCKER_HOST`/`DOCKER_CONTEXT` are printed. The `docker` runtime uses that
-  context, so the run is refused (exit 64) when `docker` is selected and the
-  context is a Colima engine (`colima`, `colima-*`, or an endpoint under
-  `~/.colima`). Switch back with `docker context use desktop-linux`, or leave
-  `docker` out with `--runtimes`. If starting the profile changes the context,
+  context. When it is a Colima engine (`colima`, `colima-*`, or an endpoint
+  under `~/.colima`), a detected `docker` runtime is skipped with a note and the
+  other runtimes still run. The run is refused (exit 64), before the static
+  checks, when `docker` is named by `--runtimes` or `--security-peer-runtime`,
+  or is the only runtime. To test Docker, switch to a context that is not
+  Colima's (`docker context ls` lists them). If starting the profile changes the context,
   the run stops and prints the `docker context use` command that restores it.
 - **Colima profile.** A profile whose Colima runtime is not `docker` is
   skipped. A running profile must pass `project-sandbox doctor --colima-profile

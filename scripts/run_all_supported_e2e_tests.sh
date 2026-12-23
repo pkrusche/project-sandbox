@@ -47,10 +47,13 @@
 #
 # Preflight, before any suite runs:
 #   Docker context    the active context (and DOCKER_HOST/DOCKER_CONTEXT) is shown.
-#                     The docker runtime and plain `docker` calls use it, so the
-#                     run is refused when the docker runtime is selected and the
-#                     context is a Colima one (colima, colima-*, or an endpoint
-#                     under ~/.colima): it would test a Colima VM, not Docker.
+#                     The docker runtime and plain `docker` calls use it. On a
+#                     Colima context (colima, colima-*, or an endpoint under
+#                     ~/.colima) that would test a Colima VM, not Docker, so a
+#                     detected docker runtime is skipped with a note. The run is
+#                     refused, before the checks, when docker is named by
+#                     --runtimes or --security-peer-runtime, or is the only
+#                     runtime.
 #                     Starting the Colima profile must not change it; if it does,
 #                     the run stops.
 #   Colima profile    the profile must use Colima's docker runtime, and
@@ -104,7 +107,7 @@
 #                     cross-runtime policy-edit test, forwarded to every other
 #                     runtime's run. Off by default: the test then skips. Both
 #                     runtimes start a global sidecar, so NAME must be usable on
-#                     its own (for docker, check the active Docker context)
+#                     its own (docker is refused on a Colima context)
 #   --no-build        forwarded; also drops opt-in suites that require builds
 #   --keep            forwarded to run-e2e-tests.sh
 #   --no-replace-existing
@@ -284,6 +287,66 @@ if [ -n "$RUNTIMES_FILTER" ]; then
   RUNTIMES=("${FILTERED[@]}")
 fi
 
+# --- Docker context ----------------------------------------------------------
+# The docker runtime (and every plain `docker` call of the suites) targets the
+# active Docker context; only the colima suite names its own (colima-PROFILE).
+DOCKER_CTX=""
+DOCKER_CTX_HOST=""
+
+# The active context's name, or empty when docker is missing or cannot tell.
+docker_context_name() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker context show 2>/dev/null || true
+}
+
+# The active context's Docker endpoint (DOCKER_HOST when that is set).
+docker_context_host() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true
+}
+
+# True when context $1 / endpoint $2 is a Colima profile's engine.
+is_colima_context() {
+  case "$1" in colima|colima-*) return 0 ;; esac
+  case "$2" in */.colima/*) return 0 ;; esac
+  return 1
+}
+
+describe_docker_context() {
+  local text="${DOCKER_CTX:-unknown}"
+  [ -n "$DOCKER_CTX_HOST" ] && text="$text ($DOCKER_CTX_HOST)"
+  [ -n "${DOCKER_HOST:-}" ] && text="$text; DOCKER_HOST is set"
+  [ -n "${DOCKER_CONTEXT:-}" ] && text="$text; DOCKER_CONTEXT=$DOCKER_CONTEXT"
+  printf '%s' "$text"
+}
+
+DOCKER_CTX="$(docker_context_name)"
+DOCKER_CTX_HOST="$(docker_context_host)"
+if [ -n "$DOCKER_CTX$DOCKER_CTX_HOST" ] && is_colima_context "$DOCKER_CTX" "$DOCKER_CTX_HOST"; then
+  # Asked for by name, docker is refused; merely detected, it is left out.
+  docker_requested=0
+  case ",$RUNTIMES_FILTER,$SECURITY_PEER," in *,docker,*) docker_requested=1 ;; esac
+  docker_detected=0
+  OTHER_RUNTIMES=()
+  for rt in ${RUNTIMES[@]+"${RUNTIMES[@]}"}; do
+    if [ "$rt" = docker ]; then docker_detected=1; else OTHER_RUNTIMES+=("$rt"); fi
+  done
+  if [ "$docker_requested" = 1 ] ||
+    { [ "$docker_detected" = 1 ] && [ ${#OTHER_RUNTIMES[@]} -eq 0 ]; }; then
+    echo "ERROR: the active Docker context is $(describe_docker_context), a Colima engine." >&2
+    echo "  The docker runtime would test that Colima VM instead of Docker. Switch to a" >&2
+    echo "  context that is not Colima's ('docker context ls' lists them; unset DOCKER_HOST" >&2
+    echo "  and DOCKER_CONTEXT), or select other runtimes." >&2
+    exit 64
+  fi
+  if [ "$docker_detected" = 1 ]; then
+    RUNTIMES=("${OTHER_RUNTIMES[@]}")
+    note "runtime docker skipped: the active Docker context is $(describe_docker_context), a Colima engine, so it would test that VM instead of Docker; plain docker calls still go to that VM"
+  else
+    note "the active Docker context is $(describe_docker_context), a Colima engine; plain docker calls go to that VM"
+  fi
+fi
+
 if [ ${#RUNTIMES[@]} -eq 0 ]; then
   echo "ERROR: no supported runtime detected; see 'uv run project-sandbox doctor'." >&2
   exit 1
@@ -327,56 +390,6 @@ if [ "$WITH_CHECKS" = 1 ]; then
   echo
 else
   note "static checks and unit tests skipped by --no-checks"
-fi
-
-# --- Docker context ----------------------------------------------------------
-# The docker runtime (and every plain `docker` call of the suites) targets the
-# active Docker context; only the colima suite names its own (colima-PROFILE).
-DOCKER_CTX=""
-DOCKER_CTX_HOST=""
-
-# The active context's name, or empty when docker is missing or cannot tell.
-docker_context_name() {
-  command -v docker >/dev/null 2>&1 || return 0
-  docker context show 2>/dev/null || true
-}
-
-# The active context's Docker endpoint (DOCKER_HOST when that is set).
-docker_context_host() {
-  command -v docker >/dev/null 2>&1 || return 0
-  docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true
-}
-
-# True when context $1 / endpoint $2 is a Colima profile's engine.
-is_colima_context() {
-  case "$1" in colima|colima-*) return 0 ;; esac
-  case "$2" in */.colima/*) return 0 ;; esac
-  return 1
-}
-
-describe_docker_context() {
-  local text="${DOCKER_CTX:-unknown}"
-  [ -n "$DOCKER_CTX_HOST" ] && text="$text ($DOCKER_CTX_HOST)"
-  [ -n "${DOCKER_HOST:-}" ] && text="$text; DOCKER_HOST is set"
-  [ -n "${DOCKER_CONTEXT:-}" ] && text="$text; DOCKER_CONTEXT=$DOCKER_CONTEXT"
-  printf '%s' "$text"
-}
-
-DOCKER_CTX="$(docker_context_name)"
-DOCKER_CTX_HOST="$(docker_context_host)"
-if [ -n "$DOCKER_CTX$DOCKER_CTX_HOST" ] && is_colima_context "$DOCKER_CTX" "$DOCKER_CTX_HOST"; then
-  docker_selected=0
-  for rt in "${RUNTIMES[@]}"; do
-    [ "$rt" = docker ] && docker_selected=1
-  done
-  if [ "$docker_selected" = 1 ]; then
-    echo "ERROR: the active Docker context is $(describe_docker_context), a Colima engine." >&2
-    echo "  The docker runtime would test that Colima VM instead of Docker. Switch back" >&2
-    echo "  (for example 'docker context use desktop-linux', and unset DOCKER_HOST /" >&2
-    echo "  DOCKER_CONTEXT), or leave docker out with --runtimes." >&2
-    exit 64
-  fi
-  note "the active Docker context is $(describe_docker_context), a Colima engine; plain docker calls go to that VM"
 fi
 
 # --- Proxy service detection ------------------------------------------------
