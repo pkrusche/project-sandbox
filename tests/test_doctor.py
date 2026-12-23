@@ -398,6 +398,12 @@ def colima_host(overrides=None, binaries=None, first=None) -> FakeHost:
 class ColimaTests(TestCase):
     name = "colima (project-sandbox)"
 
+    def setUp(self) -> None:
+        # A developer's own `colima init` record changes the reported hints.
+        record = patch.object(doctor.colima_profile, "read_record", return_value=None)
+        record.start()
+        self.addCleanup(record.stop)
+
     def checks(self, host: FakeHost, profile: str | None = None):
         with host.active("darwin"):
             return by_name(doctor.run_checks(profile))
