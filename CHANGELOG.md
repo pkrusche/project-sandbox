@@ -24,6 +24,11 @@ Notable changes to `project-sandbox` are documented here.
   recreate at once.
 - The `build-proxy` e2e suite allows `cdn.alpinelinux.org`, the package host of
   the pinned Alpine image.
+- With Podman on macOS, changing the egress policy twice within about 5 s no
+  longer fails with `can't stat '/project-sandbox-egress/squid.conf'`, which left
+  a host allowed after `project-sandbox-egress allow remove`. A reload now waits
+  until the sidecar sees the new Squid config, on every runtime, and fails if it
+  does not within 15 s.
 - The all-runtime end-to-end runner skips an auto-detected `docker` runtime with
   a note when the active Docker context is a Colima engine, instead of stopping
   after the static checks. Naming `docker` explicitly is still refused, now

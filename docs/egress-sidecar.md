@@ -311,6 +311,9 @@ An edit applies to the selected runtime. Other running runtimes pick it up at
 their next launch or explicit reload. Sidecar startup or reload can delay edits
 for all runtimes. If a reload fails, or the command exits after saving but before
 applying, the saved policy remains; retry `reload` and check its exit status.
+A reload first waits up to 15 s for the sidecar to see the new config. On Podman
+for macOS, an edit within a few seconds of the previous one takes about 5 s,
+because the machine's file share hides a recently replaced file for that long.
 Hand edits do not acquire these advisory locks: avoid overlapping them with CLI
 edits and run `reload` afterward.
 

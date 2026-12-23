@@ -107,6 +107,9 @@ SIDECAR_SUBDIR = "sidecar"
 SESSIONS_SUBDIR = "sessions"
 STATE_NAME = "state.json"
 CONF_NAME = "squid.conf"
+# How long a running sidecar may take to see a replaced squid.conf. A Podman
+# machine reports a recently read, then replaced file as missing for about 5s.
+CONF_VISIBLE_TIMEOUT = 15.0
 UPSTREAM_CA_NAME = "upstream-ca.pem"
 # The sandbox mounts only this subdirectory of its session directory at the
 # same path; the firewall's sidecar block reads it (design.md Decision 8).
@@ -660,6 +663,10 @@ def reload_argv(runtime: Runtime) -> list[str]:
     return exec_argv(runtime, "sbx-reload")
 
 
+def conf_digest_argv(runtime: Runtime) -> list[str]:
+    return exec_argv(runtime, "sha256sum", f"{INPUT_MOUNT}/{CONF_NAME}")
+
+
 def clock_argv(runtime: Runtime) -> list[str]:
     return exec_argv(runtime, "date", "+%s")
 
@@ -929,6 +936,33 @@ def wait_ready(
             f"the egress sidecar was not ready within {timeout:.0f}s.\n"
             + log_tail(runtime, runner)
         )
+
+
+def _apply_conf(runtime: Runtime, lay: Layout, conf: str, deps: Collaborators) -> None:
+    """Write ``squid.conf`` and reload the running sidecar with exactly that file.
+
+    A VM's file share can hide a replaced file, or serve the old one, for a few
+    seconds. Reloading then fails, or would report a revocation as applied while
+    the old policy stays live, so wait for the new content to be visible first.
+    """
+    _write_file(lay.sidecar / CONF_NAME, conf)
+    expected = _sha256(conf.encode())
+
+    def visible() -> bool:
+        result = deps.runner(conf_digest_argv(runtime))
+        return result.returncode == 0 and (result.stdout or "").split()[:1] == [
+            expected
+        ]
+
+    if not _wait(
+        visible, timeout=CONF_VISIBLE_TIMEOUT, clock=deps.clock, sleep=deps.sleep
+    ):
+        raise SidecarError(
+            f"the egress sidecar did not see the new {CONF_NAME} within "
+            f"{CONF_VISIBLE_TIMEOUT:.0f}s; it still applies the previous policy. "
+            "Retry with `project-sandbox-egress reload`"
+        )
+    _checked(deps.runner, reload_argv(runtime), "reloading the egress sidecar")
 
 
 def log_tail(runtime: Runtime, runner: Runner, lines: int = 20) -> str:
@@ -1387,8 +1421,7 @@ def _cold_start(
         if bound != relay_port:
             relay_port = bound
             conf, upstream = render(relay_port)
-            _write_file(lay.sidecar / CONF_NAME, conf)
-            _checked(runner, reload_argv(runtime), "reloading the egress sidecar")
+            _apply_conf(runtime, lay, conf, deps)
     reachable = (
         (lambda: probe_private(runtime, runner, image))
         if _private(strategy)
@@ -1665,8 +1698,7 @@ def _reconcile(
     )
     fp = reload_fingerprint(conf)
     if fp != state["reload_fingerprint"]:
-        _write_file(lay.sidecar / CONF_NAME, conf)
-        _checked(runner, reload_argv(runtime), "reloading the egress sidecar")
+        _apply_conf(runtime, lay, conf, deps)
         # `squid -k reconfigure` returns before Squid has reopened its
         # listening port; a launch probing right away saw "does not answer".
         wait_ready(

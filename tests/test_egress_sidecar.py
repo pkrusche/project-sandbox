@@ -1,6 +1,7 @@
 """The global egress sidecar: argv, state, ensure/down/restart/reload, no runtime."""
 
 import datetime as dt
+import hashlib
 import json
 import socket
 import subprocess
@@ -49,6 +50,7 @@ class FakeRuntime:
         self.run_delay = run_delay
         self.log_text = "squid log line\n"
         self.ip = "172.17.0.2"
+        self.inputs: Path | None = None  # host directory mounted into the sidecar
         self._lock = threading.Lock()
 
     def kinds(self) -> list[str]:
@@ -62,6 +64,8 @@ class FakeRuntime:
             command = args[2:]
             if command[:1] == ["sbx-reload"]:
                 return "reload"
+            if command[:1] == ["sha256sum"]:
+                return "digest"
             if command[:1] == ["date"]:
                 return "clock"
             if "nc -w" in " ".join(command):
@@ -105,6 +109,9 @@ class FakeRuntime:
                 if item == "--label":
                     key, _, value = argv[i + 1].partition("=")
                     self.labels[key] = value
+                if "target=/project-sandbox-egress," in item:
+                    source = item.partition("source=")[2].partition(",")[0]
+                    self.inputs = Path(source)
             return _done(argv, out="id\n")
         if kind == "inspect":
             if self.container is None:
@@ -113,13 +120,17 @@ class FakeRuntime:
         if kind == "rm":
             self.container = None
             return _done(argv)
-        if kind in ("probe", "reload", "clock", "exec"):
+        if kind in ("probe", "reload", "clock", "digest", "exec"):
             if self.container != "running":
                 return _done(argv, 1, err="not running")
             if kind == "probe":
                 return _done(argv, out=READY_PAGE if self.ready else "")
             if kind == "clock":
                 return _done(argv, out="1000\n")
+            if kind == "digest":
+                assert self.inputs is not None
+                conf = (self.inputs / "squid.conf").read_bytes()
+                return _done(argv, out=f"{hashlib.sha256(conf).hexdigest()}  conf\n")
             return _done(argv)
         if kind == "logs":
             return _done(argv, out=self.log_text)
@@ -825,6 +836,67 @@ class DriftTests(Base):
         self.assertEqual(report["applied_revision"], before)
         self.assertNotEqual(report["configured_revision"], before)
         self.assertTrue(report["drift"]["reload"])
+
+    def _reload_with_share(self, responses, *, policy):
+        """Reload while the VM share answers ``responses`` before the new file."""
+        elapsed = [0.0]
+        real = self.fake.__call__
+
+        def runner(argv):
+            if self.fake.kind(argv) == "digest" and responses:
+                self.fake.calls.append(list(argv))
+                response = responses[0] if len(responses) == 1 else responses.pop(0)
+                if response is not None:
+                    return response
+            return real(argv)
+
+        def sleep(seconds):
+            elapsed[0] += seconds
+
+        deps = self.deps(runner=runner, clock=lambda: elapsed[0], sleep=sleep)
+        return egress_sidecar.reload(
+            self.runtime, policy, image=IMAGE, root=self.root, deps=deps
+        )
+
+    def test_reload_waits_for_the_new_config_to_be_visible(self) -> None:
+        # Regression: a Podman machine hides a replaced squid.conf for about 5s,
+        # so a revocation soon after another edit failed and left the host
+        # allowed (security e2e
+        # test_launch_waiting_for_image_lock_cannot_restore_revoked_policy).
+        missing = _done([], 1, err="sha256sum: can't open: No such file or directory")
+        for name, stale in (
+            ("missing", missing),
+            ("old content", _done([], out=f"{'0' * 64}  squid.conf\n")),
+        ):
+            with self.subTest(name):
+                self.fake = FakeRuntime(self.runtime)
+                self.root = self.tmp / name.replace(" ", "-")
+                self.ensure()
+                self.fake.calls.clear()
+                messages = self._reload_with_share(
+                    [stale, stale, None],
+                    policy=_policy(self.tmp, '[egress]\nallow = ["pypi.org"]\n'),
+                )
+                kinds = [k for k in self.fake.kinds() if k in ("digest", "reload")]
+                self.assertEqual(kinds[-1], "reload")
+                self.assertGreaterEqual(kinds.count("digest"), 3)
+                self.assertEqual(kinds.count("reload"), 1)
+                self.assertTrue(any("reloaded" in m for m in messages))
+
+    def test_reload_fails_when_the_new_config_never_appears(self) -> None:
+        self.ensure()
+        state = egress_sidecar.read_state(self.lay)
+        assert state is not None
+        self.fake.calls.clear()
+        with self.assertRaisesRegex(SidecarError, "still applies the previous policy"):
+            self._reload_with_share(
+                [_done([], out=f"{'0' * 64}  squid.conf\n")],
+                policy=_policy(self.tmp, '[egress]\nallow = ["pypi.org"]\n'),
+            )
+        self.assertNotIn("reload", self.fake.kinds())
+        after = egress_sidecar.read_state(self.lay)
+        assert after is not None
+        self.assertEqual(after["reload_fingerprint"], state["reload_fingerprint"])
 
     def test_reload_waits_until_squid_answers_again(self) -> None:
         # Regression: `squid -k reconfigure` returns before Squid reopens its
