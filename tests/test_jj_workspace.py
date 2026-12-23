@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from container_test_support import container_temp_dir
+
 from project_sandbox import cli
 from project_sandbox import jj_workspace as jj_workspace_mod
 
@@ -897,7 +899,7 @@ class JjWorkspaceDockerEndToEndTests(unittest.TestCase):
             raise unittest.SkipTest("docker/podman not available")
 
     def setUp(self) -> None:
-        self._td = tempfile.TemporaryDirectory()
+        self._td = container_temp_dir("jj-workspace.")
         self.root = Path(self._td.name)
         self.repo = self.root / "repo"
         self.repo.mkdir()

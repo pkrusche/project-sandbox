@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from container_test_support import container_temp_dir
+
 from project_sandbox import worktree as worktree_mod
 
 
@@ -524,9 +526,7 @@ class GitWorktreeDockerEndToEndTests(TestCase):
             raise unittest.SkipTest("docker/podman not available")
 
     def setUp(self) -> None:
-        import tempfile
-
-        self._td = tempfile.TemporaryDirectory()
+        self._td = container_temp_dir("git-worktree.")
         self.root = Path(self._td.name)
         self.repo = self.root / "repo"
         self.repo.mkdir()

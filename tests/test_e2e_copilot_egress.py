@@ -360,6 +360,26 @@ class SidecarPhaseTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
 
+    def test_block_probe_reset_keeps_the_file_and_grades_as_not_run(self) -> None:
+        # Deleting it breaks Podman machines, which cannot recreate it at once.
+        with tempfile.TemporaryDirectory() as tmp:
+            suite = self.script.Suite.__new__(self.script.Suite)
+            suite.project = Path(tmp)
+            result = Path(tmp) / "copilot-egress-block.json"
+            result.write_text('[{"probe": "stale"}]')
+            inode = result.stat().st_ino
+            self.assertEqual(suite._write_block_probe(), result)
+            self.assertEqual(result.stat().st_ino, inode)
+            graded = self.script.grade_block(
+                "block",
+                "p",
+                self.script.Run(1, "", ""),
+                self.script.parse_log("\n".join(SIDECAR_BLOCK_LINES)),
+                result,
+                "sidecar",
+            )
+        self.assertIn("block probes did not run (session exit 1)", graded.failures)
+
     def test_policy_enables_the_shipped_copilot_profile(self) -> None:
         text = self.script.sidecar_policy_text(3140, ["*.example.com"])
         policy = egress_policy.parse(tomllib.loads(text), path=Path("egress.toml"))

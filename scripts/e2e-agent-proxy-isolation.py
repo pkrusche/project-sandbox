@@ -149,7 +149,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"Selected model {args.model!r} is unavailable")
 
     root = Path(__file__).resolve().parents[1]
-    project = Path(tempfile.mkdtemp(prefix="agent-proxy-isolation."))
+    # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+    mount_base = root / ".project-sandbox" / "e2e"
+    mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    project = Path(tempfile.mkdtemp(prefix="agent-proxy-isolation.", dir=mount_base))
     try:
         audit = AUDIT_SOURCE.replace("__MODEL__", repr(args.model))
         (project / "proxy-isolation-audit.py").write_text(

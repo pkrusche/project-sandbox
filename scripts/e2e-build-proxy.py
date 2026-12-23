@@ -50,7 +50,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SQUID_PORT = 3128
 PROXY_NAMES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 BUILD_HOSTS = (
-    "dl-cdn.alpinelinux.org",
+    "cdn.alpinelinux.org",
     "deb.debian.org",
     "security.debian.org",
     "nodejs.org",
@@ -316,7 +316,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(
             "--internet-proxy-dir must contain internet-proxy-locally sources and config.toml"
         )
-    root = Path(tempfile.mkdtemp(prefix="project-sandbox-build-proxy."))
+    # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+    mount_base = Path(__file__).resolve().parents[1] / ".project-sandbox" / "e2e"
+    mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="project-sandbox-build-proxy.", dir=mount_base))
     fixture = root / "squid"
     project = root / "project"
     project.mkdir()
@@ -537,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         control("logs")
         squid_log = (root / "squid.log").read_text()
         for host in (
-            "dl-cdn.alpinelinux.org",
+            "cdn.alpinelinux.org",
             "deb.debian.org",
             "pypi.org",
             "registry.npmjs.org",

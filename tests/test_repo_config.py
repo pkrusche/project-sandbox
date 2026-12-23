@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from container_test_support import container_temp_dir
 
 from project_sandbox import (
     cli,
@@ -448,9 +449,10 @@ def test_container_keeps_existing_hooks_but_blocks_metadata_edits():
     binary = {"apple-container": "container", "chroot": "unshare"}.get(runtime, runtime)
     if not shutil.which(binary):
         pytest.skip(f"{binary} is unavailable")
-    parent = Path.cwd() if runtime in {"apple-container", "colima"} else None
-    with tempfile.TemporaryDirectory(
-        prefix="config-protection-", dir=parent
+    with (
+        tempfile.TemporaryDirectory(prefix="config-protection-")
+        if runtime == "chroot"
+        else container_temp_dir("config-protection-")
     ) as directory:
         root = Path(directory)
         project = root / "project"

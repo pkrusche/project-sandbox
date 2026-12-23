@@ -1607,7 +1607,10 @@ def main(argv: list[str] | None = None) -> int:
     temp_root.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="e2e-egress-sidecar.", dir=temp_root))
     # Never the user's egress.toml or sidecar state.
-    xdg = Path(tempfile.mkdtemp(prefix="e2e-egress-xdg."))
+    # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+    mount_base = ROOT / ".project-sandbox" / "e2e"
+    mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    xdg = Path(tempfile.mkdtemp(prefix="e2e-egress-xdg.", dir=mount_base))
     isolate_xdg(xdg)
     results: list[Result] = []
     try:

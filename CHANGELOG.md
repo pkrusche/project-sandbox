@@ -4,6 +4,18 @@ Notable changes to `project-sandbox` are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The opt-in real-container tests and the `egress-sidecar`, `build-proxy`,
+  `copilot-egress`, `agent-proxy` and `agent-proxy-isolation` e2e suites keep
+  mounted files under `.project-sandbox/e2e`, so they no longer fail when a
+  runtime's VM does not share the macOS temporary directory.
+- The `copilot-egress` and `security` e2e suites empty their result files
+  between sessions instead of deleting them, which a Podman machine could not
+  recreate at once.
+- The `build-proxy` e2e suite allows `cdn.alpinelinux.org`, the package host of
+  the pinned Alpine image.
+
 ## [0.5.1]
 
 ### Changed

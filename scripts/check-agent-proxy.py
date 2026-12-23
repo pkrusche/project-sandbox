@@ -190,7 +190,12 @@ def main(argv: list[str] | None = None) -> int:
     print("The gateway is checked but never started, stopped, or reconfigured.")
     child_env = os.environ.copy()
     child_env[args.key_env] = key
-    with tempfile.TemporaryDirectory(prefix="project-sandbox-agent-proxy-") as tmp:
+    # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+    mount_base = Path(__file__).resolve().parents[1] / ".project-sandbox" / "e2e"
+    mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="project-sandbox-agent-proxy-", dir=mount_base
+    ) as tmp:
         project = Path(tmp) / "project"
         log_dir = Path(tmp) / "logs"
         project.mkdir()

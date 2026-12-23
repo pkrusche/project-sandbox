@@ -112,9 +112,14 @@ class Sidecar:
         file.write_text(text)
         self.cli("restart")
 
+    def reset_probes(self):
+        # Empty it rather than delete it: a Podman machine cannot recreate a
+        # just-deleted file for about 5s. Reading an empty file as JSON fails.
+        (self.project / "probes.json").write_text("")
+
     def probe(self, items):
         (self.project / "probe-config.json").write_text(json.dumps(items))
-        (self.project / "probes.json").unlink(missing_ok=True)
+        self.reset_probes()
         # `restart` waits until the sidecar answers on the host's loopback
         # endpoint, but the sandbox reaches it through host.docker.internal,
         # a separate forwarding path (Podman's gvproxy on macOS) that can lag
@@ -527,7 +532,7 @@ def test_launch_waiting_for_image_lock_cannot_restore_revoked_policy(
     sidecar.policy()
     assert reached(sidecar.probe([{}])[0])
     (sidecar.project / "probe-config.json").write_text(json.dumps([{}]))
-    (sidecar.project / "probes.json").unlink()
+    sidecar.reset_probes()
     build_contexts = build_cache.private_context_root()
     argv = sidecar.sandbox.argv(
         sidecar.project, "python3 -I probe.py", extra=["--egress", "sidecar"]

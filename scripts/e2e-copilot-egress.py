@@ -910,7 +910,9 @@ class Suite:
             BLOCK_PROBE_SOURCE, encoding="utf-8"
         )
         result_file = self.project / "copilot-egress-block.json"
-        result_file.unlink(missing_ok=True)
+        # Empty it rather than delete it: a Podman machine cannot recreate a
+        # just-deleted file for about 5s. An empty file grades as "did not run".
+        result_file.write_text("", encoding="utf-8")
         return result_file
 
     def block(self, profile: Profile) -> PhaseResult:
@@ -928,7 +930,10 @@ class Suite:
     def sidecar(self) -> list[PhaseResult]:
         """The shipped Copilot profile through the real global sidecar."""
         helpers = _egress_sidecar_suite()
-        xdg = Path(tempfile.mkdtemp(prefix="copilot-egress-xdg."))
+        # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+        mount_base = ROOT / ".project-sandbox" / "e2e"
+        mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        xdg = Path(tempfile.mkdtemp(prefix="copilot-egress-xdg.", dir=mount_base))
         env = dict(os.environ)
         helpers.isolate_xdg(xdg, env, links=("containers", "gh"))
         policy = Path(env["XDG_CONFIG_HOME"]) / "project-sandbox" / "egress.toml"
@@ -1204,7 +1209,10 @@ def main(argv: list[str] | None = None) -> int:
     report_dir.mkdir(parents=True, exist_ok=True)
     project = Path(tempfile.mkdtemp(prefix="e2e-copilot-egress.", dir=temp_root))
     (project / "README.md").write_text("# copilot egress e2e\n", encoding="utf-8")
-    workdir = Path(tempfile.mkdtemp(prefix="copilot-egress-fixture."))
+    # Under the checkout, not $TMPDIR, which a runtime's VM may not share.
+    mount_base = ROOT / ".project-sandbox" / "e2e"
+    mount_base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="copilot-egress-fixture.", dir=mount_base))
     workdir.chmod(0o700)
 
     suite = Suite(args, runtime, project, workdir, report_dir, secrets)
