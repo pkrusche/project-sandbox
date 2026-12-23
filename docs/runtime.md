@@ -164,5 +164,6 @@ project-sandbox recreates `.git/worktrees`, it waits out the cache window
 (1.5 s from directory creation) before starting the container; `--verbose`
 reports the wait. A Podman machine keeps stale entries for about 5 s, for any
 recreated path, so with Podman every newly created `--branch` workspace waits
-until 6 s after its creation. Image builds count towards the wait. Linux bind
-mounts never wait.
+until 6 s after its creation. Colima hides recreated paths for about a second,
+so there every new workspace waits until 1.5 s after its creation. Image builds
+count towards the wait. Linux bind mounts never wait.

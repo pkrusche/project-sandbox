@@ -6375,22 +6375,31 @@ class WorktreeMetadataWaitTests(TestCase):
         self.assertEqual(waited, 1.25)
         wait.assert_called_once()
 
-    def test_podman_waits_out_its_longer_window_for_git_and_jj(self) -> None:
-        for wt in (
+    def test_vm_runtimes_wait_for_every_new_git_and_jj_workspace(self) -> None:
+        # No metadata_created_at: only the workspace path itself is new.
+        new = (
             worktree_mod.Worktree(path=Path("/w/b"), branch="b", created_at=100.0),
             cli.jj_workspace_mod.JjWorkspace(
                 path=Path("/w/b"), bookmark="b", created_at=100.0
             ),
+        )
+        reused = worktree_mod.Worktree(path=Path("/w/b"), branch="b")
+        colima = container_cli.colima_runtime("work")
+        for runtime, platform, wt, expected in (
+            *((container_cli.PODMAN, "darwin", wt, 5.0) for wt in new),
+            *((container_cli.PODMAN, "linux", wt, 0.0) for wt in new),
+            *((colima, "darwin", wt, 0.5) for wt in new),
+            (container_cli.PODMAN, "darwin", reused, 0.0),
+            (colima, "darwin", reused, 0.0),
         ):
-            for platform, expected in (("darwin", 4.0), ("linux", 0.0)):
-                with (
-                    self.subTest(wt=type(wt).__name__, platform=platform),
-                    patch.object(cli.sys, "platform", platform),
-                    patch.object(worktree_mod.time, "monotonic", return_value=102.0),
-                    patch.object(worktree_mod.time, "sleep"),
-                ):
-                    waited = cli._wait_for_worktree_metadata(wt, container_cli.PODMAN)
-                self.assertAlmostEqual(waited, expected)
+            with (
+                self.subTest(runtime=runtime, wt=wt, platform=platform),
+                patch.object(cli.sys, "platform", platform),
+                patch.object(worktree_mod.time, "monotonic", return_value=101.0),
+                patch.object(worktree_mod.time, "sleep"),
+            ):
+                waited = cli._wait_for_worktree_metadata(wt, runtime)
+            self.assertAlmostEqual(waited, expected)
 
     def test_does_not_wait_on_linux(self) -> None:
         with (

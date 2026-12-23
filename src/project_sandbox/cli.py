@@ -4000,15 +4000,19 @@ def _wait_for_worktree_metadata(wt, runtime) -> float:
     a second; a container started in that window sees no gitdir and every git
     command in it fails (see worktree.METADATA_CACHE_WINDOW). Linux containers
     bind-mount the host filesystem directly and chroot does not mount at all,
-    so neither needs the wait. A Podman machine hides any recreated path, git
-    or jj, for longer (see worktree.PODMAN_CACHE_WINDOW). Returns the seconds
-    waited.
+    so neither needs the wait. Colima and Podman VMs hide any recreated path,
+    git or jj, so every new workspace waits there; Podman's window is longer
+    (see worktree.PODMAN_CACHE_WINDOW). Returns the seconds waited.
     """
     if wt is None or not runtime.is_container or sys.platform != "darwin":
         return 0.0
     if runtime.name == "podman":
         return worktree_mod.wait_out_cache(
             wt.created_at, worktree_mod.PODMAN_CACHE_WINDOW
+        )
+    if runtime.context is not None:  # Colima
+        return worktree_mod.wait_out_cache(
+            wt.created_at, worktree_mod.METADATA_CACHE_WINDOW
         )
     if not isinstance(wt, worktree_mod.Worktree):
         return 0.0

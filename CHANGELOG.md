@@ -12,6 +12,9 @@ Notable changes to `project-sandbox` are documented here.
   no longer fails with `no such file or directory` or `not a git repository`.
   The machine can serve stale entries for about 5 s, so a container now starts
   no earlier than 6 s after its workspace was created.
+- With Colima, every new `--branch` workspace, git or jj, now waits until 1.5 s
+  after its creation before the container starts. Previously only a recreated
+  `.git/worktrees` did, so a reused path could still have been hidden.
 - The opt-in real-container tests and the `egress-sidecar`, `build-proxy`,
   `copilot-egress`, `agent-proxy` and `agent-proxy-isolation` e2e suites keep
   mounted files under `.project-sandbox/e2e`, so they no longer fail when a
