@@ -29,6 +29,10 @@ Notable changes to `project-sandbox` are documented here.
   a host allowed after `project-sandbox-egress allow remove`. A reload now waits
   until the sidecar sees the new Squid config, on every runtime, and fails if it
   does not within 15 s.
+- On macOS, an egress sidecar started right after its config changed no longer
+  fails because the VM still hides the new files. The start waits until 6 s
+  after the change with Podman and 1.5 s with Docker or Colima; a first start,
+  an unchanged config and Apple `container` do not wait.
 - The all-runtime end-to-end runner skips an auto-detected `docker` runtime with
   a note when the active Docker context is a Colima engine, instead of stopping
   after the static checks. Naming `docker` explicitly is still refused, now

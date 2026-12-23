@@ -3,17 +3,19 @@
 import datetime as dt
 import hashlib
 import json
+import os
 import socket
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from project_sandbox import egress_policy, egress_sidecar, session_ca
+from project_sandbox import egress_policy, egress_sidecar, session_ca, worktree
 from project_sandbox.container_cli import APPLE_CONTAINER, DOCKER, PODMAN
 from project_sandbox.egress_sidecar import (
     CONTAINER,
@@ -897,6 +899,59 @@ class DriftTests(Base):
         after = egress_sidecar.read_state(self.lay)
         assert after is not None
         self.assertEqual(after["reload_fingerprint"], state["reload_fingerprint"])
+
+    def _slept_before_start(self, runtime, *, platform="darwin", age=0.0, policy=None):
+        """Restart a sidecar whose inputs last changed ``age`` seconds ago."""
+        self.runtime = runtime
+        self.fake = FakeRuntime(runtime)
+        self.root = self.tmp / f"{runtime.name}-{platform}-{age}-{policy is None}"
+        slept: list[float] = []
+        sleep = slept.append
+        with patch.object(egress_sidecar, "sys", SimpleNamespace(platform=platform)):
+            self.ensure(deps=self.deps(sleep=sleep))
+            self.assertEqual(slept, [], "a first start must not wait")
+            self.fake.container = None
+            changed = NOW.timestamp() - age
+            os.utime(self.lay.sidecar, (changed, changed))
+            runs = []
+            real = self.fake.__call__
+
+            def runner(argv):
+                if self.fake.kind(argv) == "run":
+                    runs.append(list(slept))
+                return real(argv)
+
+            now = dt.datetime.now(dt.UTC) if policy is not None else NOW
+            self.ensure(
+                policy, deps=self.deps(sleep=sleep, runner=runner, now=lambda: now)
+            )
+        self.assertEqual(len(runs), 1)
+        return runs[0]
+
+    def test_start_waits_out_the_share_cache_after_a_config_change(self) -> None:
+        # Regression: a sidecar started right after its config was replaced
+        # could not see squid.conf in a Podman or Colima VM and exited.
+        policy = _policy(self.tmp, '[egress]\nallow = ["pypi.org"]\n')
+        for runtime, platform, window in (
+            (PODMAN, "darwin", worktree.PODMAN_CACHE_WINDOW),
+            (DOCKER, "darwin", worktree.METADATA_CACHE_WINDOW),
+            (APPLE_CONTAINER, "darwin", 0.0),
+            (PODMAN, "linux", 0.0),
+            (DOCKER, "linux", 0.0),
+        ):
+            with self.subTest(runtime=runtime.name, platform=platform):
+                # Changed an hour ago, and changed again by this start.
+                slept = self._slept_before_start(
+                    runtime, platform=platform, age=3600.0, policy=policy
+                )
+                self.assertAlmostEqual(sum(slept), window, delta=0.5)
+
+    def test_start_waits_only_for_the_rest_of_the_window(self) -> None:
+        window = worktree.PODMAN_CACHE_WINDOW
+        for age, expected in ((2.0, window - 2.0), (3600.0, 0.0), (-60.0, window)):
+            with self.subTest(age=age):
+                slept = self._slept_before_start(PODMAN, age=age)
+                self.assertAlmostEqual(sum(slept), expected, places=2)
 
     def test_reload_waits_until_squid_answers_again(self) -> None:
         # Regression: `squid -k reconfigure` returns before Squid reopens its

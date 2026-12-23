@@ -49,6 +49,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -66,6 +67,7 @@ from . import (
     session_ca,
     sidecar_image,
     squid_config,
+    worktree,
 )
 from .container_cli import (
     APPLE_CONTAINER,
@@ -273,6 +275,28 @@ def _write_file(path: Path, text: str | bytes, mode: int = 0o644) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _write_changed(path: Path, data: bytes) -> None:
+    """:func:`_write_file`, but leave a file that already has ``data`` alone."""
+    if not path.is_file() or path.read_bytes() != data:
+        _write_file(path, data)
+
+
+def _share_cache_window(runtime: Runtime) -> float:
+    """Seconds a VM's file share may hide a change from a new container.
+
+    Measured on macOS: a Podman machine for about 5s, Docker in a Colima VM for
+    about 1s (``docker`` may be one too), Apple ``container`` not at all. Linux
+    engines mount the host's files directly.
+    """
+    if sys.platform != "darwin":
+        return 0.0
+    if runtime.name == PODMAN.name:
+        return worktree.PODMAN_CACHE_WINDOW
+    if runtime.name in (DOCKER.name, COLIMA_NAME):
+        return worktree.METADATA_CACHE_WINDOW
+    return 0.0
 
 
 def _complete(lay: Layout) -> bool:
@@ -1301,6 +1325,7 @@ def _cold_start(
     ):
         raise SidecarError(port_taken_message(policy, address))
 
+    reused_inputs = lay.sidecar.is_dir()
     mount_storage.ensure_private_dirs(lay.sidecar)
     os.chmod(lay.sidecar, 0o700)
     if _private(strategy):
@@ -1319,7 +1344,7 @@ def _cold_start(
         )
     upstream_ca_path = lay.sidecar / UPSTREAM_CA_NAME
     if upstream_ca:
-        _write_file(upstream_ca_path, upstream_ca)
+        _write_changed(upstream_ca_path, upstream_ca)
     else:
         upstream_ca_path.unlink(missing_ok=True)
 
@@ -1363,7 +1388,17 @@ def _cold_start(
         ), upstream
 
     conf, upstream = render(relay_port)
-    _write_file(lay.sidecar / CONF_NAME, conf)
+    _write_changed(lay.sidecar / CONF_NAME, conf.encode())
+    if reused_inputs:
+        # An earlier sidecar read these paths, so the VM may still hide a file
+        # changed since; the entrypoint would then fail or miss the parent CA.
+        # Every change is a create, rename or unlink, which the directory's
+        # mtime records. Bounded by the window if the clock moved back.
+        window = _share_cache_window(runtime)
+        age = deps.now().timestamp() - lay.sidecar.stat().st_mtime
+        remaining = window - max(age, 0.0)
+        if remaining > 0:
+            deps.sleep(remaining)
 
     restart_fp = fingerprint(desired)
     _checked(

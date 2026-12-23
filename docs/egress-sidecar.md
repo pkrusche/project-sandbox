@@ -314,6 +314,8 @@ applying, the saved policy remains; retry `reload` and check its exit status.
 A reload first waits up to 15 s for the sidecar to see the new config. On Podman
 for macOS, an edit within a few seconds of the previous one takes about 5 s,
 because the machine's file share hides a recently replaced file for that long.
+For the same reason, on macOS a sidecar whose config just changed starts no
+earlier than 6 s after the change with Podman, and 1.5 s with Docker or Colima.
 Hand edits do not acquire these advisory locks: avoid overlapping them with CLI
 edits and run `reload` afterward.
 
