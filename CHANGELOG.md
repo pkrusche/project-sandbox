@@ -4,6 +4,20 @@ Notable changes to `project-sandbox` are documented here.
 
 ## [Unreleased]
 
+## [0.5.1]
+
+### Changed
+
+- Updated pinned dependencies, build tools, base images and supported agent
+  CLIs, including Node.js, jj, OpenSpec, Claude Code, Codex, Pi, Copilot and
+  the egress sidecar's Alpine and Squid versions.
+
+### Fixed
+
+- When adding a jj workspace from an empty working copy, the new workspace now
+  starts from the working copy's parent instead of jj's closest immutable
+  ancestor, preserving the user's unpushed work.
+
 ## [0.5.0]
 
 ### Breaking
