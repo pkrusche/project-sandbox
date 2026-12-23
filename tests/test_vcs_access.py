@@ -663,7 +663,9 @@ class VcsAccessTests(TestCase):
         ):
             with (
                 self.subTest(runtime=runtime.name, platform=platform),
-                patch.object(cli.sys, "platform", platform),
+                # Replace only cli's reference: patching the shared sys module
+                # makes mount_storage map /tmp to /private/tmp on Linux hosts.
+                patch.object(cli, "sys", SimpleNamespace(platform=platform)),
                 patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}),
             ):
                 masks = cli._new_vcs_mask_dir(runtime)
