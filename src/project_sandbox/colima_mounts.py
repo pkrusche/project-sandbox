@@ -291,5 +291,5 @@ def required_state_dirs() -> list[Path]:
         session_inputs.storage_root(),
         mount_storage.storage_root(),
         session_ca.egress_root(),
-        vcs_access.colima_mask_parent(),
+        vcs_access.vm_mask_parent(),
     ]

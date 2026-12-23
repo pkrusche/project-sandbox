@@ -24,6 +24,10 @@ from .workspace_lease import WorkspaceLease
 # Measured staleness is ~1.0s and expires on time alone (re-reading does not
 # refresh it), so wait it out with a little margin.
 METADATA_CACHE_WINDOW = 1.5
+# A Podman machine (libkrun) keeps stale entries for about 5s, and for any
+# deleted path, not just ``.git/worktrees``: reusing a removed workspace's path
+# fails with "statfs ...: no such file or directory" until they expire.
+PODMAN_CACHE_WINDOW = 6.0
 
 
 class GitIndexLockedError(RuntimeError):
@@ -39,6 +43,9 @@ class Worktree:
     # (nothing was recreated, so no cache entry can be stale). Consumed by
     # wait_for_metadata_visibility() before a container mounts the metadata.
     metadata_created_at: float | None = None
+    # Monotonic timestamp of the moment this process added the worktree, or
+    # None when it was reused. An earlier worktree may have used the same path.
+    created_at: float | None = None
     lease: WorkspaceLease | None = field(default=None, repr=False, compare=False)
     entry: Path | None = None
 
@@ -105,12 +112,14 @@ def _setup_locked(
         base_ref = start_at or "HEAD"
         _git(repo, ["worktree", "add", "-b", branch, str(wt_path), base_ref])
 
+    created_at = time.monotonic()
     entry, _, _ = metadata_paths(repo, wt_path)
     return Worktree(
         path=wt_path,
         entry=entry,
         branch=branch,
-        metadata_created_at=None if metadata_dir_existed else time.monotonic(),
+        metadata_created_at=None if metadata_dir_existed else created_at,
+        created_at=created_at,
     )
 
 
@@ -174,9 +183,14 @@ def wait_for_metadata_visibility(wt: Worktree) -> float:
     against the window rather than adding to it. Callers on a native
     filesystem (Linux containers, chroot) should skip this entirely.
     """
-    if wt.metadata_created_at is None:
+    return wait_out_cache(wt.metadata_created_at, METADATA_CACHE_WINDOW)
+
+
+def wait_out_cache(created_at: float | None, window: float) -> float:
+    """Sleep until ``window`` seconds after ``created_at``; return the wait."""
+    if created_at is None:
         return 0.0
-    remaining = METADATA_CACHE_WINDOW - (time.monotonic() - wt.metadata_created_at)
+    remaining = window - (time.monotonic() - created_at)
     if remaining <= 0:
         return 0.0
     time.sleep(remaining)

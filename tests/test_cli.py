@@ -6375,6 +6375,23 @@ class WorktreeMetadataWaitTests(TestCase):
         self.assertEqual(waited, 1.25)
         wait.assert_called_once()
 
+    def test_podman_waits_out_its_longer_window_for_git_and_jj(self) -> None:
+        for wt in (
+            worktree_mod.Worktree(path=Path("/w/b"), branch="b", created_at=100.0),
+            cli.jj_workspace_mod.JjWorkspace(
+                path=Path("/w/b"), bookmark="b", created_at=100.0
+            ),
+        ):
+            for platform, expected in (("darwin", 4.0), ("linux", 0.0)):
+                with (
+                    self.subTest(wt=type(wt).__name__, platform=platform),
+                    patch.object(cli.sys, "platform", platform),
+                    patch.object(worktree_mod.time, "monotonic", return_value=102.0),
+                    patch.object(worktree_mod.time, "sleep"),
+                ):
+                    waited = cli._wait_for_worktree_metadata(wt, container_cli.PODMAN)
+                self.assertAlmostEqual(waited, expected)
+
     def test_does_not_wait_on_linux(self) -> None:
         with (
             patch.object(cli.sys, "platform", "linux"),

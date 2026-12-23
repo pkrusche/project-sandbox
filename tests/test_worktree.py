@@ -665,6 +665,8 @@ class MetadataVisibilityTests(TestCase):
 
         # .git/worktrees already existed, so nothing can be stale in the cache.
         self.assertIsNone(second.metadata_created_at)
+        # The worktree path itself may have been used before (Podman waits).
+        self.assertIsNotNone(second.created_at)
 
     def test_worktree_after_removing_the_last_one_records_creation_time(self) -> None:
         first = worktree_mod.setup(self.repo, "first")
@@ -687,6 +689,7 @@ class MetadataVisibilityTests(TestCase):
         again = worktree_mod.setup(self.repo, "first")
 
         self.assertIsNone(again.metadata_created_at)
+        self.assertIsNone(again.created_at)
 
     def test_wait_sleeps_out_the_remaining_window(self) -> None:
         wt = worktree_mod.Worktree(

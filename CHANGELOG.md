@@ -6,6 +6,12 @@ Notable changes to `project-sandbox` are documented here.
 
 ### Fixed
 
+- `--vcs-access hidden` works with Podman on macOS when the machine does not
+  share the temporary directory: the masks live under the state root.
+- With Podman on macOS, reusing a recently removed `--branch` workspace's path
+  no longer fails with `no such file or directory` or `not a git repository`.
+  The machine can serve stale entries for about 5 s, so a container now starts
+  no earlier than 6 s after its workspace was created.
 - The opt-in real-container tests and the `egress-sidecar`, `build-proxy`,
   `copilot-egress`, `agent-proxy` and `agent-proxy-isolation` e2e suites keep
   mounted files under `.project-sandbox/e2e`, so they no longer fail when a

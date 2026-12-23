@@ -93,7 +93,8 @@ hints; the read-only mounts enforce the restriction.
   `container` rejects commas.
 
 Hidden mask sources are private directories outside the repository. The CLI
-removes them after the session.
+removes them after the session. With Colima, and with Podman on macOS, they live
+under the state root (`vcs-masks`) because the VM may not share `$TMPDIR`.
 
 ## Scope and remaining risks
 

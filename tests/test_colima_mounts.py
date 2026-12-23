@@ -422,7 +422,7 @@ class RequiredStateDirsTests(TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tmp}):
-                parent = vcs_access.colima_mask_parent()
+                parent = vcs_access.vm_mask_parent()
                 records = observability.state_dir()
         self.assertNotIn(records, parent.parents)
         self.assertEqual(parent.name, "vcs-masks")

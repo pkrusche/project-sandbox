@@ -1132,12 +1132,7 @@ def _main_scoped(
                     vcs_layout, args.vcs_access, runtime, args.extra_mounts
                 )
                 if args.vcs_access == "hidden":
-                    vcs_masks = (
-                        # The Colima VM exports $HOME, not macOS $TMPDIR.
-                        vcs_access.new_mask_dir(parent=vcs_access.colima_mask_parent())
-                        if runtime.context is not None
-                        else vcs_access.new_mask_dir()
-                    )
+                    vcs_masks = _new_vcs_mask_dir(runtime)
             except (ValueError, OSError) as exc:
                 raise SystemExit(str(exc)) from exc
         if _needs_internet_proxy_relay(
@@ -1708,7 +1703,7 @@ def _main_scoped(
         waited = _wait_for_worktree_metadata(wt, runtime)
         if waited and args.verbose:
             print(
-                f"Waited {waited:.1f}s for the new worktree metadata to become "
+                f"Waited {waited:.1f}s for the new workspace metadata to become "
                 f"visible to {runtime.name}"
             )
 
@@ -3988,19 +3983,34 @@ def _plan_worktree(args, project: Path):
     return worktree_mod.Worktree(path=wt_path, branch=args.branch), wt_path
 
 
+def _new_vcs_mask_dir(runtime) -> Path:
+    # Colima and Podman VMs need not share macOS $TMPDIR.
+    if runtime.context is not None or (
+        runtime.name == "podman" and sys.platform == "darwin"
+    ):
+        return vcs_access.new_mask_dir(parent=vcs_access.vm_mask_parent())
+    return vcs_access.new_mask_dir()
+
+
 def _wait_for_worktree_metadata(wt, runtime) -> float:
-    """Give a freshly created git worktree time to become visible in the VM.
+    """Give a freshly created branch workspace time to become visible in the VM.
 
     Container runtimes on macOS share the host filesystem through a metadata
     cache that can hide a just-recreated ``.git/worktrees`` directory for about
     a second; a container started in that window sees no gitdir and every git
     command in it fails (see worktree.METADATA_CACHE_WINDOW). Linux containers
     bind-mount the host filesystem directly and chroot does not mount at all,
-    so neither needs the wait. Returns the seconds waited.
+    so neither needs the wait. A Podman machine hides any recreated path, git
+    or jj, for longer (see worktree.PODMAN_CACHE_WINDOW). Returns the seconds
+    waited.
     """
-    if not isinstance(wt, worktree_mod.Worktree):
+    if wt is None or not runtime.is_container or sys.platform != "darwin":
         return 0.0
-    if not runtime.is_container or sys.platform != "darwin":
+    if runtime.name == "podman":
+        return worktree_mod.wait_out_cache(
+            wt.created_at, worktree_mod.PODMAN_CACHE_WINDOW
+        )
+    if not isinstance(wt, worktree_mod.Worktree):
         return 0.0
     return worktree_mod.wait_for_metadata_visibility(wt)
 

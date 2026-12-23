@@ -6,6 +6,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ class JjWorkspace:
     # workspace must survive a failed build, just as a git branch/worktree does.
     created_bookmark: bool = False
     created_workspace: bool = False
+    # Monotonic creation time, or None when reused; see worktree.PODMAN_CACHE_WINDOW.
+    created_at: float | None = None
     lease: WorkspaceLease | None = field(default=None, repr=False, compare=False)
 
 
@@ -149,6 +152,7 @@ def _setup_locked(
         bookmark=bookmark,
         created_bookmark=not bookmark_exists,
         created_workspace=True,
+        created_at=time.monotonic(),
     )
 
 

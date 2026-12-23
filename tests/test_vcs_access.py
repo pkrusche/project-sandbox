@@ -654,6 +654,22 @@ class VcsAccessTests(TestCase):
                     if top.is_dir():
                         shutil.rmtree(top)
 
+    def test_podman_masks_avoid_the_temp_dir_only_on_macos(self):
+        state = self.root.resolve() / "state"
+        for runtime, platform, under_state in (
+            (container_cli.PODMAN, "darwin", True),
+            (container_cli.PODMAN, "linux", False),
+            (container_cli.DOCKER, "darwin", False),
+        ):
+            with (
+                self.subTest(runtime=runtime.name, platform=platform),
+                patch.object(cli.sys, "platform", platform),
+                patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}),
+            ):
+                masks = cli._new_vcs_mask_dir(runtime)
+                self.addCleanup(shutil.rmtree, masks, ignore_errors=True)
+                self.assertEqual(masks.is_relative_to(state), under_state)
+
     def test_cli_warns_when_overlapping_session_blocks_branch_capture(self):
         from project_sandbox import repo_config
 

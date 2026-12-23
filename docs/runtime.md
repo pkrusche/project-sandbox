@@ -162,4 +162,7 @@ Git deletes `.git/worktrees` with a repository's last worktree, so a `--branch`
 run started right after another could mount that deleted directory. When
 project-sandbox recreates `.git/worktrees`, it waits out the cache window
 (1.5 s from directory creation) before starting the container; `--verbose`
-reports the wait. Linux bind mounts never wait.
+reports the wait. A Podman machine keeps stale entries for about 5 s, for any
+recreated path, so with Podman every newly created `--branch` workspace waits
+until 6 s after its creation. Image builds count towards the wait. Linux bind
+mounts never wait.
