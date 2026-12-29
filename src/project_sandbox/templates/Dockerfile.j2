@@ -73,17 +73,17 @@ RUN set -euxo pipefail; \
 RUN npm install -g @fission-ai/openspec@2.4.2
 
 {% if install_claude %}
-RUN npm install -g @anthropic-ai/claude-code@2.1.355
+RUN npm install -g @anthropic-ai/claude-code@2.1.358
 {% endif %}
 {% if install_codex %}
-RUN npm install -g @openai/codex@0.179.0
+RUN npm install -g @openai/codex@0.180.0
 {% endif %}
 {% if install_opencode %}
 RUN npm install -g opencode-ai@1.19.6
-RUN npm install -g @ai-sdk/openai@4.0.143
+RUN npm install -g @ai-sdk/openai@4.0.145
 {% endif %}
 {% if install_pi %}
-RUN npm install -g @earendil-works/pi-coding-agent@1.11.0
+RUN npm install -g @earendil-works/pi-coding-agent@1.12.0
 {% endif %}
 {% if install_copilot %}
 RUN npm install -g @github/copilot@1.0.129
