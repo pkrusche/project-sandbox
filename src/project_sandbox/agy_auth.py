@@ -5,11 +5,20 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from . import generated_files, host_tools
 
 _TOKEN = "antigravity-oauth-token"
 _FILE_MARKER = "antigravity-oauth-token-unified-session"
+
+
+class Login(NamedTuple):
+    """The active host login, held in memory until a session stages it."""
+
+    raw: str
+    unified: bool
+    secrets: tuple[str, ...]  # redacted from headless output
 
 
 def _keyring_login(account: str) -> str | None:
@@ -42,14 +51,16 @@ def _keyring_login(account: str) -> str | None:
         return None
 
 
-def stage_login(home: Path, destination: Path) -> tuple[str, ...]:
-    """Stage one token and return the secrets to redact from headless output.
+def read_login(home: Path) -> Login | None:
+    """Read the active login from the host, or return None when logged out.
 
     agy uses different unified-session markers for native and file storage.
     Never fall back to a different account if the selected slot is empty.
     """
-    gemini = home / ".gemini"
-    source = gemini / "antigravity-cli"
+    # The home directory or ~/.gemini may be a symlink (ostree systems, dotfile
+    # managers). Only the token file itself must not be a link.
+    gemini = (home / ".gemini").resolve()
+    source = (gemini / "antigravity-cli").resolve()
     file_mode = (source / _FILE_MARKER).is_file()
     unified = file_mode or (gemini / "antigravity-unified-session").is_file()
     suffix = "-unified" if unified else ""
@@ -61,7 +72,7 @@ def stage_login(home: Path, destination: Path) -> tuple[str, ...]:
         try:
             raw = generated_files.read_text(source / filename, single_link=True)
         except FileNotFoundError:
-            return ()
+            return None
         except (OSError, ValueError):
             raise SystemExit(
                 f"Cannot safely read Antigravity login at {source / filename}"
@@ -80,10 +91,15 @@ def stage_login(home: Path, destination: Path) -> tuple[str, ...]:
         for key in ("access_token", "refresh_token", "id_token")
         if isinstance(value := token.get(key), str) and value
     )
-    if not secrets:
-        return ()
+    return Login(raw, unified, secrets) if secrets else None
+
+
+def stage_login(login: Login, destination: Path) -> None:
+    """Write one login, in agy's file storage format, to a private directory."""
+    filename = _TOKEN + ("-unified" if login.unified else "")
     with generated_files.directory(destination, create=True, mode=0o700) as directory:
-        generated_files.write_bytes_at(directory, filename, raw.encode(), mode=0o600)
-        if unified:
+        generated_files.write_bytes_at(
+            directory, filename, login.raw.encode(), mode=0o600
+        )
+        if login.unified:
             generated_files.write_bytes_at(directory, _FILE_MARKER, b"", mode=0o600)
-    return secrets

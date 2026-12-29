@@ -25,6 +25,12 @@ class AntigravityTests(TestCase):
         self.source.mkdir(parents=True)
         self.staged = self.root / "credentials/agy"
 
+    def stage(self, target=None):
+        login = agy_auth.read_login(self.home)
+        if login is not None:
+            agy_auth.stage_login(login, target or self.staged)
+        return login
+
     def test_detect_and_install_pinned_linux_release(self):
         self.assertIn("agy", config_agents.available_agents(self.home))
         for agents in (("agy",), ("claude", "bash")):
@@ -49,21 +55,41 @@ class AntigravityTests(TestCase):
             (self.source / name).write_text("unrelated")
         (self.source / TOKEN).write_text(LOGIN)
         with patch.object(agy_auth, "_keyring_login", return_value=None):
-            secrets = agy_auth.stage_login(self.home, self.staged)
-        self.assertEqual(secrets, ("private-access", "private-refresh"))
+            login = self.stage()
+        assert login is not None
+        self.assertEqual(login.secrets, ("private-access", "private-refresh"))
         self.assertEqual(list(self.staged.iterdir()), [self.staged / TOKEN])
         self.assertEqual((self.staged / TOKEN).stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.staged / TOKEN).read_text(), LOGIN)
+
+    def test_symlinked_home_and_config_directories_are_followed(self):
+        real = self.source.parent
+        for case in ("home", "gemini"):
+            with self.subTest(case=case):
+                home = self.root / f"linked-{case}"
+                if case == "home":
+                    home.symlink_to(self.home)
+                else:
+                    home.mkdir()
+                    (home / ".gemini").symlink_to(real)
+                token = self.source / TOKEN
+                with patch.object(agy_auth, "_keyring_login", return_value=None):
+                    token.unlink(missing_ok=True)
+                    self.assertIsNone(agy_auth.read_login(home))
+                    token.write_text(LOGIN)
+                    login = agy_auth.read_login(home)
+                assert login is not None
+                self.assertEqual(login.raw, LOGIN)
 
     def test_unified_file_login_never_falls_back_to_legacy_account(self):
         marker = TOKEN + "-unified-session"
         (self.source / marker).touch()
         (self.source / TOKEN).write_text(LOGIN)
         with patch.object(agy_auth, "_keyring_login") as lookup:
-            self.assertFalse(agy_auth.stage_login(self.home, self.staged))
+            self.assertIsNone(self.stage())
             self.assertFalse(self.staged.exists())
             (self.source / (TOKEN + "-unified")).write_text(LOGIN)
-            agy_auth.stage_login(self.home, self.staged)
+            self.stage()
             lookup.assert_not_called()
         self.assertEqual(
             {p.name for p in self.staged.iterdir()}, {marker, TOKEN + "-unified"}
@@ -85,7 +111,7 @@ class AntigravityTests(TestCase):
                     ) as run,
                 ):
                     target = self.staged / system
-                    agy_auth.stage_login(self.home, target)
+                    self.stage(target)
                 self.assertIn("antigravity-unified", run.call_args.args[0])
                 self.assertIn("gemini", run.call_args.args[0])
                 self.assertEqual((target / (TOKEN + "-unified")).read_text(), LOGIN)
@@ -98,11 +124,11 @@ class AntigravityTests(TestCase):
         path.symlink_to(other)
         with patch.object(agy_auth, "_keyring_login", return_value=None):
             with self.assertRaisesRegex(SystemExit, "Cannot safely read"):
-                agy_auth.stage_login(self.home, self.staged)
+                self.stage()
             path.unlink()
             path.write_text("private-broken-json")
             with self.assertRaises(SystemExit) as raised:
-                agy_auth.stage_login(self.home, self.staged)
+                self.stage()
         self.assertNotIn("private-broken-json", str(raised.exception))
         self.assertFalse(self.staged.exists())
 
@@ -162,7 +188,7 @@ class AntigravityTests(TestCase):
         project = self.root / "project"
         project.mkdir()
         with (
-            patch.object(agy_auth, "stage_login") as stage,
+            patch.object(agy_auth, "read_login") as read,
             patch.dict(os.environ, {"GEMINI_API_KEY": "private-key"}),
             redirect_stdout(io.StringIO()) as output,
         ):
@@ -185,7 +211,7 @@ class AntigravityTests(TestCase):
                 ),
                 0,
             )
-        stage.assert_not_called()
+        read.assert_not_called()
         self.assertEqual(list(project.iterdir()), [])
         self.assertIn("project-sandbox-run agy-headless", output.getvalue())
         self.assertIn("--env GEMINI_API_KEY", output.getvalue())

@@ -1065,6 +1065,7 @@ def _main_scoped(
     # Resolve the Copilot token after every other input is validated but before
     # any worktree, rendering, or image work, so a missing token fails cleanly.
     copilot_token = _resolve_copilot_token(args, run_agent, copilot_host)
+    agy_login = _resolve_agy_login(args, run_agent)
     _warn_byok_provider_allowlist(args, run_agent)
     _warn_pi_ollama_no_firewall(args, pi_ollama_enabled)
 
@@ -1463,16 +1464,10 @@ def _main_scoped(
         credential_dirs: dict[str, Path] = {}
         redact = (copilot_token,) if copilot_token else ()
         if run_agent == "agy":
-            if forward_credentials:
-                destination = inputs_dir / "credentials" / "agy"
-                redact = agy_auth.stage_login(Path.home(), destination)
-                if redact:
-                    credential_dirs["agy"] = destination
-                elif args.prompt or args.prompt_text:
-                    raise SystemExit(
-                        "No Antigravity login available. Run 'agy login' on the host "
-                        "or use --no-forward-credentials --api-key-env GEMINI_API_KEY."
-                    )
+            if agy_login is not None:
+                redact = agy_login.secrets
+                credential_dirs["agy"] = inputs_dir / "credentials" / "agy"
+                agy_auth.stage_login(agy_login, credential_dirs["agy"])
             elif key := api_key_values.get("GEMINI_API_KEY"):
                 redact = (key,)
         elif forward_credentials:
@@ -2039,6 +2034,23 @@ def _resolve_copilot_token(args, run_agent: str | None, host: str | None) -> str
     elif args.verbose:
         print(f"Copilot token: pass entry {_copilot_pass_entry(args, host)}")
     return token
+
+
+def _resolve_agy_login(args, run_agent: str | None) -> agy_auth.Login | None:
+    """Read the host's Antigravity login (never under --dry-run).
+
+    Like the Copilot token, this runs before any worktree or image work.
+    Interactive sessions may start logged out and sign in inside the sandbox.
+    """
+    if run_agent != "agy" or args.no_forward_credentials or args.dry_run:
+        return None
+    login = agy_auth.read_login(Path.home())
+    if login is None and (args.prompt or args.prompt_text):
+        raise SystemExit(
+            "No Antigravity login available. Run 'agy login' on the host "
+            "or use --no-forward-credentials --api-key-env GEMINI_API_KEY."
+        )
+    return login
 
 
 def _copilot_tenant_hosts(run_agent: str | None, host: str | None) -> tuple[str, ...]:

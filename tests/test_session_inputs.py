@@ -300,7 +300,7 @@ class SessionInputLifecycleTests(TestCase):
         dotenv = self.root / "keys.env"
         dotenv.write_text("GEMINI_API_KEY=private-key\n")
         with (
-            patch.object(cli.agy_auth, "stage_login") as stage,
+            patch.object(cli.agy_auth, "read_login") as read,
             patch.object(cli.session, "run", side_effect=run),
         ):
             self.assertEqual(
@@ -313,15 +313,17 @@ class SessionInputLifecycleTests(TestCase):
                 ),
                 0,
             )
-            stage.assert_not_called()
+            read.assert_not_called()
 
-    def test_agy_headless_missing_login_gives_key_instructions(self):
+    def test_agy_headless_missing_login_fails_before_any_worktree(self):
         with (
-            patch.object(cli.agy_auth, "stage_login", return_value=()),
+            patch.object(cli.agy_auth, "read_login", return_value=None),
+            patch.object(cli, "_setup_worktree") as setup,
             patch.object(cli.session, "run") as run,
             self.assertRaisesRegex(SystemExit, "--api-key-env GEMINI_API_KEY"),
         ):
             self.launch("agy", "Hi")
+        setup.assert_not_called()
         run.assert_not_called()
 
     def test_failed_launch_cleans_private_inputs(self):
