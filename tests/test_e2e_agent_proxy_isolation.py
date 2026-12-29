@@ -20,6 +20,7 @@ class AgentProxyIsolationE2ETests(unittest.TestCase):
     def test_runs_headless_bash_audit_without_putting_key_in_argv(self) -> None:
         checker = _load_isolation_checker()
         with TemporaryDirectory() as tmp:
+            checker.__file__ = str(Path(tmp) / "scripts/e2e-agent-proxy-isolation.py")
             project = Path(tmp) / "audit-project"
             project.mkdir()
 

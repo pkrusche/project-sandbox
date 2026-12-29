@@ -799,6 +799,9 @@ class AgentProxyTests(unittest.TestCase):
 
     def test_checker_runs_both_agents_and_requires_both_to_pass(self) -> None:
         checker = _load_checker()
+        # The real checkout's .project-sandbox is read-only in a sandbox.
+        root = Path(self.enterContext(TemporaryDirectory()))
+        checker.__file__ = str(root / "scripts/check-agent-proxy.py")
         with (
             patch.object(
                 checker.agent_proxy,

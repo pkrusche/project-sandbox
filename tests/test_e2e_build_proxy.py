@@ -195,6 +195,7 @@ class BuildProxyHarnessTests(TestCase):
             ):
                 module = checker()
                 root = Path(tmp)
+                module.__file__ = str(root / "scripts/e2e-build-proxy.py")
                 source = fixture_source(root)
                 artifacts = root / "artifacts"
                 artifacts.mkdir()
@@ -396,6 +397,7 @@ class BuildProxyHarnessTests(TestCase):
             ):
                 module = checker()
                 root = Path(tmp)
+                module.__file__ = str(root / "scripts/e2e-build-proxy.py")
                 source = fixture_source(root)
                 artifacts = root / "artifacts"
                 artifacts.mkdir()
