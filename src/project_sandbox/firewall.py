@@ -162,6 +162,18 @@ OPENAI_HOSTS = (
     "chatgpt.com",
 )
 
+# Google account sign-in, license discovery and global Antigravity inference.
+ANTIGRAVITY_HOSTS = (
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "antigravity.google",
+    "cloudcode-pa.googleapis.com",
+    "daily-cloudcode-pa.googleapis.com",
+    "aicode.googleapis.com",
+    "businessaicode.googleapis.com",
+)
+GEMINI_API_HOSTS = ("generativelanguage.googleapis.com",)
+
 GITHUB_HOSTS = (
     "github.com",
     "api.github.com",

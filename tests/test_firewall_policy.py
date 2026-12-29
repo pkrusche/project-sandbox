@@ -16,6 +16,7 @@ class FirewallPolicyTests(TestCase):
             ("claude", firewall.ANTHROPIC_HOSTS),
             ("codex", firewall.OPENAI_HOSTS),
             ("copilot", firewall.GITHUB_HOSTS),
+            ("agy", firewall.ANTIGRAVITY_HOSTS),
             ("opencode", ()),
             ("pi", ()),
             ("bash", ()),

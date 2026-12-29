@@ -42,11 +42,11 @@ project-sandbox --agent claude /path/to/repo python:3.12-slim  # build and start
 ```
 
 `--dry-run` previews every action without writing files or starting a runtime.
-Agents: `claude`, `codex`, `opencode`, `pi`, `copilot` and `bash`. Without
-`--agent` the CLI only generates files, unless a prompt is given, in which case
-it runs `claude`. Claude,
-Codex, OpenCode and Pi need their host config directories; Copilot needs a
-token (see [GitHub Copilot](#github-copilot)); Bash is always available.
+Agents: `claude`, `codex`, `opencode`, `pi`, `copilot`, [`agy`](#google-antigravity-cli)
+and `bash`. Without `--agent` the CLI only generates files, unless a prompt
+is given, in which case it runs `claude`. Claude, Codex, OpenCode and Pi need
+their host config directories by default. [GitHub Copilot](#github-copilot)
+needs a token. Antigravity supports sandbox sign-in. Bash is always available.
 
 **Runtimes.** `--runtime auto` (default) picks Apple `container` on macOS and
 Docker, then Podman, on Linux; pass
@@ -194,14 +194,16 @@ pinning.
 ## Agents and credentials
 
 Named agents get only their own forwarded credentials, staged privately per
-session; `--agent bash` gets every detected credential except Copilot's token.
+session. `--agent bash` gets every detected credential except Copilot and
+Antigravity logins.
 Before staging, the host refreshes Claude and Codex tokens with their own CLIs
 (`--no-token-refresh` skips this), and the launch prints how long the staged
 token stays valid. See [Security](security.md#credential-isolation).
 
 - `--model MODEL` and `--effort {low,medium,high,xhigh,max}` become each agent's
   own flags (Claude `--effort`, Codex `model_reasoning_effort`, OpenCode
-  `--variant`, Pi `--thinking`, Copilot `--effort`); ignored for Bash.
+  `--variant`, Pi `--thinking`, Copilot and Antigravity `--effort`). Bash
+  ignores both options.
 - `--fast` enables fast mode for Claude and Codex (billed at a higher rate);
   rejected for other agents.
 - `--no-forward-credentials` starts unauthenticated. With it,
@@ -213,10 +215,39 @@ token stays valid. See [Security](security.md#credential-isolation).
   host Ollama server on `127.0.0.1:11434` (forwarding per runtime is described
   in [runtime](runtime.md#end-to-end-flow); Apple needs the
   [alias](apple-container-dns.md)); `--ollama-model` (repeatable) replaces the
-  default model list. In firewall mode Claude, Codex and Copilot reach their own
-  provider; OpenCode, Pi and Bash reach none unless you add `--allow-anthropic`,
+  default model list.
+- In firewall mode Claude, Codex, Copilot and Antigravity reach their own
+  providers. OpenCode, Pi and Bash reach none unless you add `--allow-anthropic`,
   `--allow-openai`, `--allow-github` or `--extra-domain` (see
   [Security](security.md)).
+
+### Google Antigravity CLI
+
+`--agent agy` (alias `antigravity`) installs the pinned Linux CLI in the
+sandbox, even if you have never installed it on the host.
+
+```bash
+# Use your existing Antigravity login, or sign in at the interactive prompt.
+project-sandbox --agent agy /path/to/repo python:3.12-slim
+
+# Run a single prompt with a Gemini API key already exported on the host.
+project-sandbox --agent agy --no-forward-credentials --api-key-env GEMINI_API_KEY \
+  --prompt-text "Summarize the test suite" /path/to/repo python:3.12-slim
+```
+
+For repeat runs with a Google account, run `agy login` on the host first.
+The launcher looks for the active login in macOS Keychain, Linux Secret Service
+(via `secret-tool`), or Antigravity's file storage. To sign in only inside the
+sandbox, use `--no-forward-credentials` interactively. That login ends with the
+session. For API-key authentication you can also use `--no-forward-credentials
+--api-key-env-file FILE` with a `GEMINI_API_KEY` entry. The launcher selects
+the Gemini provider for that run. See Google's [sign-in guide](https://antigravity.google/docs/install/?tab=cli).
+
+Use `--model` and `--effort` for either mode. Run `agy models` on the host to
+check the models available to your account. Interactive runs keep Antigravity's
+approval prompts. **Headless runs automatically approve tool calls**, including
+file changes and shell commands. See [credential and network access](security.md#google-antigravity-cli)
+before running unattended or using a shared egress sidecar.
 
 ### GitHub Copilot
 
@@ -275,7 +306,7 @@ and retain new transcripts and memory for future opted-in sessions.
   command line, attach it with `=` (`--prompt-text=--help`).
 - `--log FILE` overrides the default
   `.project-sandbox/sessions/<agent>-main-<timestamp>.log`. Claude, Codex, Pi,
-  OpenCode and Copilot keep the raw JSON log and write a Markdown transcript
+  OpenCode, Copilot and Antigravity keep the raw JSON log and write a Markdown transcript
   beside it.
 - `--json-summary PATH` (or `-` for stdout) writes one JSON object after
   capture and cleanup, also for accepted runs that failed during preparation
@@ -362,7 +393,7 @@ can occur after a summary is published but before the terminal registry update.
 For headless commands, tail the absolute path in `artifacts.agent_log`.
 `--log FILE` selects an explicit destination. By default, logs go under
 `.project-sandbox/sessions/` with the agent, branch, and timestamp in the name.
-Bash writes plain output. Claude, Codex, Pi, OpenCode, and Copilot produce
+Bash writes plain output. Claude, Codex, Pi, OpenCode, Copilot and Antigravity produce
 JSON event lines mixed with any plain startup output. The launcher flushes each
 received line. Agents and runtime clients may buffer output before delivery,
 so readers should tolerate delayed file creation and incomplete trailing

@@ -1,0 +1,227 @@
+import base64
+import io
+import json
+import os
+import subprocess
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from project_sandbox import agy_auth, cli, config_agents, dockerfile, transcript
+
+TOKEN = "antigravity-oauth-token"
+LOGIN = '{"token":{"access_token":"private-access","refresh_token":"private-refresh"}}'
+
+
+class AntigravityTests(TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        self.source = self.home / ".gemini/antigravity-cli"
+        self.source.mkdir(parents=True)
+        self.staged = self.root / "credentials/agy"
+
+    def test_detect_and_install_pinned_linux_release(self):
+        self.assertIn("agy", config_agents.available_agents(self.home))
+        for agents in (("agy",), ("claude", "bash")):
+            path = dockerfile.render(
+                self.root, base_image="debian", install_agents=agents
+            )
+            text = path.read_text()
+            if "agy" in agents:
+                self.assertRegex(text, r'AGY_VERSION="[0-9]+\.[0-9]+\.[0-9]+"')
+                self.assertIn('AGY_ARCH="x64"', text)
+                self.assertIn('AGY_ARCH="arm64"', text)
+                block = text.split("AGY_VERSION=", 1)[1]
+                self.assertEqual(block.count('AGY_SHA256="'), 2)
+                self.assertLess(block.index("sha256sum -c -"), block.index("tar -xzf"))
+                self.assertIn("/usr/local/bin/agy", block)
+                self.assertIn("AGY_CLI_DISABLE_AUTO_UPDATE=true", block)
+            else:
+                self.assertNotIn("AGY_VERSION", text)
+
+    def test_legacy_file_login_is_private_and_excludes_unrelated_state(self):
+        for name in ("settings.json", "mcp_oauth_tokens.json", TOKEN + "-unified"):
+            (self.source / name).write_text("unrelated")
+        (self.source / TOKEN).write_text(LOGIN)
+        with patch.object(agy_auth, "_keyring_login", return_value=None):
+            secrets = agy_auth.stage_login(self.home, self.staged)
+        self.assertEqual(secrets, ("private-access", "private-refresh"))
+        self.assertEqual(list(self.staged.iterdir()), [self.staged / TOKEN])
+        self.assertEqual((self.staged / TOKEN).stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.staged / TOKEN).read_text(), LOGIN)
+
+    def test_unified_file_login_never_falls_back_to_legacy_account(self):
+        marker = TOKEN + "-unified-session"
+        (self.source / marker).touch()
+        (self.source / TOKEN).write_text(LOGIN)
+        with patch.object(agy_auth, "_keyring_login") as lookup:
+            self.assertFalse(agy_auth.stage_login(self.home, self.staged))
+            self.assertFalse(self.staged.exists())
+            (self.source / (TOKEN + "-unified")).write_text(LOGIN)
+            agy_auth.stage_login(self.home, self.staged)
+            lookup.assert_not_called()
+        self.assertEqual(
+            {p.name for p in self.staged.iterdir()}, {marker, TOKEN + "-unified"}
+        )
+
+    def test_unified_keyring_login_becomes_container_file_login(self):
+        (self.source.parent / "antigravity-unified-session").touch()
+        for system in ("darwin", "linux"):
+            with self.subTest(system=system):
+                raw = LOGIN.encode()
+                if system == "darwin":
+                    raw = b"go-keyring-base64:" + base64.b64encode(raw)
+                with (
+                    patch.object(agy_auth, "sys", Mock(platform=system)),
+                    patch.object(
+                        agy_auth.host_tools,
+                        "run",
+                        return_value=subprocess.CompletedProcess([], 0, raw),
+                    ) as run,
+                ):
+                    target = self.staged / system
+                    agy_auth.stage_login(self.home, target)
+                self.assertIn("antigravity-unified", run.call_args.args[0])
+                self.assertIn("gemini", run.call_args.args[0])
+                self.assertEqual((target / (TOKEN + "-unified")).read_text(), LOGIN)
+                self.assertTrue((target / (TOKEN + "-unified-session")).exists())
+
+    def test_refuses_linked_and_invalid_credentials_without_printing_them(self):
+        other = self.root / "outside"
+        other.write_text(LOGIN)
+        path = self.source / TOKEN
+        path.symlink_to(other)
+        with patch.object(agy_auth, "_keyring_login", return_value=None):
+            with self.assertRaisesRegex(SystemExit, "Cannot safely read"):
+                agy_auth.stage_login(self.home, self.staged)
+            path.unlink()
+            path.write_text("private-broken-json")
+            with self.assertRaises(SystemExit) as raised:
+                agy_auth.stage_login(self.home, self.staged)
+        self.assertNotIn("private-broken-json", str(raised.exception))
+        self.assertFalse(self.staged.exists())
+
+    def test_entrypoint_both_modes(self):
+        script = dockerfile.render_entrypoint(self.root)
+        script.write_text(
+            script.read_text().replace("/project-sandbox-secrets/agy", str(self.staged))
+        )
+        stub = self.root / "agy"
+        stub.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" "$@"\n'
+        )
+        stub.chmod(0o755)
+        prompt = self.root / "prompt"
+        prompt.write_text("A prompt with spaces")
+        env = {
+            "HOME": str(self.home),
+            "PATH": f"{self.root}:/usr/bin:/bin",
+            "PROJECT_SANDBOX_NO_FIREWALL": "1",
+            "PROJECT_SANDBOX_MODEL": "A model",
+            "PROJECT_SANDBOX_EFFORT": "high",
+            "PROJECT_SANDBOX_PROMPT_FILE": str(prompt),
+        }
+
+        def launch(mode):
+            return subprocess.run(
+                ["/bin/sh", str(script), "project-sandbox-run", mode],
+                env=env,
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout.splitlines()
+
+        flags = ["1", "--no-server", "--model", "A model", "--effort", "high"]
+        env["GEMINI_API_KEY"] = "not-in-argv"
+        self.assertEqual(
+            launch("agy-headless"),
+            flags
+            + [
+                "--settings",
+                '{"modelProvider":"gemini"}',
+                "-p",
+                prompt.read_text(),
+                "--output-format",
+                "stream-json",
+                "--dangerously-skip-permissions",
+            ],
+        )
+        del env["GEMINI_API_KEY"]
+        self.staged.mkdir(parents=True)
+        (self.staged / TOKEN).write_text(LOGIN)
+        self.assertEqual(launch("agy"), flags)
+        self.assertEqual((self.source / TOKEN).read_text(), LOGIN)
+        self.assertEqual((self.source / TOKEN).stat().st_mode & 0o777, 0o600)
+
+    def test_alias_and_key_dry_run_never_read_credentials(self):
+        project = self.root / "project"
+        project.mkdir()
+        with (
+            patch.object(agy_auth, "stage_login") as stage,
+            patch.dict(os.environ, {"GEMINI_API_KEY": "private-key"}),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(
+                cli._main(
+                    [
+                        "--agent",
+                        "antigravity",
+                        "--dry-run",
+                        "--runtime",
+                        "docker",
+                        "--prompt-text",
+                        "Hi",
+                        "--no-forward-credentials",
+                        "--api-key-env",
+                        "GEMINI_API_KEY",
+                        str(project),
+                        "debian",
+                    ]
+                ),
+                0,
+            )
+        stage.assert_not_called()
+        self.assertEqual(list(project.iterdir()), [])
+        self.assertIn("project-sandbox-run agy-headless", output.getvalue())
+        self.assertIn("--env GEMINI_API_KEY", output.getvalue())
+        self.assertNotIn("/project-sandbox-secrets/", output.getvalue())
+        self.assertNotIn("private-key", output.getvalue())
+
+    def test_live_and_saved_transcript_render_tools_and_result_once(self):
+        events = [
+            {"event": "init", "init": {"model": "demo"}},
+            {
+                "event": "step_update",
+                "step_update": {
+                    "state": "DONE",
+                    "tool_name": "run_command",
+                    "tool_info": {
+                        "parameters": {"CommandLine": "pwd"},
+                        "output": "/workspace",
+                    },
+                },
+            },
+            {"event": "step_update", "step_update": {"text_delta": "reply"}},
+            {"event": "result", "result": {"status": "SUCCESS", "response": "reply"}},
+        ]
+        lines = [json.dumps(event) + "\n" for event in events]
+        log = self.root / "session.log"
+        log.write_text("preamble\n" + "".join(lines))
+        live = transcript.LiveMarkdown("agy")
+        saved = transcript.log_to_markdown(log, "agy")
+        assert saved is not None
+        for text in (saved.read_text(), "".join(live.feed(line) for line in lines)):
+            self.assertEqual(text.count("reply"), 1)
+            for detail in ("demo", "run_command", "pwd", "/workspace", "SUCCESS"):
+                self.assertIn(detail, text)
+        self.assertIn(
+            "bad model",
+            live.feed(
+                '{"event":"result","result":{"status":"ERROR","error":"bad model"}}'
+            ),
+        )

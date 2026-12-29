@@ -2,9 +2,9 @@
 
 [![PyPI](https://img.shields.io/pypi/v/project-sandbox.svg)](https://pypi.org/project/project-sandbox/)
 
-Run Claude Code, Codex CLI, OpenCode, Pi, GitHub Copilot CLI or a plain shell
-inside a per-project Linux container, supervised or headless. On macOS it uses
-Apple's [`container`](https://github.com/apple/container) runtime, where each
+Run Claude Code, Codex CLI, OpenCode, Pi, GitHub Copilot CLI, Google Antigravity CLI
+or a plain shell inside a per-project Linux container, supervised or headless.
+On macOS it uses Apple's [`container`](https://github.com/apple/container) runtime, where each
 container is its own VM; on Linux, Docker or rootless Podman.
 
 > ⚠️ Created with the help of AI. 🚧 Experimental. ‼️ Use at your own risk.

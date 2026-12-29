@@ -737,6 +737,42 @@ def collect_node_update(
     return [Update("Node.js binary and SHA256 pins", current, latest, apply)]
 
 
+def collect_agy_update(
+    minimum_age: timedelta = DEFAULT_MINIMUM_AGE,
+) -> list[Update]:
+    text = read(DOCKERFILE_TEMPLATE)
+    version = re.search(r'AGY_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"', text)
+    pins = dict(
+        re.findall(r'AGY_ARCH="(arm64|x64)";\s*\\\s*AGY_SHA256="([a-f0-9]{64})"', text)
+    )
+    if not version or pins.keys() != {"arm64", "x64"}:
+        raise RuntimeError(
+            "Could not find Antigravity version and checksums in Dockerfile template"
+        )
+    current = version.group(1)
+    releases = latest_github_releases(
+        "google-antigravity", "antigravity-cli", minimum_age
+    )
+    release = latest_old_enough_release(releases, minimum_age, source="agy")
+    if release is None or not pin_can_move_forward(current, release, source="agy"):
+        return []
+    latest = release.version
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", latest):
+        raise RuntimeError(f"Unexpected Antigravity release tag: {latest!r}")
+
+    def apply() -> None:
+        base = f"https://github.com/google-antigravity/antigravity-cli/releases/download/{latest}"
+        updated = read(DOCKERFILE_TEMPLATE).replace(
+            f'AGY_VERSION="{current}"', f'AGY_VERSION="{latest}"'
+        )
+        for arch, old in pins.items():
+            digest = download_sha256(f"{base}/agy_cli_linux_{arch}.tar.gz")
+            updated = updated.replace(f'AGY_SHA256="{old}"', f'AGY_SHA256="{digest}"')
+        write(DOCKERFILE_TEMPLATE, updated)
+
+    return [Update("Antigravity CLI binary and SHA256 pins", current, latest, apply)]
+
+
 def collect_jj_update(
     minimum_age: timedelta = DEFAULT_MINIMUM_AGE,
 ) -> list[Update]:
@@ -991,6 +1027,7 @@ def main() -> int:
         collect_npm_updates,
         collect_node_update,
         collect_jj_update,
+        collect_agy_update,
         collect_uv_image_update,
         collect_squid_sidecar_update,
     ]

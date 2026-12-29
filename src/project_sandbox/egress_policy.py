@@ -5,8 +5,8 @@ global sidecar (egress-sidecar-macos, design.md Decision 6). It holds the
 allowlist, the Copilot profile, the upstream parent proxy and its CA, the CA
 lifetime, the sidecar's published port and resource limits, and the
 host-loopback HTTP services the sidecar exposes on the isolated strategy
-(``[egress.services]``). Every agent provider host is always allowed on top of
-``allow``.
+(``[egress.services]``). The built-in Anthropic and OpenAI hosts are always
+allowed on top of ``allow``.
 
 GitHub repository access is blocked in sidecar mode: repository hosts cannot be
 allowlisted, and per-repository rules are on the roadmap (ROADMAP.md, "Smart
@@ -495,7 +495,7 @@ def allows(effective_policy: EffectivePolicy, host: str) -> bool:
 def effective(policy: PolicyFile) -> EffectivePolicy:
     """The allowlist the global sidecar enforces (design.md Decision 6).
 
-    ``allow`` plus the provider hosts of every supported agent, plus the Copilot
+    ``allow`` plus the built-in Anthropic and OpenAI hosts, plus the Copilot
     profile when ``[egress.copilot] enabled``. GitHub repository hosts are never
     admitted (``_allowable_host`` refuses them in ``allow``).
     """

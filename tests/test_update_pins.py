@@ -550,3 +550,34 @@ class SquidSidecarPinTests(TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "disagree"):
                     update_pins.current_squid_sidecar_pins()
+
+
+class AntigravityPinTests(TestCase):
+    def test_update_verifies_both_linux_downloads_before_replacing_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Dockerfile.j2"
+            path.write_text(update_pins.DOCKERFILE_TEMPLATE.read_text())
+            release = update_pins.UpstreamRelease(
+                "99.0.0", datetime.now(UTC) - timedelta(days=2)
+            )
+
+            def download(url):
+                self.assertIn(
+                    "/google-antigravity/antigravity-cli/releases/download/99.0.0/", url
+                )
+                return ("a" if url.endswith("linux_arm64.tar.gz") else "b") * 64
+
+            with (
+                patch.object(update_pins, "DOCKERFILE_TEMPLATE", path),
+                patch.object(
+                    update_pins, "latest_github_releases", return_value=[release]
+                ),
+                patch.object(update_pins, "download_sha256", side_effect=download),
+            ):
+                (update,) = update_pins.collect_agy_update()
+                update.apply()
+                self.assertEqual(update_pins.collect_agy_update(), [])
+            text = path.read_text()
+            self.assertIn('AGY_VERSION="99.0.0"', text)
+            self.assertIn(f'AGY_SHA256="{"a" * 64}"', text)
+            self.assertIn(f'AGY_SHA256="{"b" * 64}"', text)

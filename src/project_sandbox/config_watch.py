@@ -16,6 +16,7 @@ WATCHED_PATHS = (
     ".claude/settings.local.json",
     ".mcp.json",
     ".codex",
+    ".agents",
     ".pi",
     ".opencode",
     "opencode.json",

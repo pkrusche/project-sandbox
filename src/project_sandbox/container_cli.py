@@ -333,6 +333,7 @@ def build_mount_specs(
     opencode_credentials_dir: Path | None,
     pi_credentials_dir: Path | None = None,
     pi_cfg: Path | None = None,
+    agy_credentials_dir: Path | None = None,
     copilot_credentials_dir: Path | None = None,
     copilot_cfg: Path | None = None,
     extra_mounts: Sequence[str] = (),
@@ -400,6 +401,14 @@ def build_mount_specs(
                 MountSpec(
                     pi_credentials_dir.resolve(strict=False),
                     "/project-sandbox-secrets/pi",
+                    True,
+                )
+            )
+        if "agy" in allowed_credentials and agy_credentials_dir is not None:
+            mounts.append(
+                MountSpec(
+                    agy_credentials_dir.resolve(strict=False),
+                    "/project-sandbox-secrets/agy",
                     True,
                 )
             )
@@ -516,6 +525,7 @@ def build_run_argv(
     opencode_credentials_dir: Path | None = None,
     pi_credentials_dir: Path | None = None,
     pi_cfg: Path | None = None,
+    agy_credentials_dir: Path | None = None,
     copilot_credentials_dir: Path | None = None,
     copilot_cfg: Path | None = None,
     copilot_host: str = copilot_auth.DEFAULT_HOST,
@@ -584,6 +594,7 @@ def build_run_argv(
         opencode_credentials_dir=opencode_credentials_dir,
         pi_credentials_dir=pi_credentials_dir,
         pi_cfg=pi_cfg,
+        agy_credentials_dir=agy_credentials_dir,
         copilot_credentials_dir=copilot_credentials_dir,
         copilot_cfg=copilot_cfg,
         extra_mounts=extra_mounts,

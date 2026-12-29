@@ -236,6 +236,7 @@ def render(
         "install_opencode": "opencode" in install_agents,
         "install_pi": "pi" in install_agents,
         "install_copilot": "copilot" in install_agents,
+        "install_agy": "agy" in install_agents,
     }
     container = context_dir / "Dockerfile"
     generated_files.write_text(container, tmpl.render(**shared) + "\n")

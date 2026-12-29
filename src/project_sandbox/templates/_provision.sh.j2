@@ -108,6 +108,13 @@ fi
 if [ -f "/project-sandbox-config/pi/settings.json" ]; then
   cp "/project-sandbox-config/pi/settings.json" "$HOME/.pi/agent/settings.json"
 fi
+# agy refreshes OAuth credentials in place. Keep the originals read-only.
+for name in antigravity-oauth-token antigravity-oauth-token-unified antigravity-oauth-token-unified-session; do
+  if [ -f "/project-sandbox-secrets/agy/$name" ]; then
+    mkdir -p "$HOME/.gemini/antigravity-cli"
+    install -m 0600 "/project-sandbox-secrets/agy/$name" "$HOME/.gemini/antigravity-cli/$name"
+  fi
+done
 # Copilot writes session state and logs to $COPILOT_HOME, so seed a writable
 # copy of the read-only baked config (trusted folders). Only config is copied;
 # the token stays in the read-only secrets mount and is never written here.

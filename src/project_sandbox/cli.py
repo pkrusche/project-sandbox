@@ -17,6 +17,7 @@ from typing import NoReturn
 from . import (
     __version__,
     agent_proxy,
+    agy_auth,
     build_cache,
     build_inputs,
     build_network,
@@ -79,7 +80,7 @@ from .paths import (
     resolve_strict,
 )
 
-SUPPORTED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot", "bash")
+SUPPORTED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot", "agy", "bash")
 FAST_MODE_AGENTS = ("claude", "codex")
 PROMPT_MOUNT_TARGET = "/project-sandbox-prompt"
 # Headless Chromium uses /dev/shm heavily; Docker's 64m default makes it crash.
@@ -453,7 +454,11 @@ def build_parser() -> ArgumentParser:
     p.add_argument(
         "--agent",
         choices=list(SUPPORTED_AGENTS),
-        help="Agent to run. When omitted, project-sandbox only initializes generated config files.",
+        type=lambda value: "agy" if value == "antigravity" else value,
+        help=(
+            "Agent to run. Use agy (alias antigravity) for Google Antigravity CLI. "
+            "Defaults to Claude with a prompt and config generation otherwise."
+        ),
     )
     p.add_argument("--log")
     p.add_argument(
@@ -494,7 +499,7 @@ def build_parser() -> ArgumentParser:
         default=None,
         metavar="LEVEL",
         help=(
-            "Reasoning effort level for Claude, Codex, OpenCode, Pi, and Copilot, "
+            "Reasoning effort level for Claude, Codex, OpenCode, Pi, Copilot and Antigravity, "
             "in both "
             "interactive and unsupervised (batch) runs. "
             "One of: low, medium, high, xhigh, max. project-sandbox does not "
@@ -864,20 +869,17 @@ def _main_scoped(
         invocation.update()
     identity = read_identity()
     available_agents = config_agents.available_agents()
-    # --no-forward-credentials promises to start unauthenticated and let the
-    # user log in inside the sandbox, so the requested agent must be treated
-    # as available/installable even when its host config dir is missing —
-    # that config dir is exactly what --no-forward-credentials means to not
-    # depend on.
+    # These modes work without a host config directory. Copilot uses an
+    # external token and Antigravity can sign in on first launch.
     if (
         run_agent is not None
-        and (args.no_forward_credentials or args.agent_proxy)
+        and (
+            args.no_forward_credentials
+            or args.agent_proxy
+            or run_agent in ("copilot", "agy")
+        )
         and run_agent not in available_agents
     ):
-        available_agents = (*available_agents, run_agent)
-    # Copilot's credential is a GitHub token from pass/gh, not a host config
-    # dir, so selecting it is enough to install it into the image.
-    if run_agent == "copilot" and run_agent not in available_agents:
         available_agents = (*available_agents, run_agent)
     if args.build_only and pi_ollama_enabled and "pi" not in available_agents:
         # An Ollama image needs Pi even when the host has no Pi credentials.
@@ -1458,21 +1460,33 @@ def _main_scoped(
         )
         if is_chroot:
             chroot.render(inputs_dir)
-        if forward_credentials and not args.no_token_refresh:
-            oauth_refresh.refresh_host_token(
-                "claude" if run_agent == "bash" else run_agent,
-                home=Path.home(),
-                verbose=args.verbose,
-            )
-        credential_dirs = (
-            config_agents.sync_credentials(
+        credential_dirs: dict[str, Path] = {}
+        redact = (copilot_token,) if copilot_token else ()
+        if run_agent == "agy":
+            if forward_credentials:
+                destination = inputs_dir / "credentials" / "agy"
+                redact = agy_auth.stage_login(Path.home(), destination)
+                if redact:
+                    credential_dirs["agy"] = destination
+                elif args.prompt or args.prompt_text:
+                    raise SystemExit(
+                        "No Antigravity login available. Run 'agy login' on the host "
+                        "or use --no-forward-credentials --api-key-env GEMINI_API_KEY."
+                    )
+            elif key := api_key_values.get("GEMINI_API_KEY"):
+                redact = (key,)
+        elif forward_credentials:
+            if not args.no_token_refresh:
+                oauth_refresh.refresh_host_token(
+                    "claude" if run_agent == "bash" else run_agent,
+                    home=Path.home(),
+                    verbose=args.verbose,
+                )
+            credential_dirs = config_agents.sync_credentials(
                 inputs_dir,
                 unsupervised=bool(args.prompt or args.prompt_text),
                 staging_root=inputs_dir / "credentials",
             )
-            if forward_credentials
-            else {}
-        )
         if copilot_token is not None:
             credential_dirs = {
                 **credential_dirs,
@@ -1614,7 +1628,12 @@ def _main_scoped(
                     sidecar=sidecar,
                     public=()
                     if sandbox_proxy_config
-                    else _public_firewall_destinations(args, run_agent, copilot_host),
+                    else _public_firewall_destinations(
+                        args,
+                        run_agent,
+                        copilot_host,
+                        gemini_api=bool(api_key_values.get("GEMINI_API_KEY")),
+                    ),
                     endpoints=tuple(
                         firewall_init.Endpoint(
                             d.hostname, d.port, d.label, d.scheme, d.path, d.local
@@ -1732,7 +1751,7 @@ def _main_scoped(
                 verbose=args.verbose,
                 env=api_key_values or None,
                 markdown_agent=run_agent,
-                redact=(copilot_token,) if copilot_token else (),
+                redact=redact,
                 on_started=invocation.started,
                 on_stopping=invocation.stopping,
                 on_poll=invocation.poll_stop if stop_endpoint is not None else None,
@@ -2690,6 +2709,11 @@ def _dry_run(
     )
 
     print("DRY RUN: no files, worktrees, images, or containers will be created.")
+    if run_agent == "agy" and not args.no_forward_credentials:
+        print(
+            "Would check for an Antigravity OAuth login and mount it read-only if available."
+        )
+        credential_dirs["agy"] = inputs_dir / "credentials" / "agy"
     if run_agent == "copilot":
         assert copilot_host is not None
         _print_copilot_dry_run(args, inputs_dir=inputs_dir, host=copilot_host)
@@ -3825,7 +3849,7 @@ def _shield_leading_dash(prompt: bytes) -> bytes:
     """Keep agent CLIs from parsing a headless prompt as an option.
 
     The entrypoint passes the prompt as one argv element (``codex exec``,
-    ``opencode run`` positionally; Claude, Pi and Copilot via ``-p``), so a
+    ``opencode run`` positionally; Claude, Pi, Antigravity and Copilot via ``-p``), so a
     prompt starting with ``-`` could be read as a flag. One leading space stops
     every parser from treating it as an option without relying on per-CLI
     ``--`` handling. The rest of the prompt is not touched, so prompts such as
@@ -3881,22 +3905,26 @@ def _parse_public_destination(value: str) -> firewall_init.Destination:
         raise ArgumentTypeError(str(exc)) from None
 
 
-def _provider_hosts(args, run_agent: str | None) -> tuple[str, ...]:
+def _provider_hosts(
+    args, run_agent: str | None, *, gemini_api: bool = False
+) -> tuple[str, ...]:
     hosts = ()
     if getattr(args, "allow_anthropic", False) or run_agent == "claude":
         hosts += firewall.ANTHROPIC_HOSTS
     if getattr(args, "allow_openai", False) or run_agent == "codex":
         hosts += firewall.OPENAI_HOSTS
+    if run_agent == "agy":
+        hosts += firewall.GEMINI_API_HOSTS if gemini_api else firewall.ANTIGRAVITY_HOSTS
     if _allow_github(args, run_agent):
         hosts += firewall.GITHUB_HOSTS
     return hosts
 
 
 def _public_firewall_destinations(
-    args, run_agent: str | None, copilot_host: str | None
+    args, run_agent: str | None, copilot_host: str | None, *, gemini_api: bool = False
 ) -> tuple[firewall_init.Destination, ...]:
     hosts = (
-        *_provider_hosts(args, run_agent),
+        *_provider_hosts(args, run_agent, gemini_api=gemini_api),
         *_copilot_tenant_hosts(run_agent, copilot_host),
         *args.extra_domain,
     )
@@ -4639,6 +4667,7 @@ def _build_session_command(
             opencode_credentials_dir=runtime_credential_dirs.get("opencode"),
             pi_credentials_dir=runtime_credential_dirs.get("pi"),
             pi_cfg=pi_cfg,
+            agy_credentials_dir=runtime_credential_dirs.get("agy"),
             copilot_credentials_dir=runtime_credential_dirs.get("copilot"),
             copilot_cfg=copilot_cfg if run_agent == "copilot" else None,
             copilot_host=copilot_host or copilot_auth.DEFAULT_HOST,

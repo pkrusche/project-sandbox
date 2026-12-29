@@ -89,6 +89,27 @@ RUN npm install -g @earendil-works/pi-coding-agent@1.12.0
 RUN npm install -g @github/copilot@1.0.129
 {% endif %}
 
+{% if install_agy %}
+# Google publishes a standalone binary and SHA256 digests for each Linux archive.
+RUN set -euxo pipefail; \
+    AGY_VERSION="1.6.1"; \
+    case "$(uname -m)" in \
+        x86_64) AGY_ARCH="x64"; \
+            AGY_SHA256="773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b" ;; \
+        aarch64|arm64) AGY_ARCH="arm64"; \
+            AGY_SHA256="ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa" ;; \
+        *) echo "Unsupported architecture for Antigravity CLI" >&2; exit 1 ;; \
+    esac; \
+    agy_tmp="$(mktemp -d)"; \
+    curl -fsSL -o "$agy_tmp/agy.tar.gz" \
+        "https://github.com/google-antigravity/antigravity-cli/releases/download/${AGY_VERSION}/agy_cli_linux_${AGY_ARCH}.tar.gz"; \
+    echo "${AGY_SHA256}  $agy_tmp/agy.tar.gz" | sha256sum -c -; \
+    tar -xzf "$agy_tmp/agy.tar.gz" -C "$agy_tmp"; \
+    install -m 0755 "$agy_tmp/antigravity" /usr/local/bin/agy; \
+    rm -rf "$agy_tmp"
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+{% endif %}
+
 {% if source_after_dependencies -%}
 {{ source_after_dependencies }}
 {% endif %}

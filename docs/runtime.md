@@ -9,8 +9,8 @@
    configs under `<project>/.project-sandbox/`, with a `.gitignore` safeguard.
    No credentials are staged for this.
 3. Installs only the agent CLIs whose host markers exist (`~/.claude`,
-   `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.copilot`); OpenSpec and
-   Bash are always available.
+   `~/.codex`, `~/.config/opencode`, `~/.pi/agent`, `~/.copilot`,
+   `~/.gemini/antigravity-cli`). OpenSpec and Bash are always available.
 4. Adds `.project-sandbox/` to `<project>/.gitignore` if needed.
 
 With `--agent NAME` it also:
@@ -23,7 +23,8 @@ With `--agent NAME` it also:
 3. Starts the container. The entrypoint wires Git and jj identity, copies only
    the selected agent's credentials into the container's home, installs the
    firewall, and execs the agent. `--agent bash` gets every detected credential
-   except Copilot's token. On exit the CLI removes its own session inputs.
+   except Copilot and Antigravity logins. On exit the CLI removes its own
+   session inputs.
 
 Interactive Codex runs with `--no-daemon`, because its shared background app
 server can fail to start in the sandbox; use `codex --no-daemon` when starting

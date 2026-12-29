@@ -673,7 +673,7 @@ uv run python scripts/update-pins.py --min-age-hours 48
 
 It checks exact PyPI pins in `pyproject.toml` (regenerating `uv.lock`),
 lockfile-only pins in `uv.lock`, the global npm tool pins in the Dockerfile
-template, the Node.js and jj releases with their per-architecture SHA-256
+template, the Node.js, jj and Antigravity CLI releases with their per-architecture SHA-256
 checksums, the `ghcr.io/astral-sh/uv` image tag and digest, and the egress
 sidecar's Alpine digest and Squid release. Only stable releases older than the
 safety window (24 hours by default; `0` disables it) are offered, and pins never

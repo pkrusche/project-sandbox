@@ -79,17 +79,17 @@ running as the same user or as root.
 
 Direct named-agent runs forward only the selected agent's staged credentials:
 Claude receives Claude credentials, Codex receives Codex credentials, OpenCode
-receives OpenCode credentials, Pi receives Pi credentials, and Copilot receives
-only its GitHub token. The same rule
+receives OpenCode credentials, Pi receives Pi credentials, Copilot receives
+its GitHub token and Antigravity receives its Google login. The same rule
 applies to headless modes. Provisioning is presence-driven, so credential files
 are created in the container home only when the corresponding read-only secret
 mount was authorized and supplied.
 
 `--agent bash` is intentionally a multi-agent environment: every detected
 supported agent credential is mounted and can be read by any process in that
-session. The one exception is the Copilot token, which is never mounted into a
-bash session. Use `--no-forward-credentials` to start unauthenticated.
-See [GitHub Copilot token](#github-copilot-token).
+session, except for [Copilot](#github-copilot-token) and
+[Antigravity](#google-antigravity-cli) logins. Use `--no-forward-credentials`
+to start unauthenticated.
 
 CLI credentials use [private session inputs](#private-session-inputs).
 Individual authorized credential directories
@@ -142,6 +142,29 @@ Locks used to live in the shared system temp dir, where another local user could
 pre-create or `flock` a predictable name and block your launches. Runs only
 serialize against runs that see the same `XDG_STATE_HOME`; processes with
 different values have separate lock namespaces.
+
+## Google Antigravity CLI
+
+Only `--agent agy` checks for an Antigravity OAuth credential. It stages one
+login from the `gemini` keyring service or the active `antigravity-oauth-token`
+or `antigravity-oauth-token-unified` file under `~/.gemini/antigravity-cli`.
+The entrypoint copies it from the read-only `/project-sandbox-secrets/agy`
+mount to a temporary, writable home. Host settings, MCP credentials and chat
+history stay on the host. Any refresh happens inside the sandbox and changes
+are discarded on exit. Tools run by Antigravity can read the forwarded login
+or an explicitly supplied API key. Headless sessions use
+`--dangerously-skip-permissions` for tool approvals.
+
+In firewall mode, an explicit `GEMINI_API_KEY` selects only
+`generativelanguage.googleapis.com` by default. Account sign-in and inference
+use `accounts.google.com`, `oauth2.googleapis.com`, `antigravity.google`,
+`cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com`,
+`aicode.googleapis.com` and `businessaicode.googleapis.com` on TCP 443.
+Enterprise or regional deployments may need additional
+[Google endpoints](https://antigravity.google/docs/business/networking/)
+via `--extra-domain`. For an Internet proxy or the [egress sidecar](egress-sidecar.md),
+allow the relevant hosts in its policy. Sidecar allowances apply to every
+sandbox using that sidecar.
 
 ## GitHub Copilot token
 
@@ -324,8 +347,9 @@ sessions. Review it once with `git config --list --show-origin` (and
 `jj config list --repo` for jj), and remove anything you did not add.
 
 Every session also reports changes to watched agent and IDE paths, including
-Claude settings, MCP config, Codex, Pi, OpenCode, VS Code, JetBrains and
-devcontainer config, plus a project-local `core.hooksPath` directory.
+Claude settings, MCP config, Codex, Pi, OpenCode, Antigravity's `.agents/`
+directory, VS Code, JetBrains and devcontainer config, plus a project-local
+`core.hooksPath` directory.
 A watched directory with more than 2,000 entries is compared as one metadata
 fingerprint and reported once as `changed (not enumerated)` when it differs.
 Watched changes are for review. They stay in the working tree or branch.
@@ -377,8 +401,9 @@ even when Colima relies on its isolated network alone.
   before general outbound DNS is blocked, filters out non-public addresses,
   and reports excluded DNS answers. It checks embedded IPv4 addresses in IPv6
   answers and pins the remaining addresses in `/etc/hosts`.
-- Claude selects Anthropic, Codex selects OpenAI, and Copilot selects GitHub
-  and Copilot. Bash, OpenCode, and Pi start without implicit provider hosts.
+- Claude selects Anthropic, Codex selects OpenAI, Copilot selects GitHub
+  and Copilot, and [Antigravity](#google-antigravity-cli) selects Google hosts.
+  Bash, OpenCode, and Pi start without implicit provider hosts.
   Add providers with `--allow-anthropic`, `--allow-openai`, and
   `--allow-github`. These flags can be combined. Prompt text never grants
   provider access.
@@ -680,8 +705,8 @@ parts that matter for security:
   must lie outside the project, the worktree, `.git`/`.jj` and every `--mount`
   source. This is checked after resolving symlinks at every launch, so the
   agent can neither widen the policy nor read the key. Rendered Squid config
-  lives in the state directory, never in the project. Every agent provider host
-  is always allowed. A hand edit of `egress.toml` applies to running sandboxes
+  lives in the state directory, never in the project. The built-in Anthropic
+  and OpenAI hosts are always allowed. A hand edit of `egress.toml` applies to running sandboxes
   at the next launch, `reload` or `allow` edit; that is intended.
 - **Squid policy.** Squid refuses IP-literal destinations, CONNECTs to ports
   other than 443, tunnels whose TLS SNI is missing or differs from the CONNECT

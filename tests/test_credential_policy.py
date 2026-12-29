@@ -16,14 +16,12 @@ class CredentialPolicyTests(TestCase):
                 with self.subTest(mode=mode):
                     self.assertEqual(allowed_credential_agents(mode), {agent})
 
-    def test_bash_modes_allow_every_supported_credential_agent_but_copilot(
-        self,
-    ) -> None:
+    def test_bash_modes_exclude_agent_only_credentials(self) -> None:
         for mode in ("bash", "bash-headless"):
             with self.subTest(mode=mode):
                 self.assertEqual(
                     allowed_credential_agents(mode),
-                    SUPPORTED_CREDENTIAL_AGENTS - {"copilot"},
+                    SUPPORTED_CREDENTIAL_AGENTS - {"copilot", "agy"},
                 )
 
     def test_copilot_token_is_never_allowed_for_bash(self) -> None:

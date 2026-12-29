@@ -47,12 +47,10 @@ CREDENTIALS_ROOT = Path("/tmp")
 # without it the sandbox re-prompts with the managed settings dialog each run.
 CLAUDE_MANAGED_SETTINGS_CONSENT = "remote-settings-consent.json"
 
-_CONFIGURED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot")
+_CONFIGURED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot", "agy")
 SUPPORTED_CREDENTIAL_AGENTS = frozenset(_CONFIGURED_AGENTS)
-# Credential families a bash session must never receive. The Copilot token is a
-# GitHub token that can act on GitHub while it is reachable, so it reaches only
-# the Copilot process (this deliberately breaks the multi-agent bash convention).
-_AGENT_ONLY_CREDENTIALS = frozenset(("copilot",))
+# GitHub and Google account tokens are scoped to explicitly selected agents.
+_AGENT_ONLY_CREDENTIALS = frozenset(("copilot", "agy"))
 COPILOT_TRUSTED_FOLDERS = ("/workspace",)
 
 
@@ -158,6 +156,7 @@ def _agent_host_paths(home: Path) -> dict[str, Path]:
         # Copilot's token comes from pass/gh, not this dir; it only marks that
         # Copilot has been used on this host (see cli for --agent copilot).
         "copilot": home / ".copilot",
+        "agy": home / ".gemini" / "antigravity-cli",
     }
 
 

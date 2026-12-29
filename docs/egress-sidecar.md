@@ -228,11 +228,12 @@ ollama = { port = 11434 }  # name: lowercase, digits, inner hyphens
 agent-proxy = { port = 4000 }   # 1024 to 65535, unique, not 3128
 ```
 
-- **Effective allowlist:** `allow`, plus the provider hosts of every supported
-  agent (Anthropic, OpenAI), which are always allowed, plus the Copilot profile
-  when it is enabled. `project-sandbox-egress allow list` shows it. The sidecar
-  is shared, so these provider hosts are available to every session using it,
-  regardless of agent. For different policies, users can manage separate
+- **Effective allowlist** includes `allow`, the built-in Anthropic and OpenAI
+  hosts, and the Copilot profile when enabled. For [Google Antigravity](security.md#google-antigravity-cli),
+  add the hosts for your sign-in method to `allow`. With a Gemini API key,
+  use `project-sandbox-egress allow add generativelanguage.googleapis.com`.
+  `project-sandbox-egress allow list` shows the effective policy. The sidecar
+  shares these hosts across all sessions regardless of agent. For different policies, users can manage separate
   [internet-proxy-locally](https://github.com/pkrusche/internet-proxy-locally)
   instances and use [Internet proxy mode](networking.md#internet-proxy).
 - **Out of the sandbox's reach:** `egress.toml` and the state directory (which

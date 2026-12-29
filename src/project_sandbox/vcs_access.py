@@ -50,6 +50,7 @@ _CREDENTIAL_PATHS = (
     ".codex",
     ".pi",
     ".copilot",
+    ".gemini",
     ".local/share/opencode",
     ".password-store",
 )

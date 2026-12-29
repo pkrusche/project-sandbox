@@ -82,7 +82,8 @@ def compatibility_fingerprint(
         "assets": generated_assets,
         "base_image": base_image,
         "agents": sorted(
-            set(install_agents) & {"claude", "codex", "opencode", "pi", "copilot"}
+            set(install_agents)
+            & {"claude", "codex", "opencode", "pi", "copilot", "agy"}
         ),
         "uid_gid": host_identity,
         "runtime_ca": [digest(data) for data in ca_certificates],

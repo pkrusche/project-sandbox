@@ -288,6 +288,8 @@ def test_watched_paths_and_all_change_kinds(project, tmp_path, monkeypatch):
     task.symlink_to(tmp_path / "missing")
     (project / ".mcp.json").unlink()
     (project / "opencode.json").touch()
+    (project / ".agents").mkdir()
+    (project / ".agents/hooks.json").touch()
     after = config_watch.manifest(project, paths)
     assert {
         change["path"]: change["kind"]
@@ -297,6 +299,8 @@ def test_watched_paths_and_all_change_kinds(project, tmp_path, monkeypatch):
         ".vscode/tasks.json": "changed type",
         ".mcp.json": "removed",
         "opencode.json": "added",
+        ".agents": "added",
+        ".agents/hooks.json": "added",
     }
     assert ".husky" not in config_watch.watched_paths(
         project, f'[core]\n\thooksPath = "{tmp_path / "other"}"\n'.encode()

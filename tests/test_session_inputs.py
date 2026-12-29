@@ -253,6 +253,77 @@ class SessionInputLifecycleTests(TestCase):
                 self.assertNotIn(b"first-key", path.read_bytes())
                 self.assertNotIn(b"first prompt", path.read_bytes())
 
+    def test_agy_oauth_stays_private_and_is_removed_after_launch(self):
+        source = self.home / ".gemini/antigravity-cli"
+        source.mkdir(parents=True)
+        name = "antigravity-oauth-token"
+        (source / name).write_text('{"token":{"access_token":"fake-oauth-secret"}}')
+        staged = []
+
+        def run(argv, **kwargs):
+            self.assertEqual(argv[-1], "agy-headless")
+            self.assertIn(
+                "target=/project-sandbox-secrets/agy,readonly", " ".join(argv)
+            )
+            self.assertEqual(" ".join(argv).count("/project-sandbox-secrets/"), 1)
+            self.assertNotIn("fake-oauth-secret", " ".join(argv))
+            self.assertEqual(kwargs["redact"], ("fake-oauth-secret",))
+            directory = mounted_source(argv, "/project-sandbox-secrets/agy")
+            self.assertEqual(
+                (directory / name).read_text(), (source / name).read_text()
+            )
+            staged.append(directory)
+            return 0
+
+        with (
+            patch.object(Path, "home", return_value=self.home),
+            patch.object(cli.agy_auth, "_keyring_login", return_value=None),
+            patch.object(cli.session, "run", side_effect=run),
+        ):
+            self.assertEqual(self.launch("agy", "Hi"), 0)
+        self.assertFalse(staged[0].exists())
+
+    def test_agy_explicit_api_key_limits_firewall_and_skips_oauth(self):
+        def run(argv, **kwargs):
+            self.assertNotIn("/project-sandbox-secrets/", " ".join(argv))
+            self.assertNotIn("private-key", " ".join(argv))
+            self.assertEqual(kwargs["env"]["GEMINI_API_KEY"], "private-key")
+            self.assertEqual(kwargs["redact"], ("private-key",))
+            firewall = mounted_source(argv, "/project-sandbox-firewall")
+            policy = json.loads((firewall / "policy.json").read_text())
+            self.assertEqual(
+                policy["public"],
+                [{"hostname": "generativelanguage.googleapis.com", "port": 443}],
+            )
+            return 0
+
+        dotenv = self.root / "keys.env"
+        dotenv.write_text("GEMINI_API_KEY=private-key\n")
+        with (
+            patch.object(cli.agy_auth, "stage_login") as stage,
+            patch.object(cli.session, "run", side_effect=run),
+        ):
+            self.assertEqual(
+                self.launch(
+                    "agy",
+                    "Hi",
+                    "--no-forward-credentials",
+                    "--api-key-env-file",
+                    str(dotenv),
+                ),
+                0,
+            )
+            stage.assert_not_called()
+
+    def test_agy_headless_missing_login_gives_key_instructions(self):
+        with (
+            patch.object(cli.agy_auth, "stage_login", return_value=()),
+            patch.object(cli.session, "run") as run,
+            self.assertRaisesRegex(SystemExit, "--api-key-env GEMINI_API_KEY"),
+        ):
+            self.launch("agy", "Hi")
+        run.assert_not_called()
+
     def test_failed_launch_cleans_private_inputs(self):
         seen = []
 

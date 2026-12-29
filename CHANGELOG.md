@@ -4,6 +4,12 @@ Notable changes to `project-sandbox` are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Run Google Antigravity CLI interactively or headlessly with `--agent agy`.
+  Use a host Antigravity login, sign in inside the sandbox, or supply a Gemini
+  API key. See [Google Antigravity CLI](docs/usage.md#google-antigravity-cli).
+
 ### Fixed
 
 - `--vcs-access hidden` works with Podman on macOS when the machine does not

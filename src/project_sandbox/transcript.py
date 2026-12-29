@@ -4,8 +4,8 @@ Headless claude runs emit newline-delimited JSON (one event per line) via
 `claude -p --output-format stream-json --verbose`; headless Codex runs emit
 newline-delimited JSON via `codex exec --json`; headless Pi runs emit
 newline-delimited JSON via `pi --mode json`; headless Copilot runs emit
-newline-delimited JSON via `copilot -p ... --output-format json`. The session
-log also holds
+newline-delimited JSON via `copilot -p ... --output-format json`. Antigravity
+uses `agy -p ... --output-format stream-json`. The session log also holds
 plain-text preamble from the container entrypoint and firewall, so the parser
 tolerates and skips any line that is not a JSON object.
 """
@@ -19,7 +19,7 @@ from . import generated_files
 # Tool results (and to a lesser extent tool inputs) can be enormous. Cap them so
 # the transcript stays readable; the full payload remains in the .log sidecar.
 _MAX_BLOCK_CHARS = 2000
-STRUCTURED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot")
+STRUCTURED_AGENTS = ("claude", "codex", "opencode", "pi", "copilot", "agy")
 
 
 def markdown_path(log_path: Path) -> Path:
@@ -39,7 +39,12 @@ def log_to_markdown(log_path: Path, agent: str | None = None) -> Path | None:
     """
     events = _parse_events(generated_files.read_text(log_path, errors="replace"))
     markdown: str | None
-    if agent == "copilot":
+    if agent in (None, "agy") and any(_agy_event(e) for e in events):
+        parts = ["# Antigravity session transcript", ""]
+        for event in events:
+            parts.extend(_render_agy_event(event))
+        markdown = "\n".join(parts).strip() + "\n"
+    elif agent == "copilot":
         if not events:
             return None
         markdown = render_copilot_markdown(events)
@@ -70,9 +75,48 @@ def _parse_events(text: str) -> list[dict]:
             obj = json.loads(line)
         except ValueError:
             continue
-        if isinstance(obj, dict) and "type" in obj:
+        if isinstance(obj, dict) and ("type" in obj or _agy_event(obj)):
             events.append(obj)
     return events
+
+
+def _agy_event(event: dict) -> bool:
+    kind = event.get("event")
+    return kind in ("init", "step_update", "result") and isinstance(
+        event.get(kind), dict
+    )
+
+
+def _render_agy_event(event: dict) -> list[str]:
+    if not _agy_event(event):
+        return []
+    kind = event["event"]
+    payload = event[kind]
+    if kind == "init":
+        return (
+            [f"- **Model:** `{payload['model']}`", ""] if payload.get("model") else []
+        )
+    if kind == "result":
+        # The final response repeats streamed text_delta fragments.
+        parts = [
+            "## Result",
+            "",
+            f"- **Status:** {payload.get('status', 'unknown')}",
+            "",
+        ]
+        for key in ("response", "error"):
+            if value := payload.get(key):
+                parts.extend([str(value).strip(), ""])
+        return parts
+    info = payload.get("tool_info")
+    if payload.get("state") != "DONE" or not isinstance(info, dict):
+        return []
+    name = str(payload.get("tool_name") or info.get("name") or "tool")
+    out = _render_tool_use(name, info.get("parameters", {}))
+    result = info.get("error") or info.get("output")
+    if result:
+        out.extend([*_code_block(_truncate(str(result))), ""])
+    return out
 
 
 def _has_claude_events(events: list[dict]) -> bool:
@@ -251,6 +295,8 @@ class LiveMarkdown:
                 return _render_pi_assistant(message)
         elif self.agent == "opencode":
             return _render_opencode_event(event)
+        elif self.agent == "agy":
+            return _render_agy_event(event)
         elif self.agent == "copilot":
             return _render_copilot_event(event)
         return []
