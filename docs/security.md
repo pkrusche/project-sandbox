@@ -154,7 +154,9 @@ history stay on the host. Any refresh happens inside the sandbox and changes
 are discarded on exit.
 
 If no active login is available, the launcher tries `pass show gemini-api-key`
-on the host. Only the first line goes into a private, read-only session mount.
+on the host. Pass `--agy-api-key-pass ENTRY` to skip OAuth lookups and read
+only the named `pass` entry (failing if it cannot be read). Only the first line
+goes into a private, read-only session mount.
 The entrypoint exports it as `GEMINI_API_KEY` for `agy`. Tools run by
 Antigravity can read the forwarded login or API key. Use
 `--no-forward-credentials` to skip both lookups. Headless sessions use

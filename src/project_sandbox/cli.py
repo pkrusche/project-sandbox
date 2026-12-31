@@ -420,6 +420,15 @@ def build_parser() -> ArgumentParser:
         ),
     )
     p.add_argument(
+        "--agy-api-key-pass",
+        metavar="ENTRY",
+        help=(
+            "pass entry holding the Gemini API key for --agent agy "
+            f"(default fallback when logged out: {agy_auth.PASS_ENTRY}). "
+            "Skips host OAuth credentials and fails if the entry cannot be read."
+        ),
+    )
+    p.add_argument(
         "--branch",
         help=(
             "Run the agent in a git worktree / jj workspace on this branch "
@@ -708,6 +717,7 @@ def _main_scoped(
         raise SystemExit("--build-only and --no-build are mutually exclusive")
     run_agent = _requested_agent(args)
     copilot_host = _validate_copilot_args(args, run_agent)
+    _validate_agy_args(args, run_agent)
     pi_ollama_enabled = _pi_ollama_enabled(args, run_agent)
     proxy_port = _validate_agent_proxy_args(args, run_agent)
     proxy_endpoint = agent_proxy.parse(args.agent_proxy) if args.agent_proxy else None
@@ -2038,14 +2048,39 @@ def _resolve_copilot_token(args, run_agent: str | None, host: str | None) -> str
     return token
 
 
+def _validate_agy_args(args, run_agent: str | None) -> None:
+    """Validate --agy-api-key-pass before any secret lookup or file write."""
+    pass_entry = getattr(args, "agy_api_key_pass", None)
+    if pass_entry is None:
+        return
+    if run_agent != "agy":
+        raise SystemExit("--agy-api-key-pass requires --agent agy")
+    if getattr(args, "no_forward_credentials", False):
+        raise SystemExit(
+            "--agy-api-key-pass cannot be combined with --no-forward-credentials"
+        )
+    if not pass_entry.strip() or pass_entry.startswith("-"):
+        raise SystemExit(f"Invalid --agy-api-key-pass entry: {pass_entry!r}")
+
+
 def _resolve_agy_login(args, run_agent: str | None) -> agy_auth.Login | None:
     """Prefer the active OAuth login, then try the host's Gemini key in pass.
 
+    When --agy-api-key-pass is given, skip OAuth and require that pass entry.
     Like the Copilot token, this runs before any worktree or image work.
     Interactive sessions may start logged out and sign in inside the sandbox.
     """
     if run_agent != "agy" or args.no_forward_credentials or args.dry_run:
         return None
+    pass_entry = getattr(args, "agy_api_key_pass", None)
+    if pass_entry is not None:
+        login = agy_auth.read_pass_key(pass_entry)
+        if login is None:
+            raise SystemExit(
+                f"Could not read Gemini API key from pass entry {pass_entry!r}."
+            )
+        print(f"Using Gemini API key from pass entry {pass_entry}")
+        return login
     login = agy_auth.read_login(Path.home()) or agy_auth.read_pass_key()
     if login is not None and login.kind == "gemini":
         print(f"Using Gemini API key from pass entry {agy_auth.PASS_ENTRY}")
@@ -2728,11 +2763,19 @@ def _dry_run(
 
     print("DRY RUN: no files, worktrees, images, or containers will be created.")
     if run_agent == "agy" and not args.no_forward_credentials:
-        print(
-            "Would check for an Antigravity OAuth login, then try "
-            f"pass show {agy_auth.PASS_ENTRY} if logged out. "
-            "Would mount the selected credential read-only if available."
-        )
+        pass_entry = getattr(args, "agy_api_key_pass", None)
+        if pass_entry is not None:
+            print(
+                f"Would read Gemini API key from pass show {pass_entry} "
+                "(skipping host OAuth login). "
+                "Would mount it read-only."
+            )
+        else:
+            print(
+                "Would check for an Antigravity OAuth login, then try "
+                f"pass show {agy_auth.PASS_ENTRY} if logged out. "
+                "Would mount the selected credential read-only if available."
+            )
         credential_dirs["agy"] = inputs_dir / "credentials" / "agy"
     if run_agent == "copilot":
         assert copilot_host is not None

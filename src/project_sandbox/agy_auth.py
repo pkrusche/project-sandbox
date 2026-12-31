@@ -95,11 +95,11 @@ def read_login(home: Path) -> Login | None:
     return Login(raw, "unified" if unified else "oauth", secrets) if secrets else None
 
 
-def read_pass_key() -> Login | None:
+def read_pass_key(entry: str = PASS_ENTRY) -> Login | None:
     """Read just the first line of the optional host password-store entry."""
     try:
         result = host_tools.run(
-            ["pass", "show", PASS_ENTRY],
+            ["pass", "show", entry],
             capture_output=True,
             text=True,
             timeout=120,  # Allow time for GPG pinentry.
@@ -112,7 +112,7 @@ def read_pass_key() -> Login | None:
     if not key:
         return None
     if "\x00" in key or any(ch.isspace() for ch in key):
-        raise SystemExit(f"Invalid Gemini API key in pass entry {PASS_ENTRY!r}.")
+        raise SystemExit(f"Invalid Gemini API key in pass entry {entry!r}.")
     return Login(key, "gemini", (key,))
 
 

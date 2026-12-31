@@ -230,6 +230,9 @@ sandbox, even if you have never installed it on the host.
 # Use your existing Antigravity login or a Gemini API key stored in pass.
 project-sandbox --agent agy /path/to/repo python:3.12-slim
 
+# Always use a Gemini API key from pass, even when logged in with OAuth.
+project-sandbox --agent agy --agy-api-key-pass gemini-api-key /path/to/repo python:3.12-slim
+
 # Run a single prompt with a Gemini API key already exported on the host.
 project-sandbox --agent agy --no-forward-credentials --api-key-env GEMINI_API_KEY \
   --prompt-text "Summarize the test suite" /path/to/repo python:3.12-slim
@@ -241,6 +244,11 @@ The launcher looks for the active login in macOS Keychain, Linux Secret Service
 it tries `pass show gemini-api-key` on the host. Store the key on the first
 line with `pass insert gemini-api-key`. Both interactive and headless runs
 select the Gemini provider when using a key.
+
+Pass `--agy-api-key-pass ENTRY` (for example `--agy-api-key-pass gemini-api-key`)
+to skip host OAuth lookups and read the key from that `pass` entry instead. It
+fails if the entry cannot be read and cannot be combined with
+`--no-forward-credentials`.
 
 `--no-forward-credentials` skips both host login and `pass` lookups. Use it
 to sign in interactively for one session or to supply a key explicitly with

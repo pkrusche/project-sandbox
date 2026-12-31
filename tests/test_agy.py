@@ -154,6 +154,116 @@ class AntigravityTests(TestCase):
                 agy_auth.read_pass_key()
         self.assertNotIn("private", str(raised.exception))
 
+    def test_custom_pass_entry_reads_named_entry_and_reports_it_on_error(self):
+        with patch.object(agy_auth, "host_tools") as tools:
+            tools.run.return_value = subprocess.CompletedProcess(
+                [], 0, "secret-key\nlogin: me\n"
+            )
+            login = agy_auth.read_pass_key("work/gemini-key")
+        tools.run.assert_called_once_with(
+            ["pass", "show", "work/gemini-key"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert login is not None
+        self.assertEqual(login, agy_auth.Login("secret-key", "gemini", ("secret-key",)))
+        with patch.object(agy_auth, "host_tools") as tools:
+            tools.run.return_value = subprocess.CompletedProcess([], 0, "bad key")
+            with self.assertRaisesRegex(SystemExit, "work/gemini-key") as raised:
+                agy_auth.read_pass_key("work/gemini-key")
+        self.assertNotIn("bad", str(raised.exception))
+
+    def test_agy_api_key_pass_skips_oauth_and_fails_if_missing(self):
+        args = cli.build_parser().parse_args(
+            [
+                "--agent",
+                "agy",
+                "--agy-api-key-pass",
+                "work/gemini-key",
+                str(self.root),
+                "debian",
+            ]
+        )
+        cli._validate_agy_args(args, "agy")
+        expected = agy_auth.Login("secret-key", "gemini", ("secret-key",))
+        with (
+            patch.object(
+                agy_auth,
+                "read_login",
+                return_value=agy_auth.Login(LOGIN, "oauth", ("tok",)),
+            ) as read_login,
+            patch.object(agy_auth, "read_pass_key", return_value=expected) as read_pass,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            login = cli._resolve_agy_login(args, "agy")
+        read_login.assert_not_called()
+        read_pass.assert_called_once_with("work/gemini-key")
+        self.assertEqual(login, expected)
+        self.assertIn("work/gemini-key", output.getvalue())
+
+        with (
+            patch.object(agy_auth, "read_login") as read_login,
+            patch.object(agy_auth, "read_pass_key", return_value=None),
+        ):
+            with self.assertRaisesRegex(SystemExit, "work/gemini-key"):
+                cli._resolve_agy_login(args, "agy")
+        read_login.assert_not_called()
+
+    def test_agy_api_key_pass_validation_rejects_invalid_combinations(self):
+        parser = cli.build_parser()
+        cases = (
+            (["--agent", "claude", "--agy-api-key-pass", "gemini-api-key"], "claude"),
+            (["--agy-api-key-pass", "gemini-api-key"], None),
+            (
+                [
+                    "--agent",
+                    "agy",
+                    "--no-forward-credentials",
+                    "--agy-api-key-pass",
+                    "gemini-api-key",
+                ],
+                "agy",
+            ),
+            (["--agent", "agy", "--agy-api-key-pass", "  "], "agy"),
+            (["--agent", "agy", "--agy-api-key-pass=-bad"], "agy"),
+        )
+        for flags, run_agent in cases:
+            with self.subTest(flags=flags):
+                args = parser.parse_args([*flags, str(self.root), "debian"])
+                with self.assertRaises(SystemExit):
+                    cli._validate_agy_args(args, run_agent)
+
+    def test_agy_api_key_pass_dry_run_previews_named_entry(self):
+        project = self.root / "project"
+        project.mkdir()
+        with (
+            patch.object(agy_auth, "read_login") as read,
+            patch.object(agy_auth, "read_pass_key") as lookup,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(
+                cli._main(
+                    [
+                        "--agent",
+                        "agy",
+                        "--agy-api-key-pass",
+                        "work/gemini-key",
+                        "--dry-run",
+                        "--runtime",
+                        "docker",
+                        str(project),
+                        "debian",
+                    ]
+                ),
+                0,
+            )
+        read.assert_not_called()
+        lookup.assert_not_called()
+        self.assertIn("pass show work/gemini-key", output.getvalue())
+        self.assertIn("skipping host OAuth login", output.getvalue())
+        self.assertEqual(list(project.iterdir()), [])
+
     def test_entrypoint_both_modes(self):
         script = dockerfile.render_entrypoint(self.root)
         config_dir = self.root / "config/agy"
