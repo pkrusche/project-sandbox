@@ -253,7 +253,9 @@ check the models available to your account. Sandbox runs seed
 `~/.gemini/antigravity-cli/settings.json` with `/workspace` trusted, terminal
 colors, and auto-approval (`toolPermission: "always-proceed"`,
 `agentMode: "accept-edits"`, `artifactReviewPolicy: "always-proceed"`,
-`allowNonWorkspaceAccess: true`, `enableTerminalSandbox: false`). **Headless
+`allowNonWorkspaceAccess: true`, `enableTerminalSandbox: false`), and mark
+onboarding complete in `~/.gemini/antigravity-cli/cache/onboarding.json` so
+`agy` skips the startup color-scheme prompt. **Headless
 runs also pass `--dangerously-skip-permissions`**, automatically approving tool
 calls, file changes, and shell commands. See [credential and network access](security.md#google-antigravity-cli)
 before running unattended or using a shared egress sidecar.

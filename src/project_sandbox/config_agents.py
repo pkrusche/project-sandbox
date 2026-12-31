@@ -235,6 +235,9 @@ def render(
     agy_dir = _ensure_project_subdir(context_dir, "agy")
     agy_out = agy_dir / "settings.json"
     generated_files.write_text(agy_out, _agy_settings_json(), encoding="utf-8")
+    generated_files.write_text(
+        agy_dir / "onboarding.json", _agy_onboarding_json(), encoding="utf-8"
+    )
     paths["agy"] = agy_out
     if agent_proxy and agent_proxy[3] in ("opencode", "bash"):
         base_url, models, key, _agent = agent_proxy
@@ -395,6 +398,18 @@ def _agy_settings_json() -> str:
         "showFeedbackSurvey": False,
     }
     return json.dumps(settings, indent=2) + "\n"
+
+
+def _agy_onboarding_json() -> str:
+    # agy gates its startup color-scheme wizard on cache/onboarding.json even
+    # when settings.json already sets colorScheme. Marking onboarding complete
+    # skips that prompt while keeping the login selector for unauthenticated runs.
+    status = {
+        "consumerOnboardingComplete": True,
+        "enterpriseOnboardingComplete": True,
+        "onboardingComplete": True,
+    }
+    return json.dumps(status, indent=2) + "\n"
 
 
 def _pi_ollama_models_json(

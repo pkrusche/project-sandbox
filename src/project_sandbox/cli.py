@@ -4855,6 +4855,7 @@ def _write_project_sandbox_gitignore(context_dir: Path) -> None:
 *
 !.gitignore
 !agy/
+!agy/onboarding.json
 !agy/settings.json
 !claude/
 !claude/settings.json

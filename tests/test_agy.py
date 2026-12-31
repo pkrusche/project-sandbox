@@ -225,6 +225,12 @@ class AntigravityTests(TestCase):
             json.loads(seeded_settings.read_text()),
             json.loads(paths["agy"].read_text()),
         )
+        seeded_onboarding = self.source / "cache/onboarding.json"
+        self.assertEqual(seeded_onboarding.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(
+            json.loads(seeded_onboarding.read_text()),
+            json.loads((paths["agy"].parent / "onboarding.json").read_text()),
+        )
 
     def test_renders_agy_settings_with_trust_colors_and_auto_approval(self):
         paths = config_agents.render(self.root / "config")
@@ -238,6 +244,16 @@ class AntigravityTests(TestCase):
         self.assertTrue(settings["allowNonWorkspaceAccess"])
         self.assertFalse(settings["enableTerminalSandbox"])
         self.assertFalse(settings["showFeedbackSurvey"])
+        onboarding_path = paths["agy"].parent / "onboarding.json"
+        onboarding = json.loads(onboarding_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            onboarding,
+            {
+                "consumerOnboardingComplete": True,
+                "enterpriseOnboardingComplete": True,
+                "onboardingComplete": True,
+            },
+        )
 
     def test_default_dry_run_previews_pass_without_reading_credentials(self):
         project = self.root / "project"
