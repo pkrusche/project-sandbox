@@ -1627,7 +1627,8 @@ def _main_scoped(
                         args,
                         run_agent,
                         copilot_host,
-                        gemini_api=bool(api_key_values.get("GEMINI_API_KEY")),
+                        gemini_api=bool(api_key_values.get("GEMINI_API_KEY"))
+                        or (agy_login is not None and agy_login.kind == "gemini"),
                     ),
                     endpoints=tuple(
                         firewall_init.Endpoint(
@@ -2037,17 +2038,20 @@ def _resolve_copilot_token(args, run_agent: str | None, host: str | None) -> str
 
 
 def _resolve_agy_login(args, run_agent: str | None) -> agy_auth.Login | None:
-    """Read the host's Antigravity login (never under --dry-run).
+    """Prefer the active OAuth login, then try the host's Gemini key in pass.
 
     Like the Copilot token, this runs before any worktree or image work.
     Interactive sessions may start logged out and sign in inside the sandbox.
     """
     if run_agent != "agy" or args.no_forward_credentials or args.dry_run:
         return None
-    login = agy_auth.read_login(Path.home())
+    login = agy_auth.read_login(Path.home()) or agy_auth.read_pass_key()
+    if login is not None and login.kind == "gemini":
+        print(f"Using Gemini API key from pass entry {agy_auth.PASS_ENTRY}")
     if login is None and (args.prompt or args.prompt_text):
         raise SystemExit(
-            "No Antigravity login available. Run 'agy login' on the host "
+            "No Antigravity login available. Run 'agy login' on the host, "
+            f"store a key with 'pass insert {agy_auth.PASS_ENTRY}', "
             "or use --no-forward-credentials --api-key-env GEMINI_API_KEY."
         )
     return login
@@ -2723,7 +2727,9 @@ def _dry_run(
     print("DRY RUN: no files, worktrees, images, or containers will be created.")
     if run_agent == "agy" and not args.no_forward_credentials:
         print(
-            "Would check for an Antigravity OAuth login and mount it read-only if available."
+            "Would check for an Antigravity OAuth login, then try "
+            f"pass show {agy_auth.PASS_ENTRY} if logged out. "
+            "Would mount the selected credential read-only if available."
         )
         credential_dirs["agy"] = inputs_dir / "credentials" / "agy"
     if run_agent == "copilot":

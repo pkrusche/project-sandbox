@@ -1,23 +1,24 @@
-"""Forward only the active Antigravity CLI OAuth login into a private session."""
+"""Forward one Antigravity OAuth login or Gemini API key into a private session."""
 
 import base64
 import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from . import generated_files, host_tools
 
 _TOKEN = "antigravity-oauth-token"
 _FILE_MARKER = "antigravity-oauth-token-unified-session"
+PASS_ENTRY = "gemini-api-key"
 
 
 class Login(NamedTuple):
     """The active host login, held in memory until a session stages it."""
 
     raw: str
-    unified: bool
+    kind: Literal["oauth", "unified", "gemini"]
     secrets: tuple[str, ...]  # redacted from headless output
 
 
@@ -91,15 +92,40 @@ def read_login(home: Path) -> Login | None:
         for key in ("access_token", "refresh_token", "id_token")
         if isinstance(value := token.get(key), str) and value
     )
-    return Login(raw, unified, secrets) if secrets else None
+    return Login(raw, "unified" if unified else "oauth", secrets) if secrets else None
+
+
+def read_pass_key() -> Login | None:
+    """Read just the first line of the optional host password-store entry."""
+    try:
+        result = host_tools.run(
+            ["pass", "show", PASS_ENTRY],
+            capture_output=True,
+            text=True,
+            timeout=120,  # Allow time for GPG pinentry.
+        )
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
+        return None
+    if result.returncode or not result.stdout:
+        return None
+    key = result.stdout.splitlines()[0].strip()
+    if not key:
+        return None
+    if "\x00" in key or any(ch.isspace() for ch in key):
+        raise SystemExit(f"Invalid Gemini API key in pass entry {PASS_ENTRY!r}.")
+    return Login(key, "gemini", (key,))
 
 
 def stage_login(login: Login, destination: Path) -> None:
-    """Write one login, in agy's file storage format, to a private directory."""
-    filename = _TOKEN + ("-unified" if login.unified else "")
+    """Stage one credential for the entrypoint in a private directory."""
+    filename = {
+        "oauth": _TOKEN,
+        "unified": _TOKEN + "-unified",
+        "gemini": "gemini-api-key",
+    }[login.kind]
     with generated_files.directory(destination, create=True, mode=0o700) as directory:
         generated_files.write_bytes_at(
             directory, filename, login.raw.encode(), mode=0o600
         )
-        if login.unified:
+        if login.kind == "unified":
             generated_files.write_bytes_at(directory, _FILE_MARKER, b"", mode=0o600)

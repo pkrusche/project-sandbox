@@ -80,7 +80,7 @@ running as the same user or as root.
 Direct named-agent runs forward only the selected agent's staged credentials:
 Claude receives Claude credentials, Codex receives Codex credentials, OpenCode
 receives OpenCode credentials, Pi receives Pi credentials, Copilot receives
-its GitHub token and Antigravity receives its Google login. The same rule
+its GitHub token and Antigravity receives its Google login or Gemini API key. The same rule
 applies to headless modes. Provisioning is presence-driven, so credential files
 are created in the container home only when the corresponding read-only secret
 mount was authorized and supplied.
@@ -151,11 +151,16 @@ or `antigravity-oauth-token-unified` file under `~/.gemini/antigravity-cli`.
 The entrypoint copies it from the read-only `/project-sandbox-secrets/agy`
 mount to a temporary, writable home. Host settings, MCP credentials and chat
 history stay on the host. Any refresh happens inside the sandbox and changes
-are discarded on exit. Tools run by Antigravity can read the forwarded login
-or an explicitly supplied API key. Headless sessions use
+are discarded on exit.
+
+If no active login is available, the launcher tries `pass show gemini-api-key`
+on the host. Only the first line goes into a private, read-only session mount.
+The entrypoint exports it as `GEMINI_API_KEY` for `agy`. Tools run by
+Antigravity can read the forwarded login or API key. Use
+`--no-forward-credentials` to skip both lookups. Headless sessions use
 `--dangerously-skip-permissions` for tool approvals.
 
-In firewall mode, an explicit `GEMINI_API_KEY` selects only
+In firewall mode, a Gemini API key from `pass` or explicit injection selects only
 `generativelanguage.googleapis.com` by default. Account sign-in and inference
 use `accounts.google.com`, `oauth2.googleapis.com`, `antigravity.google`,
 `cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com`,

@@ -227,7 +227,7 @@ token stays valid. See [Security](security.md#credential-isolation).
 sandbox, even if you have never installed it on the host.
 
 ```bash
-# Use your existing Antigravity login, or sign in at the interactive prompt.
+# Use your existing Antigravity login or a Gemini API key stored in pass.
 project-sandbox --agent agy /path/to/repo python:3.12-slim
 
 # Run a single prompt with a Gemini API key already exported on the host.
@@ -237,11 +237,16 @@ project-sandbox --agent agy --no-forward-credentials --api-key-env GEMINI_API_KE
 
 For repeat runs with a Google account, run `agy login` on the host first.
 The launcher looks for the active login in macOS Keychain, Linux Secret Service
-(via `secret-tool`), or Antigravity's file storage. To sign in only inside the
-sandbox, use `--no-forward-credentials` interactively. That login ends with the
-session. For API-key authentication you can also use `--no-forward-credentials
---api-key-env-file FILE` with a `GEMINI_API_KEY` entry. The launcher selects
-the Gemini provider for that run. See Google's [sign-in guide](https://antigravity.google/docs/install/?tab=cli).
+(via `secret-tool`), or Antigravity's file storage. If there's no active login,
+it tries `pass show gemini-api-key` on the host. Store the key on the first
+line with `pass insert gemini-api-key`. Both interactive and headless runs
+select the Gemini provider when using a key.
+
+`--no-forward-credentials` skips both host login and `pass` lookups. Use it
+to sign in interactively for one session or to supply a key explicitly with
+`--api-key-env GEMINI_API_KEY` or `--api-key-env-file FILE`. With default
+forwarding and no credentials, interactive runs offer sign-in and headless
+runs stop before creating a worktree. See Google's [sign-in guide](https://antigravity.google/docs/install/?tab=cli).
 
 Use `--model` and `--effort` for either mode. Run `agy models` on the host to
 check the models available to your account. Interactive runs keep Antigravity's

@@ -183,6 +183,10 @@ case "${1:-bash}" in
           load_project_sandbox_prompt agy-headless || exit $?
           set -- -p "$PROMPT" --output-format stream-json --dangerously-skip-permissions
         fi
+        if [ -s /project-sandbox-secrets/agy/gemini-api-key ]; then
+          GEMINI_API_KEY="$(cat /project-sandbox-secrets/agy/gemini-api-key)"
+          export GEMINI_API_KEY
+        fi
         if [ -n "${GEMINI_API_KEY:-}" ]; then
           set -- --settings '{"modelProvider":"gemini"}' "$@"
         fi

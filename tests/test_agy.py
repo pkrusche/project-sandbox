@@ -132,6 +132,28 @@ class AntigravityTests(TestCase):
         self.assertNotIn("private-broken-json", str(raised.exception))
         self.assertFalse(self.staged.exists())
 
+    def test_pass_unavailable_or_empty_never_uses_metadata_as_key(self):
+        for result in (
+            FileNotFoundError(),
+            subprocess.TimeoutExpired("pass", 120),
+            subprocess.CompletedProcess([], 1, "error message"),
+            subprocess.CompletedProcess([], 0, ""),
+            subprocess.CompletedProcess([], 0, "  \nlogin: metadata"),
+        ):
+            with (
+                self.subTest(result=result),
+                patch.object(agy_auth, "host_tools") as tools,
+            ):
+                tools.run.side_effect = [result]
+                self.assertIsNone(agy_auth.read_pass_key())
+
+    def test_invalid_pass_key_is_not_printed(self):
+        with patch.object(agy_auth, "host_tools") as tools:
+            tools.run.return_value = subprocess.CompletedProcess([], 0, "private key")
+            with self.assertRaisesRegex(SystemExit, "gemini-api-key") as raised:
+                agy_auth.read_pass_key()
+        self.assertNotIn("private", str(raised.exception))
+
     def test_entrypoint_both_modes(self):
         script = dockerfile.render_entrypoint(self.root)
         script.write_text(
@@ -139,7 +161,9 @@ class AntigravityTests(TestCase):
         )
         stub = self.root / "agy"
         stub.write_text(
-            '#!/bin/sh\nprintf "%s\\n" "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" "$@"\n'
+            "#!/bin/sh\n"
+            'if [ "${GEMINI_API_KEY:-}" = "mounted-key" ]; then echo mounted; fi\n'
+            'printf "%s\\n" "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" "$@"\n'
         )
         stub.chmod(0o755)
         prompt = self.root / "prompt"
@@ -179,10 +203,44 @@ class AntigravityTests(TestCase):
         )
         del env["GEMINI_API_KEY"]
         self.staged.mkdir(parents=True)
+        key_file = self.staged / "gemini-api-key"
+        key_file.write_text("mounted-key")
+        self.assertEqual(
+            launch("agy"),
+            ["mounted", *flags, "--settings", '{"modelProvider":"gemini"}'],
+        )
+        key_file.unlink()
         (self.staged / TOKEN).write_text(LOGIN)
         self.assertEqual(launch("agy"), flags)
         self.assertEqual((self.source / TOKEN).read_text(), LOGIN)
         self.assertEqual((self.source / TOKEN).stat().st_mode & 0o777, 0o600)
+
+    def test_default_dry_run_previews_pass_without_reading_credentials(self):
+        project = self.root / "project"
+        project.mkdir()
+        with (
+            patch.object(agy_auth, "read_login") as read,
+            patch.object(agy_auth, "read_pass_key") as lookup,
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(
+                cli._main(
+                    [
+                        "--agent",
+                        "agy",
+                        "--dry-run",
+                        "--runtime",
+                        "docker",
+                        str(project),
+                        "debian",
+                    ]
+                ),
+                0,
+            )
+        read.assert_not_called()
+        lookup.assert_not_called()
+        self.assertIn("pass show gemini-api-key", output.getvalue())
+        self.assertEqual(list(project.iterdir()), [])
 
     def test_alias_and_key_dry_run_never_read_credentials(self):
         project = self.root / "project"
