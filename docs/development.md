@@ -446,36 +446,19 @@ billable and destructive:
   --internet-proxy-dir DIR --agentgateway-dir DIR
 ```
 
-Two suites cover [`--egress sidecar`](egress-sidecar.md):
+Two suites cover [`--egress sidecar`](egress-sidecar.md) (detailed in
+[Egress sidecar verification](#egress-sidecar-verification)):
 
 - `egress-sidecar` (`scripts/e2e-egress-sidecar.py`, not billable): real
-  sessions on the runtime's global sidecar, which the sandbox reaches at its
-  published endpoint through local-service forwarding. Its checks:
-  - `policy`: probes graded from inside the sandbox and from the sidecar log,
-    direct egress and host ports that are not local services, the session-end
-    denial count, and the endpoint answering on host loopback only.
-  - `shared`: two concurrent sandboxes on one sidecar, reuse across launches,
-    a live `allow add`, and `down`.
-  - `parent`: chaining through an intercepting Squid fixture. On Apple
-    `container` it also checks that the sidecar-owned relay survives the first
-    session's hung-up process group.
-  - `local`: a fake agent gateway that listens only on the host's `127.0.0.1`,
-    reached through local-service forwarding rather than the sidecar.
-
-  It needs network access and image builds, uses a temporary
-  `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, and refuses to start while a global
-  sidecar exists (`--replace-existing` overrides that). `--port` changes the
-  sidecar's published port (default 3129).
+  sessions on the runtime's global sidecar (`policy`, `shared`, `parent`, and
+  `local` checks). Uses a temporary `XDG_CONFIG_HOME`/`XDG_STATE_HOME` and
+  refuses to start while a global sidecar exists unless `--replace-existing` is
+  passed; `--port` changes the published port (default 3129).
 - `copilot-egress` (`scripts/e2e-copilot-egress.py`, billable): captures the
-  Copilot CLI's hosts and paths through an intercepting fixture, verifies the
-  Copilot-only profile, and checks that GitHub repository access stays blocked.
-  Its `sidecar` phase then runs a Copilot session and the same block probes
-  through the real global sidecar with `[egress.copilot] enabled = true`,
-  graded on the sidecar's log. That phase uses a temporary
-  `XDG_CONFIG_HOME`/`XDG_STATE_HOME` (linking your `containers` and `gh`
-  config) and refuses to start while a global sidecar exists
-  (`--replace-existing` overrides that). It writes a report to
-  `--copilot-egress-report-dir`.
+  Copilot CLI's hosts and paths through an intercepting fixture and runs a
+  Copilot session through the real global sidecar (`--copilot-egress-report-dir`
+  for the report). Uses a temporary `XDG_CONFIG_HOME`/`XDG_STATE_HOME`
+  (linking `containers` and `gh` config) and also respects `--replace-existing`.
 
 On Podman, leave `DOCKER_HOST` unset (or pointed at Docker) for the
 `egress-sidecar` suite. The parent fixture runs on Docker, and with

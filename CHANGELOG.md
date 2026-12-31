@@ -2,16 +2,29 @@
 
 Notable changes to `project-sandbox` are documented here.
 
-## [Unreleased]
+## [0.6.0]
 
 ### Added
 
-- Run Google Antigravity CLI interactively or headlessly with `--agent agy`.
-  Use a host Antigravity login, sign in inside the sandbox, or supply a Gemini
-  API key. See [Google Antigravity CLI](docs/usage.md#google-antigravity-cli).
+- Run Google Antigravity CLI interactively or headlessly with `--agent agy`
+  (alias `antigravity`). Use a host Antigravity login, sign in inside the
+  sandbox, or supply a Gemini API key from `pass` (fallback `gemini-api-key`
+  or forced with `--agy-api-key-pass`) or environment injection. Sandbox runs
+  seed workspace trust, terminal colors, auto-approval settings, and the
+  onboarding cache to skip the startup color-scheme prompt. See
+  [Google Antigravity CLI](docs/usage.md#google-antigravity-cli).
+
+### Changed
+
+- Updated pinned dependencies, build tools, base images and supported agent
+  CLIs, including Node.js, jj, OpenSpec, Claude Code, Codex, Pi, Copilot and
+  the egress sidecar's Alpine and Squid versions.
 
 ### Fixed
 
+- When adding a jj workspace from an empty working copy, the new workspace now
+  starts from the working copy's parent instead of jj's closest immutable
+  ancestor, preserving the user's unpushed work.
 - `--vcs-access hidden` works with Podman on macOS when the machine does not
   share the temporary directory: the masks live under the state root.
 - With Podman on macOS, reusing a recently removed `--branch` workspace's path
@@ -43,20 +56,6 @@ Notable changes to `project-sandbox` are documented here.
   a note when the active Docker context is a Colima engine, instead of stopping
   after the static checks. Naming `docker` explicitly is still refused, now
   before those checks.
-
-## [0.5.1]
-
-### Changed
-
-- Updated pinned dependencies, build tools, base images and supported agent
-  CLIs, including Node.js, jj, OpenSpec, Claude Code, Codex, Pi, Copilot and
-  the egress sidecar's Alpine and Squid versions.
-
-### Fixed
-
-- When adding a jj workspace from an empty working copy, the new workspace now
-  starts from the working copy's parent instead of jj's closest immutable
-  ancestor, preserving the user's unpushed work.
 
 ## [0.5.0]
 
@@ -673,6 +672,7 @@ Initial public release.
 - Build caching, dry-run support, timeout teardown, end-to-end tests, and CI.
 - Ruff, pytest, and release preflight checks.
 
+[0.6.0]: https://github.com/pkrusche/project-sandbox/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/pkrusche/project-sandbox/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/pkrusche/project-sandbox/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/pkrusche/project-sandbox/compare/v0.4.0...v0.4.1

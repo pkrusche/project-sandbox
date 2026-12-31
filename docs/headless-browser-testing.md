@@ -131,7 +131,8 @@ contributor guide. Adapt the paths, command, and URL to your application.
 
 ## Start the sandbox and run a task
 
-Choose an agent with `--agent`: `claude`, `codex`, `opencode`, or `pi`.
+Choose an agent with `--agent` (for example `claude`, `codex`, `opencode`, `pi`,
+`copilot`, or `agy`).
 The examples use Claude; substitute your preferred agent.
 
 Start an interactive session:

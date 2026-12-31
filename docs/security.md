@@ -145,22 +145,18 @@ different values have separate lock namespaces.
 
 ## Google Antigravity CLI
 
-Only `--agent agy` checks for an Antigravity OAuth credential. It stages one
-login from the `gemini` keyring service or the active `antigravity-oauth-token`
-or `antigravity-oauth-token-unified` file under `~/.gemini/antigravity-cli`.
-The entrypoint copies it from the read-only `/project-sandbox-secrets/agy`
-mount to a temporary, writable home. Host settings, MCP credentials and chat
-history stay on the host. Any refresh happens inside the sandbox and changes
-are discarded on exit.
+Only `--agent agy` checks for an Antigravity OAuth credential (from the
+`gemini` keyring service or the active `antigravity-oauth-token*` file under
+`~/.gemini/antigravity-cli`), falling back to `pass show gemini-api-key` or the
+entry named by `--agy-api-key-pass` unless `--no-forward-credentials` is set
+(see [usage](usage.md#google-antigravity-cli)).
 
-If no active login is available, the launcher tries `pass show gemini-api-key`
-on the host. Pass `--agy-api-key-pass ENTRY` to skip OAuth lookups and read
-only the named `pass` entry (failing if it cannot be read). Only the first line
-goes into a private, read-only session mount.
-The entrypoint exports it as `GEMINI_API_KEY` for `agy`. Tools run by
-Antigravity can read the forwarded login or API key. Use
-`--no-forward-credentials` to skip both lookups. Headless sessions use
-`--dangerously-skip-permissions` for tool approvals.
+The entrypoint copies the staged credential from `/project-sandbox-secrets/agy`
+to a temporary, writable home, or exports the first line of the `pass` entry as
+`GEMINI_API_KEY`. Host settings, MCP credentials and chat history stay on the
+host; any OAuth refresh happens inside the sandbox and is discarded on exit.
+Tools run by Antigravity can read the forwarded login or API key, and headless
+sessions pass `--dangerously-skip-permissions`.
 
 In firewall mode, a Gemini API key from `pass` or explicit injection selects only
 `generativelanguage.googleapis.com` by default. Account sign-in and inference
@@ -170,7 +166,7 @@ use `accounts.google.com`, `oauth2.googleapis.com`, `antigravity.google`,
 Enterprise or regional deployments may need additional
 [Google endpoints](https://antigravity.google/docs/business/networking/)
 via `--extra-domain`. For an Internet proxy or the [egress sidecar](egress-sidecar.md),
-allow the relevant hosts in its policy. Sidecar allowances apply to every
+allow the relevant hosts in its policy; sidecar allowances apply to every
 sandbox using that sidecar.
 
 ## GitHub Copilot token
@@ -636,114 +632,68 @@ the configured origin. Details: [Network access](networking.md#endpoint-rules).
 ### Egress sidecar
 
 `--egress sidecar` replaces IP pinning with one global Squid sidecar per
-runtime that filters by hostname; see [Egress sidecar](egress-sidecar.md). The
-parts that matter for security:
+runtime that filters by hostname (see [Egress sidecar](egress-sidecar.md) for
+architecture, configuration, and management). The security boundaries are:
 
-- **The sandbox firewall is the boundary** on every runtime except Colima
-  (below). A sidecar-mode sandbox runs on the runtime's default network and has
-  a route to the network, exactly like a firewall-mode sandbox. What keeps it on the sidecar is its own firewall: the
-  `internet-proxy` policy of `init-firewall.sh`, run as root before the agent
-  starts. It sets `INPUT`, `FORWARD` and `OUTPUT` to default `DROP`, admits new
-  outbound TCP only to the sidecar endpoint (`host.docker.internal` on
-  `[egress.sidecar] port`, default 3129) and to this session's local services
-  or remote agent proxy, drops DNS, and fails closed when it cannot enforce
-  IPv6. The agent runs without root, so it cannot change those rules, and
-  `--no-firewall` is rejected in this mode.
-- **No routing isolation over firewall mode** (except on Colima). Sidecar mode
-  filters by hostname, but it does not add network isolation beyond firewall
-  mode: if the sandbox firewall failed, the sandbox could reach the network
-  directly. Clients that ignore the proxy variables fail closed instead of
-  going around the sidecar.
-- **Colima: the network is the boundary.** A sandbox joins only
-  `psbx-sandbox`, an internal bridge on which the VM has no address. It has no
-  route to the Internet, the Mac, the VM's own listeners or the metadata
-  address, with or without its firewall. The sidecar is the only listener it
-  can reach, and it doesn't forward IP traffic. What this does not cover:
-  - **Lateral reachability.** Sandboxes on a profile share `psbx-sandbox`. Two
-    sandboxes without their firewall can connect to each other on any port; a
-    sandbox with its firewall on accepts no new inbound connection.
-  - **Shared services.** Every sandbox reaches every service in
-    `[egress.services]`, whichever launch needed it. The Mac sees each relayed
-    request as coming from `127.0.0.1`, so a service can't tell sandboxes, or
-    other clients in the VM, apart, and must authenticate on its own. Local
-    Ollama has no authentication. Use firewall mode when a session must reach
-    a service that other sandboxes must not.
-  - **The optional firewall.** By default (Colima's containment is verified
-    by `scripts/e2e-colima.py`) the sandbox gets no network
-    capabilities, and its firewall step only revokes the one-shot `sudo` rule.
-    The decision comes from the read-only session input written by the host,
-    never from the environment, so the agent cannot choose it.
-- **The port is open to the host.** The sidecar publishes its proxy on exactly
-  one host address: `127.0.0.1`, or on Docker Engine the default bridge's
-  gateway (for example `172.17.0.1`). Any process on the host can use it, and so
-  can any container that can reach that address (on Apple `container`, every
-  container that resolves the localhost alias; on rootless Podman, every
-  container whose pasta network forwards the port). Those clients get only what
-  `egress.toml` allows, and the sidecar CA is never given to them. Squid's
-  `client` log field is therefore the runtime's port forwarder, not a sandbox
-  (on rootless Podman it is the host's LAN address), and the session-end denial
-  count covers every client.
-- **Docker Engine: gateway listeners compared with `linux-bridge-forwarder`.**
-  Firewall mode reaches a host-loopback service on Docker Engine through a
-  shared project-sandbox forwarder bound to the `docker0` gateway, one per
-  service port. Before share-local-service-forwarders this was a per-session
-  `socat`, with the same exposure and a single session's lifetime. Sidecar mode
-  adds two listeners on the same address:
+- **The sandbox firewall is the boundary** on every runtime except Colima. A
+  sidecar-mode sandbox runs on the runtime's default network and reaches the
+  sidecar's published port through the `internet-proxy` policy of
+  `init-firewall.sh` (default `DROP`, no DNS, fails closed if IPv6 cannot be
+  enforced, `--no-firewall` rejected). Because the sandbox firewall is the
+  containment layer, clients that ignore proxy variables fail closed, and if
+  the firewall failed, the sandbox could reach the network directly.
+- **Colima: the network is the boundary.** A sandbox joins only `psbx-sandbox`,
+  an internal bridge on which the VM has no address, with no route to the
+  Internet, the Mac, the VM's own listeners, or the metadata address. See
+  [Colima](egress-sidecar.md#colima) and [Sandbox firewall](egress-sidecar.md#sandbox-firewall)
+  for lateral reachability between sandboxes on the same profile, shared
+  `[egress.services]` access, and the optional `--sandbox-firewall` flag.
+- **The published port is open to the host** (`127.0.0.1`, or on Docker Engine
+  the default bridge gateway). Any host process or container able to reach that
+  address can use the sidecar within `egress.toml`'s allowlist (though the
+  sidecar CA is never given to them). Squid's `client` log field reflects the
+  runtime's port forwarder rather than an individual sandbox, and the
+  session-end denial count covers all clients.
+- **Docker Engine gateway listeners.** Sidecar mode adds two listeners on the
+  `docker0` bridge gateway alongside `linux-bridge-forwarder`:
 
   | Listener | Bound to | Lifetime | Who can connect | Reaches |
   |---|---|---|---|---|
-  | `linux-bridge-forwarder` (firewall mode; Ollama, agent proxy in both modes) | `<gateway>:<service port>` | the union of the sessions that use it, plus about one poll interval (2s) | every container on any Docker bridge | the service on host loopback (one recorded loopback address), unfiltered |
-  | Sidecar publish | `<gateway>:3129` | until `project-sandbox-egress down` | every container on any Docker bridge | Squid: only what `egress.toml` allows |
-  | Parent forwarder (loopback parent only) | `<gateway>:<free port>` | the sidecar's | the sidecar's bridge address only; every other peer is closed before any upstream connection | the parent on `127.0.0.1:<parent port>` |
+  | `linux-bridge-forwarder` (Ollama, agent proxy) | `<gateway>:<service port>` | Union of leasing sessions (+ ~2s) | Any container on any Docker bridge | The service on host loopback (one recorded address), unfiltered |
+  | Sidecar publish | `<gateway>:3129` | Until `project-sandbox-egress down` | Any container on any Docker bridge | Squid: only what `egress.toml` allows |
+  | Parent forwarder (loopback parent only) | `<gateway>:<free port>` | The sidecar's | The sidecar's bridge address only; other peers closed before upstream dial | The parent on `127.0.0.1:<parent port>` |
 
-  A host listener on a bridge gateway is reachable from containers on every
-  bridge, because traffic to a host address takes the host's INPUT path, which
-  Docker's inter-bridge isolation does not filter. The sidecar publish is
-  therefore exposed like a `linux-bridge-forwarder` listener, but longer-lived, and
-  it grants less: a hostname-filtered proxy instead of a raw service. Source
-  addresses are preserved on this path, so the forwarder's peer check reliably
-  tells the sidecar apart from other containers. The forwarder connects only to
-  host loopback on the parent's port, and sandboxes have no firewall rule for
-  its port. A host firewall such as ufw may block these listeners; that case is
-  untested.
-- **One policy, out of reach.** The only policy is
-  `$XDG_CONFIG_HOME/project-sandbox/egress.toml`. It and the sidecar state
-  directory `$XDG_STATE_HOME/project-sandbox/egress/` (which holds the CA key)
-  must lie outside the project, the worktree, `.git`/`.jj` and every `--mount`
-  source. This is checked after resolving symlinks at every launch, so the
-  agent can neither widen the policy nor read the key. Rendered Squid config
-  lives in the state directory, never in the project. The built-in Anthropic
-  and OpenAI hosts are always allowed. A hand edit of `egress.toml` applies to running sandboxes
-  at the next launch, `reload` or `allow` edit; that is intended.
-- **Squid policy.** Squid refuses IP-literal destinations, CONNECTs to ports
-  other than 443, tunnels whose TLS SNI is missing or differs from the CONNECT
-  host, and non-TLS tunnels. In direct mode it also refuses names that resolve
-  to private, loopback, link-local or metadata addresses, or into
-  `203.0.113.0/24` (Apple `container`'s localhost alias, which leads to the
-  Mac's loopback). These denials happen
+  Host listeners on a bridge gateway are reachable from every Docker bridge
+  because traffic to a host address takes the host's `INPUT` path. For the
+  parent forwarder, source addresses are preserved, so its peer check isolates
+  the sidecar from other containers; sandboxes have no firewall rule for its
+  port. A host firewall such as ufw may block these listeners (untested).
+- **One policy, out of reach.** `$XDG_CONFIG_HOME/project-sandbox/egress.toml`
+  and `$XDG_STATE_HOME/project-sandbox/egress/` (holding the CA key) must lie
+  outside the project, worktree, `.git`/`.jj`, and every `--mount` source
+  (checked after symlink resolution at every launch). Built-in Anthropic and
+  OpenAI hosts are always allowed; hand edits apply at the next launch,
+  `reload`, or `allow` edit.
+- **Squid policy.** Squid refuses IP-literal destinations, `CONNECT` to ports
+  other than 443 (and plain HTTP to ports other than 80), tunnels whose TLS SNI
+  is missing or differs from the `CONNECT` host, and non-TLS tunnels. In direct
+  mode it also refuses names resolving to private, loopback, link-local,
+  metadata, or `203.0.113.0/24` (Apple `container` localhost alias) addresses
   before any upstream connection is made.
-- **Sidecar CA.** One CA per runtime (EC P-256, `pathlen:0`, critical name
-  constraints, at most 30 days). It is constrained to `github.com` when the
-  Copilot profile intercepts `api.github.com` (Squid mimics `*.github.com`, so
-  it can't be narrower) and to the reserved name `invalid` otherwise, in which
-  case it isn't mounted into sandboxes at all. The private key (0600 in a 0700
-  directory, written with `O_EXCL | O_NOFOLLOW`) is mounted into the sidecar
-  only and deleted by `project-sandbox-egress down`. Only the public
-  certificate reaches a sandbox, through a read-only per-session mount, and is
-  never baked into an image. Launches refuse to start once an intercepting CA
-  has expired. See [The sidecar CA](egress-sidecar.md#the-sidecar-ca).
-- **GitHub.** Repository hosts cannot be allowlisted in this mode. The Copilot
-  profile admits only `/copilot_internal/` on `api.github.com`. Copilot CLI
-  telemetry and its update check are blocked.
+- **Sidecar CA.** One EC P-256 `pathlen:0` CA per runtime (max 30 days),
+  name-constrained to `github.com` when Copilot intercepts `api.github.com`
+  (and to `invalid` otherwise, in which case it is not mounted into sandboxes).
+  The `0600` private key is mounted into the sidecar only and deleted by
+  `down`; only the public certificate reaches sandboxes via a read-only
+  per-session mount. Launches refuse expired intercepting CAs. See
+  [The sidecar CA](egress-sidecar.md#the-sidecar-ca).
+- **GitHub.** Repository hosts cannot be allowlisted; the Copilot profile
+  admits only `/copilot_internal/` on `api.github.com` and blocks Copilot CLI
+  telemetry and update checks. See [Copilot profile](egress-sidecar.md#copilot-profile).
 - **Parent proxy.** With `[egress.upstream] url`, the sidecar's policy is
-  hostname-only. The parent may reach intranet hosts, so the allowlist is the
-  only barrier to them. The upstream CA (`ca_cert`) is installed into each
-  sandbox's trust at start, not baked into its image. On Apple `container` the
-  relay to a remote parent is a host process that persists while the sidecar
-  is up and listens on `127.0.0.1` only. A parent on host loopback is never
-  reachable from sandboxes: on rootless Podman only the sidecar's pasta network
-  forwards its port; on Docker Engine only the sidecar passes the parent
-  forwarder's peer check.
-- **Rootless Docker** is rejected in sidecar mode before any container work.
-- **Restarts.** `down` and `restart` do not check for users: running sidecar
-  sandboxes lose their connections and fail closed.
+  hostname-only, so the parent must enforce any intranet/address restrictions.
+  Upstream `ca_cert` is installed into each sandbox's trust at start, and a
+  loopback parent is never reachable from sandboxes. See
+  [Parent proxy](egress-sidecar.md#parent-proxy).
+- **Rootless Docker** is rejected before any container work, and `down`/`restart`
+  do not check for active sandboxes (running sessions fail closed).
