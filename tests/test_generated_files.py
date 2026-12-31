@@ -62,6 +62,7 @@ class GeneratedFilesTests(TestCase):
             ("codex/config.toml", lambda: config_agents.render(self.context)),
             ("pi/settings.json", lambda: config_agents.render(self.context)),
             ("copilot/config.json", lambda: config_agents.render(self.context)),
+            ("agy/settings.json", lambda: config_agents.render(self.context)),
             (".gitignore", lambda: cli._write_project_sandbox_gitignore(self.context)),
             (
                 ".build-state.json",

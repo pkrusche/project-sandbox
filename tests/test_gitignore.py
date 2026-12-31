@@ -106,6 +106,8 @@ class WriteProjectSandboxGitignoreTests(TestCase):
 
             self.assertIn("*\n", content)
             for keep in (
+                "!agy/",
+                "!agy/settings.json",
                 "!claude/settings.json",
                 "!codex/config.toml",
                 "!copilot/",

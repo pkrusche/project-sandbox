@@ -2562,7 +2562,8 @@ class RendererTests(TestCase):
             cfg = config_agents.render(context)
             self.assertEqual(cfg["claude"], context / "claude" / "settings.json")
             self.assertEqual(cfg["codex"], context / "codex" / "config.toml")
-            self.assertEqual(set(cfg), {"claude", "codex", "pi", "copilot"})
+            self.assertEqual(cfg["agy"], context / "agy" / "settings.json")
+            self.assertEqual(set(cfg), {"claude", "codex", "pi", "copilot", "agy"})
 
     def test_render_claude_container_uses_bypass_permission_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

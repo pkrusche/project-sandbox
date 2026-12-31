@@ -1671,6 +1671,7 @@ def _main_scoped(
             credential_dirs=credential_dirs,
             codex_cfg=cfg["codex"],
             pi_cfg=cfg.get("pi"),
+            agy_cfg=cfg.get("agy"),
             copilot_cfg=cfg.get("copilot"),
             copilot_host=copilot_host,
             runtime=runtime,
@@ -2709,6 +2710,7 @@ def _dry_run(
     }
     run_agent = _requested_agent(args)
     copilot_host = getattr(args, "copilot_host", None)
+    agy_cfg = inputs_dir / "agy" / "settings.json"
     copilot_cfg = inputs_dir / "copilot" / "config.json"
     if _copilot_forwards_token(args, run_agent):
         credential_dirs["copilot"] = inputs_dir / "credentials" / "copilot"
@@ -3011,6 +3013,7 @@ def _dry_run(
         credential_dirs=credential_dirs,
         codex_cfg=codex_cfg,
         pi_cfg=pi_cfg,
+        agy_cfg=agy_cfg,
         copilot_cfg=copilot_cfg,
         copilot_host=copilot_host,
         runtime=runtime,
@@ -4337,6 +4340,7 @@ def _build_session_command(
     credential_dirs: dict[str, Path],
     codex_cfg: Path,
     pi_cfg: Path | None = None,
+    agy_cfg: Path | None = None,
     copilot_cfg: Path | None = None,
     copilot_host: str | None = None,
     runtime: container_cli.Runtime,
@@ -4686,6 +4690,7 @@ def _build_session_command(
             pi_credentials_dir=runtime_credential_dirs.get("pi"),
             pi_cfg=pi_cfg,
             agy_credentials_dir=runtime_credential_dirs.get("agy"),
+            agy_cfg=agy_cfg if run_agent == "agy" else None,
             copilot_credentials_dir=runtime_credential_dirs.get("copilot"),
             copilot_cfg=copilot_cfg if run_agent == "copilot" else None,
             copilot_host=copilot_host or copilot_auth.DEFAULT_HOST,
@@ -4849,6 +4854,8 @@ def _write_project_sandbox_gitignore(context_dir: Path) -> None:
 # settings.json, etc.) instead of ignoring this whole directory.
 *
 !.gitignore
+!agy/
+!agy/settings.json
 !claude/
 !claude/settings.json
 !codex/

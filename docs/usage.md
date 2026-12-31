@@ -249,9 +249,13 @@ forwarding and no credentials, interactive runs offer sign-in and headless
 runs stop before creating a worktree. See Google's [sign-in guide](https://antigravity.google/docs/install/?tab=cli).
 
 Use `--model` and `--effort` for either mode. Run `agy models` on the host to
-check the models available to your account. Interactive runs keep Antigravity's
-approval prompts. **Headless runs automatically approve tool calls**, including
-file changes and shell commands. See [credential and network access](security.md#google-antigravity-cli)
+check the models available to your account. Sandbox runs seed
+`~/.gemini/antigravity-cli/settings.json` with `/workspace` trusted, terminal
+colors, and auto-approval (`toolPermission: "always-proceed"`,
+`agentMode: "accept-edits"`, `artifactReviewPolicy: "always-proceed"`,
+`allowNonWorkspaceAccess: true`, `enableTerminalSandbox: false`). **Headless
+runs also pass `--dangerously-skip-permissions`**, automatically approving tool
+calls, file changes, and shell commands. See [credential and network access](security.md#google-antigravity-cli)
 before running unattended or using a shared egress sidecar.
 
 ### GitHub Copilot

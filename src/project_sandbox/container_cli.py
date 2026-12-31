@@ -334,6 +334,7 @@ def build_mount_specs(
     pi_credentials_dir: Path | None = None,
     pi_cfg: Path | None = None,
     agy_credentials_dir: Path | None = None,
+    agy_cfg: Path | None = None,
     copilot_credentials_dir: Path | None = None,
     copilot_cfg: Path | None = None,
     extra_mounts: Sequence[str] = (),
@@ -359,6 +360,14 @@ def build_mount_specs(
             MountSpec(
                 pi_cfg.parent.resolve(strict=False),
                 "/project-sandbox-config/pi",
+                True,
+            )
+        )
+    if agy_cfg is not None:
+        mounts.append(
+            MountSpec(
+                agy_cfg.parent.resolve(strict=False),
+                "/project-sandbox-config/agy",
                 True,
             )
         )
@@ -526,6 +535,7 @@ def build_run_argv(
     pi_credentials_dir: Path | None = None,
     pi_cfg: Path | None = None,
     agy_credentials_dir: Path | None = None,
+    agy_cfg: Path | None = None,
     copilot_credentials_dir: Path | None = None,
     copilot_cfg: Path | None = None,
     copilot_host: str = copilot_auth.DEFAULT_HOST,
@@ -595,6 +605,7 @@ def build_run_argv(
         pi_credentials_dir=pi_credentials_dir,
         pi_cfg=pi_cfg,
         agy_credentials_dir=agy_credentials_dir,
+        agy_cfg=agy_cfg,
         copilot_credentials_dir=copilot_credentials_dir,
         copilot_cfg=copilot_cfg,
         extra_mounts=extra_mounts,

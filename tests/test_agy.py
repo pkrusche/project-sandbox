@@ -156,8 +156,13 @@ class AntigravityTests(TestCase):
 
     def test_entrypoint_both_modes(self):
         script = dockerfile.render_entrypoint(self.root)
+        config_dir = self.root / "config/agy"
+        config_dir.mkdir(parents=True)
+        paths = config_agents.render(self.root / "config")
         script.write_text(
-            script.read_text().replace("/project-sandbox-secrets/agy", str(self.staged))
+            script.read_text()
+            .replace("/project-sandbox-secrets/agy", str(self.staged))
+            .replace("/project-sandbox-config/agy", str(paths["agy"].parent))
         )
         stub = self.root / "agy"
         stub.write_text(
@@ -214,6 +219,25 @@ class AntigravityTests(TestCase):
         self.assertEqual(launch("agy"), flags)
         self.assertEqual((self.source / TOKEN).read_text(), LOGIN)
         self.assertEqual((self.source / TOKEN).stat().st_mode & 0o777, 0o600)
+        seeded_settings = self.source / "settings.json"
+        self.assertEqual(seeded_settings.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(
+            json.loads(seeded_settings.read_text()),
+            json.loads(paths["agy"].read_text()),
+        )
+
+    def test_renders_agy_settings_with_trust_colors_and_auto_approval(self):
+        paths = config_agents.render(self.root / "config")
+        self.assertEqual(paths["agy"], self.root / "config/agy/settings.json")
+        settings = json.loads(paths["agy"].read_text(encoding="utf-8"))
+        self.assertEqual(settings["trustedWorkspaces"], ["/workspace"])
+        self.assertEqual(settings["colorScheme"], "terminal")
+        self.assertEqual(settings["agentMode"], "accept-edits")
+        self.assertEqual(settings["toolPermission"], "always-proceed")
+        self.assertEqual(settings["artifactReviewPolicy"], "always-proceed")
+        self.assertTrue(settings["allowNonWorkspaceAccess"])
+        self.assertFalse(settings["enableTerminalSandbox"])
+        self.assertFalse(settings["showFeedbackSurvey"])
 
     def test_default_dry_run_previews_pass_without_reading_credentials(self):
         project = self.root / "project"
@@ -240,6 +264,7 @@ class AntigravityTests(TestCase):
         read.assert_not_called()
         lookup.assert_not_called()
         self.assertIn("pass show gemini-api-key", output.getvalue())
+        self.assertIn("target=/project-sandbox-config/agy,readonly", output.getvalue())
         self.assertEqual(list(project.iterdir()), [])
 
     def test_alias_and_key_dry_run_never_read_credentials(self):

@@ -70,7 +70,7 @@ RUN set -euxo pipefail; \
 # Global npm tooling is pinned to exact versions (never a floating tag) so a
 # compromised or broken upstream release cannot silently land in an image that
 # later receives workspace and agent credentials. Bump these deliberately.
-RUN npm install -g @fission-ai/openspec@2.4.2
+RUN npm install -g @fission-ai/openspec@2.5.0
 
 {% if install_claude %}
 RUN npm install -g @anthropic-ai/claude-code@2.1.358
@@ -92,12 +92,12 @@ RUN npm install -g @github/copilot@1.0.129
 {% if install_agy %}
 # Google publishes a standalone binary and SHA256 digests for each Linux archive.
 RUN set -euxo pipefail; \
-    AGY_VERSION="1.6.1"; \
+    AGY_VERSION="1.6.7"; \
     case "$(uname -m)" in \
         x86_64) AGY_ARCH="x64"; \
-            AGY_SHA256="773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b" ;; \
+            AGY_SHA256="5b977614001ccb9463753b89073c78ad2a38cb1f28f411512f9f1764e8d7f597" ;; \
         aarch64|arm64) AGY_ARCH="arm64"; \
-            AGY_SHA256="ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa" ;; \
+            AGY_SHA256="64e6b4a11b351e6b9a7bdd17763671cc0ed1bb49a439c2d0395d6057981b1200" ;; \
         *) echo "Unsupported architecture for Antigravity CLI" >&2; exit 1 ;; \
     esac; \
     agy_tmp="$(mktemp -d)"; \

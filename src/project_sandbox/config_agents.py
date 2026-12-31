@@ -52,6 +52,7 @@ SUPPORTED_CREDENTIAL_AGENTS = frozenset(_CONFIGURED_AGENTS)
 # GitHub and Google account tokens are scoped to explicitly selected agents.
 _AGENT_ONLY_CREDENTIALS = frozenset(("copilot", "agy"))
 COPILOT_TRUSTED_FOLDERS = ("/workspace",)
+AGY_TRUSTED_WORKSPACES = ("/workspace",)
 
 
 def allowed_credential_agents(runtime_agent: str) -> frozenset[str]:
@@ -231,6 +232,10 @@ def render(
     copilot_out = copilot_dir / "config.json"
     generated_files.write_text(copilot_out, _copilot_config_json(), encoding="utf-8")
     paths["copilot"] = copilot_out
+    agy_dir = _ensure_project_subdir(context_dir, "agy")
+    agy_out = agy_dir / "settings.json"
+    generated_files.write_text(agy_out, _agy_settings_json(), encoding="utf-8")
+    paths["agy"] = agy_out
     if agent_proxy and agent_proxy[3] in ("opencode", "bash"):
         base_url, models, key, _agent = agent_proxy
         out = opencode_dir / "opencode.json"
@@ -374,6 +379,22 @@ def _copilot_config_json() -> str:
     # Secret-free: the token is never written here or into $COPILOT_HOME.
     config = {"trusted_folders": list(COPILOT_TRUSTED_FOLDERS)}
     return json.dumps(config, indent=2) + "\n"
+
+
+def _agy_settings_json() -> str:
+    # Secret-free: OAuth tokens and API keys stay in /project-sandbox-secrets/agy.
+    settings: dict[str, object] = {
+        "$schema": "https://antigravity.google/schemas/v1/settings.json",
+        "trustedWorkspaces": list(AGY_TRUSTED_WORKSPACES),
+        "colorScheme": "terminal",
+        "agentMode": "accept-edits",
+        "toolPermission": "always-proceed",
+        "artifactReviewPolicy": "always-proceed",
+        "allowNonWorkspaceAccess": True,
+        "enableTerminalSandbox": False,
+        "showFeedbackSurvey": False,
+    }
+    return json.dumps(settings, indent=2) + "\n"
 
 
 def _pi_ollama_models_json(

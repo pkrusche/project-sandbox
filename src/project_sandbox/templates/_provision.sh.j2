@@ -108,6 +108,11 @@ fi
 if [ -f "/project-sandbox-config/pi/settings.json" ]; then
   cp "/project-sandbox-config/pi/settings.json" "$HOME/.pi/agent/settings.json"
 fi
+if [ -f "/project-sandbox-config/agy/settings.json" ]; then
+  mkdir -p "$HOME/.gemini/antigravity-cli"
+  cp "/project-sandbox-config/agy/settings.json" "$HOME/.gemini/antigravity-cli/settings.json"
+  chmod 600 "$HOME/.gemini/antigravity-cli/settings.json"
+fi
 # agy refreshes OAuth credentials in place. Keep the originals read-only.
 for name in antigravity-oauth-token antigravity-oauth-token-unified antigravity-oauth-token-unified-session; do
   if [ -f "/project-sandbox-secrets/agy/$name" ]; then
